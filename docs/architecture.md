@@ -113,8 +113,9 @@ scheduling is implemented; actual system delivery still needs device evidence.
 The [scheduling contract](notebook-sync-scheduling.md) explains triggers,
 retry behavior, and validation limits.
 
-Application-level end-to-end encryption is outside initial scope. The current
-approach uses CloudKit's private database and platform data protection.
+Notes and folders can also be [encrypted](note-encryption.md) with a
+password of their own, a Labs feature. Their text and history are then only
+stored and synced sealed, in every backend.
 
 ## Remaining validation and decisions
 
