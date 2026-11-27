@@ -142,6 +142,7 @@ public final class NotebookSyncEventLog {
             case .catalogUnavailable:
                 return "NotebookReplicaError.catalogUnavailable"
             case .noteUnavailable: return "NotebookReplicaError.noteUnavailable"
+            case .noteLocked: return "NotebookReplicaError.noteLocked"
             case .permanentlyDeleted:
                 return "NotebookReplicaError.permanentlyDeleted"
             case .pinLimitReached:

@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import TestSupport
 import XCTest
@@ -126,6 +127,84 @@ final class SyncTransportContractTests: XCTestCase {
         }
     }
 
+    func testEncryptedNoteSyncsSealedAndItsPlainCopyIsRemoved() async throws {
+        NotebookReplica.passwordRounds = 1_000
+        try await forEachBackend { backend in
+            let root = temporaryDirectory().appending(path: backend.name)
+            let left = NotebookReplica(directory: root.appending(path: "left"))
+            let right = NotebookReplica(directory: root.appending(path: "right"))
+            let a = NotebookSyncCoordinator(
+                replica: left, transport: try await backend.open("left")
+            )
+            let b = NotebookSyncCoordinator(
+                replica: right, transport: try await backend.open("right")
+            )
+            try await synchronize(a, backend)
+            try await synchronize(b, backend)
+            let id = try await left.createNote(name: "Gifts.md", text: "fictional secret")
+            try await synchronize(a, backend)
+            let plainFormat = try await backend.format()
+            if ["cloudkit", "s3"].contains(backend.name) {
+                XCTAssertEqual(plainFormat, 1, "\(backend.name): plain notebook raised")
+            }
+            try await left.encrypt(id, with: .new(password: "pw", hint: ""))
+            // Sealed copy and retirement, then removal of the plain copy.
+            try await synchronize(a, backend)
+            try await synchronize(a, backend)
+
+            let reader = try await backend.open("reader")
+            _ = try await reader.bootstrap(proposing: try Fixture().catalog)
+            let stored = try await drain(reader)
+            XCTAssertFalse(
+                stored.contains { $0.kind == .note && $0.snapshot.noteID == id },
+                "\(backend.name): plain copy remains")
+            XCTAssertTrue(
+                stored.contains { $0.kind == .encryptedNote && $0.bodyNoteID == id },
+                "\(backend.name): sealed copy missing")
+            for record in stored {
+                XCTAssertNil(
+                    record.snapshot.data.range(of: Data("fictional secret".utf8)),
+                    "\(backend.name): plain text stored")
+            }
+            let format = try await backend.format()
+            if ["cloudkit", "s3"].contains(backend.name) {
+                XCTAssertEqual(format, 3, "\(backend.name): format not raised")
+            }
+
+            try await synchronize(b, backend)
+            await right.waitForEncryptionUpkeep()
+            XCTAssertTrue(right.isLocked(id), backend.name)
+            let password = try XCTUnwrap(right.encryption.passwordID(of: id))
+            try await right.unlock(password: password, with: "pw")
+            await right.waitForEncryptionUpkeep()
+            let note = try await right.openNote(id)
+            XCTAssertEqual(note.text, "fictional secret", backend.name)
+            // Several sealed copies of one note: cleanup and history checks
+            // on every backend must keep sync healthy.
+            for text in ["fictional secret 2", "fictional secret 3"] {
+                try note.replaceAll(with: text)
+                try await note.flush()
+                try await synchronize(b, backend)
+                try await synchronize(a, backend)
+            }
+            await left.waitForEncryptionUpkeep()
+            // Every device log that shows a sealed note shows a format 3
+            // catalog before it, which stops older apps with Update required.
+            for log in try backend.logs() {
+                guard let sealed = log.firstIndex(where: { $0.contains("encryptedNote") })
+                else { continue }
+                XCTAssertTrue(
+                    log[..<sealed].contains { $0.contains("catalog3") },
+                    "\(backend.name): \(log)")
+            }
+            let leftNote = try await left.openNote(id)
+            XCTAssertEqual(leftNote.text, "fictional secret 3", backend.name)
+            await left.lockAll()
+            try await synchronize(a, backend)
+            try await synchronize(b, backend)
+        }
+    }
+
     func testConcurrentEditsConvergeThroughTheBackend() async throws {
         try await forEachBackend { backend in
             let root = temporaryDirectory().appending(path: backend.name)
@@ -164,6 +243,11 @@ final class SyncTransportContractTests: XCTestCase {
     /// One empty remote store, opened by independent simulated devices.
     private struct Backend {
         let name: String
+        var format: @MainActor () async throws -> UInt64? = { nil }
+        /// Each device's log, oldest entry first, as the record kinds in
+        /// each entry, a catalog with its format ("catalog3"). Only for S3,
+        /// where readers read each log on its own.
+        var logs: @MainActor () throws -> [[Set<String>]] = { [] }
         let open: @MainActor (_ device: String) async throws -> any SyncTransport
     }
 
@@ -177,7 +261,11 @@ final class SyncTransportContractTests: XCTestCase {
         ]
 
         let server = try FakeCloudKitServer(directory: root.appending(path: "cloudkit"))
-        backends.append(Backend(name: "cloudkit") { device in
+        backends.append(Backend(name: "cloudkit", format: {
+            let canonical = try await server.record(for: CKRecord.ID(
+                recordName: CloudKitTransportMode.notebook.bootstrapName, zoneID: server.zoneID))
+            return try CloudKitNotebookFormatGate.read(canonical).minimumReaderVersion
+        }) { device in
             let transport = try await CloudKitSyncTransport.makeNotebook(
                 services: server.services,
                 containerIdentifier: server.containerIdentifier,
@@ -189,7 +277,33 @@ final class SyncTransportContractTests: XCTestCase {
 
         let s3 = FakeS3Server()
         let s3Prefix = "contract-\(UUID().uuidString.lowercased())"
-        backends.append(Backend(name: "s3") { device in
+        backends.append(Backend(name: "s3", format: {
+            guard let data = s3.object(
+                bucket: "contract", key: s3Prefix + "/meh-notebook/format.json") else { return nil }
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            return (object?["minimumReaderVersion"] as? NSNumber)?.uint64Value
+        }, logs: {
+            let prefix = s3Prefix + "/meh-notebook/log/"
+            var logs: [String: [Set<String>]] = [:]
+            for key in s3.keys(bucket: "contract", prefix: prefix).sorted() {
+                let device = String(key.dropFirst(prefix.count).prefix { $0 != "/" })
+                let data = try XCTUnwrap(s3.object(bucket: "contract", key: key))
+                let manifest = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let records = manifest?["records"] as? [[String: Any]] ?? []
+                // A catalog is named by its format: "catalog3".
+                logs[device, default: []].append(Set(try records.compactMap { entry in
+                    guard let kind = entry["kind"] as? String else { return nil }
+                    guard kind == "catalog", let id = entry["id"] as? String,
+                          let document = entry["document"] as? String else { return kind }
+                    let object = try XCTUnwrap(s3.object(
+                        bucket: "contract", key: s3Prefix + "/meh-notebook/records/"
+                            + document.lowercased() + "/" + id + ".json"))
+                    let record = try JSONDecoder().decode(SyncRecord.self, from: object)
+                    return "catalog\(try NotebookSyncFormat.version(of: record))"
+                }))
+            }
+            return Array(logs.values)
+        }) { device in
             S3SyncTransport(
                 configuration: S3SyncConfiguration(
                     endpoint: s3.endpoint, region: "us-east-1",

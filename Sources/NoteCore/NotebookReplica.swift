@@ -1,3 +1,5 @@
+import Automerge
+import CryptoKit
 import Foundation
 import Observation
 
@@ -12,6 +14,8 @@ public enum NotebookOtherNotebookChoice: Equatable, Sendable {
 public enum NotebookReplicaError: Error, Equatable, LocalizedError {
     case notJoined, busy, catalogNeedsRecovery, catalogUnavailable
     case noteUnavailable(UUID)
+    /// An encrypted note whose password isn't unlocked on this device.
+    case noteLocked(UUID)
     case permanentlyDeleted(UUID)
     case pinLimitReached
     case resetPending
@@ -28,6 +32,8 @@ public enum NotebookReplicaError: Error, Equatable, LocalizedError {
             "The notebook catalog is unavailable."
         case .noteUnavailable:
             "This note is unavailable."
+        case .noteLocked:
+            "This note is locked."
         case .permanentlyDeleted:
             "This note was permanently deleted."
         case .pinLimitReached:
@@ -127,8 +133,8 @@ public final class NotebookReplica {
     public private(set) var hasPendingImport: Bool
     public private(set) var localEditsSuspended = false
     public private(set) var deletionCleanupErrorMessage: String?
-    private var searchBodyGeneration: UInt64 = 0
-    @ObservationIgnored private var catalog: NotebookCatalogDocument?
+    var searchBodyGeneration: UInt64 = 0
+    @ObservationIgnored var catalog: NotebookCatalogDocument?
     @ObservationIgnored private var linkLocationHistory: [UUID: [NotebookLinkLocation]] = [:]
     /// The last round of link upkeep that changed notes or finished a
     /// request. `linkUpdate(for:)` has the result of each request.
@@ -172,13 +178,28 @@ public final class NotebookReplica {
     @ObservationIgnored private var acceptedCatalog: AcceptedCatalog?
     @ObservationIgnored private var recordReadCache:
         [UUID: NoteFileStorage.ValidatedSnapshot] = [:]
-    @ObservationIgnored private var sessions: [UUID: NoteSession] = [:] {
+    @ObservationIgnored var sessions: [UUID: NoteSession] = [:] {
         didSet { sessionsGeneration &+= 1 }
     }
     /// Changes when a session opens or closes. `searchRevision` reads it, so
     /// its observers also track the editors of sessions opened later.
     private var sessionsGeneration: UInt64 = 0
-    @ObservationIgnored private var sessionLoads: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var sessionLoads: [UUID: Task<Void, Never>] = [:]
+    /// Encryption records of the installed catalog.
+    public internal(set) var encryption = NotebookEncryptionMetadata()
+    /// Passwords unlocked on this device until they lock again.
+    public internal(set) var unlockedPasswordIDs: Set<UUID> = []
+    @ObservationIgnored var passwordKeys: [UUID: SymmetricKey] = [:]
+    @ObservationIgnored var sealedStores: [UUID: SealedNoteStorage] = [:]
+    /// Notes whose encryption changed and whose files still follow.
+    @ObservationIgnored var reconcileQueue: Set<UUID> = []
+    @ObservationIgnored var reconcileTask: Task<Void, Never>?
+    @ObservationIgnored var folderScanPending = false
+    /// Notes whose files couldn't follow their encryption; the next upkeep
+    /// tries them again.
+    @ObservationIgnored var reconcileFailures: Set<UUID> = []
+    /// Counts Lock Now, so a password typed before it doesn't unlock after.
+    @ObservationIgnored var lockCount = 0
     @ObservationIgnored private var rememberedDeletions: Set<UUID> = []
     /// Notes whose files the last scan for sync could not read.
     @ObservationIgnored private(set) var unreadableNoteIDs: Set<UUID> = []
@@ -889,8 +910,7 @@ public final class NotebookReplica {
             }
             text = session.text
         } else {
-            guard case .current(let snapshot) = await noteStorage(id).load(),
-                  snapshot.noteID == id else {
+            guard let snapshot = await readableStoredSnapshot(id) else {
                 throw NotebookReplicaError.noteUnavailable(id)
             }
             let decode = Task.detached(priority: .userInitiated) {
@@ -910,6 +930,8 @@ public final class NotebookReplica {
               snippets.contains(where: { $0.id == id }) else {
             throw NotebookSnippetError.sourceUnavailable
         }
+        // Locked while it was read.
+        guard !isLocked(id) else { throw NotebookReplicaError.noteUnavailable(id) }
         return text
     }
 
@@ -944,11 +966,10 @@ public final class NotebookReplica {
                       snapshot.noteID == id else { throw NotebookReplicaError.noteUnavailable(id) }
                 text = try NoteDocument(snapshot: snapshot).text
             } else {
-                switch await self.noteStorage(id).load() {
-                case .current(let snapshot) where snapshot.noteID == id:
-                    text = try NoteDocument(snapshot: snapshot).text
-                default: throw NotebookReplicaError.noteUnavailable(id)
+                guard let snapshot = await self.readableStoredSnapshot(id) else {
+                    throw NotebookReplicaError.noteUnavailable(id)
                 }
+                text = try NoteDocument(snapshot: snapshot).text
             }
             let parentID: UUID?
             switch destination ?? template.effectiveSettings.destination {
@@ -978,7 +999,7 @@ public final class NotebookReplica {
             let note = try NoteDocument(text: body)
             let next = try catalog.fork()
             try next.add(id: note.noteID, kind: .note, name: uniqueName, parentID: parentID)
-            try await self.noteStorage(note.noteID).save(note.snapshot())
+            try await self.saveNewNote(note, parentID: parentID, in: next)
             try await self.persistCatalog(next)
             return note.noteID
         }
@@ -997,7 +1018,7 @@ public final class NotebookReplica {
             try next.add(
                 id: note.noteID, kind: .note, name: name,
                 parentID: parentID, position: position)
-            try await self.noteStorage(note.noteID).save(note.snapshot())
+            try await self.saveNewNote(note, parentID: parentID, in: next)
             try await self.persistCatalog(next)
             return note.noteID
         }
@@ -1132,11 +1153,9 @@ public final class NotebookReplica {
             guard let catalog = self.catalog else { throw NotebookReplicaError.notJoined }
             let next = try catalog.fork()
             let note = try NoteDocument(text: text)
-            try next.add(
-                id: note.noteID, kind: .note, name: name,
-                parentID: catalog.defaultNewNoteParentID()
-            )
-            try await self.noteStorage(note.noteID).save(note.snapshot())
+            let parentID = try catalog.defaultNewNoteParentID()
+            try next.add(id: note.noteID, kind: .note, name: name, parentID: parentID)
+            try await self.saveNewNote(note, parentID: parentID, in: next)
             try await self.persistCatalog(next)
             return note.noteID
         }
@@ -1175,6 +1194,10 @@ public final class NotebookReplica {
         }
         try validate(plan, against: catalog)
         try validateImportDestination(parentID, in: catalog)
+        // Imported bodies are written in plain text first.
+        guard encryptedFolder(containing: parentID) == nil else {
+            throw NotebookImportError.encryptedDestination
+        }
         guard !plan.entries.isEmpty else { return }
         let snapshots: [NoteSnapshot] = try plan.entries.compactMap { entry in
             guard entry.kind == .note, let text = entry.text else { return nil }
@@ -1192,6 +1215,9 @@ public final class NotebookReplica {
         )
 
         try await withCatalogWrite {
+            guard self.encryptedFolder(containing: parentID) == nil else {
+                throw NotebookImportError.encryptedDestination
+            }
             do {
                 for snapshot in snapshots {
                     switch await self.noteStorage(snapshot.noteID).load() {
@@ -1360,6 +1386,7 @@ public final class NotebookReplica {
     public func move(_ id: UUID, to parentID: UUID?) async throws {
         let moved = try await withCatalogWrite {
             try self.ensureAlive(id)
+            try self.requireFolderPassword(movingInto: parentID, [id])
             let next = try self.catalog!.fork()
             try next.move(id, to: parentID)
             return try await self.persistCatalog(next, local: true)
@@ -1414,6 +1441,13 @@ public final class NotebookReplica {
                             throw NotebookReplicaError.noteUnavailable(id)
                         }
                         dates[id] = try NoteDocument(snapshot: snapshot).metadata
+                        continue
+                    }
+                    // A locked note's dates are sealed; they sort as unknown.
+                    if self.encryption.generation(of: id) != nil {
+                        dates[id] = try await self.readableStoredSnapshot(id)
+                            .map { try NoteDocument(snapshot: $0).metadata }
+                            ?? NoteMetadata(createdAt: nil, modifiedAt: nil)
                         continue
                     }
                     switch await self.noteStorage(id).load() {
@@ -1512,6 +1546,7 @@ public final class NotebookReplica {
             guard let catalog = self.catalog else {
                 throw NotebookReplicaError.notJoined
             }
+            try self.requireFolderPassword(movingInto: parentID, ids)
             let next = try catalog.fork()
             let undo = try next.placeItems(
                 ids, to: parentID, before: before,
@@ -1748,13 +1783,38 @@ public final class NotebookReplica {
         if let session = sessions[id] {
             if let load = sessionLoads[id] { await load.value }
             try ensureAlive(id)
+            if session.isLocked {
+                await unlockSessionIfPossible(id)
+                return session
+            }
             guard session.isEditingEnabled || allowingRecovery && session.canAttemptRecovery else {
                 throw NotebookReplicaError.noteUnavailable(id)
             }
             return session
         }
-        let session = NoteSession(
-            storage: ExistingNotebookNoteStorage(expectedID: id, base: noteStorage(id)))
+        let storage: any NoteStorage
+        if let generation = encryption.generation(of: id) {
+            guard let key = contentKey(id, generation: generation) else {
+                // Shown as locked until its password is entered.
+                let session = NoteSession.locked()
+                sessions[id] = session
+                return session
+            }
+            // Files received or left plain since the last change come along
+            // before the editor reads them.
+            try await withCatalogWrite { try await self.reconcileHoldingWrite(id) }
+            if let session = sessions[id] { return session }
+            guard encryption.generation(of: id) == generation,
+                  contentKey(id, generation: generation) != nil else {
+                // Locked, or given a new key, while the files were brought up.
+                return try await openNote(id, allowingRecovery: allowingRecovery)
+            }
+            storage = SealedSessionStorage(
+                noteID: id, generation: generation, key: key, base: sealedStorage(id))
+        } else {
+            storage = ExistingNotebookNoteStorage(expectedID: id, base: noteStorage(id))
+        }
+        let session = NoteSession(storage: storage)
         // Register before suspension so a received update joins this same
         // session instead of creating an independent writer for the file.
         sessions[id] = session
@@ -1762,6 +1822,13 @@ public final class NotebookReplica {
         sessionLoads[id] = load
         await load.value
         sessionLoads[id] = nil
+        // Lock Now while it loaded, perhaps while it waited for another
+        // note: the key it loaded with is gone.
+        if session.isLocked { return session }
+        if isLocked(id) {
+            await session.lock()
+            return session
+        }
         if localEditsSuspended {
             session.suspendEditingForPendingReset()
             throw NotebookReplicaError.resetPending
@@ -1774,6 +1841,7 @@ public final class NotebookReplica {
             sessions[id] = nil
             throw NotebookReplicaError.noteUnavailable(id)
         }
+        if encryption.isEncrypted(id) { checkLinksIfPending(id) }
         return session
     }
 
@@ -1806,10 +1874,19 @@ public final class NotebookReplica {
         tryBestEffortDeletionCleanup()
     }
 
+    /// Plain note bodies, and notes whose encryption was removed. Encrypted
+    /// notes are never part of it, even while unlocked: this feeds Markdown
+    /// copies, backups and export, which are written in plain text.
     public func persistedNoteSnapshots() async throws -> [NoteSnapshot] {
-        try await records().compactMap { record in
+        var snapshots = try await records().compactMap { record in
             record.kind == .note ? record.snapshot : nil
         }
+        for id in encryption.currentGenerations.keys.sorted(by: { $0.uuidString < $1.uuidString })
+        where !encryption.isEncrypted(id) {
+            if let snapshot = await openEncryptedSnapshot(id) { snapshots.append(snapshot) }
+        }
+        // A note may have been encrypted while this read.
+        return snapshots.filter { !encryption.isEncrypted($0.noteID) }
     }
 
     /// Reads a bounded source prefix without opening an editor or recording
@@ -1842,8 +1919,7 @@ public final class NotebookReplica {
                     text: String(session.text.prefix(characterLimit)),
                     modifiedAt: session.modifiedAt
                 ) : nil
-        } else if case .current(let snapshot) = await noteStorage(id).load(),
-                  snapshot.noteID == id {
+        } else if let snapshot = await readableStoredSnapshot(id) {
             let decode = Task.detached(priority: .userInitiated) {
                 try Task.checkCancellation()
                 let document = try NoteDocument(snapshot: snapshot)
@@ -1862,7 +1938,7 @@ public final class NotebookReplica {
             preview = nil
         }
         try Task.checkCancellation()
-        guard notebookID == catalogSnapshot?.notebookID,
+        guard notebookID == catalogSnapshot?.notebookID, !isLocked(id),
               placements.contains(where: {
                   $0.item.id == id && !$0.isInTrash && !$0.item.isPermanentlyDeleted
               }) else { return nil }
@@ -1883,30 +1959,28 @@ public final class NotebookReplica {
             ($0.item.id, $0)
         })
         var entries: [NotebookSearchCorpus.Entry] = []
+        var unavailable = Set<UUID>()
         var unavailableCount = 0
+        var lockedCount = 0
 
         for placement in active {
             try Task.checkCancellation()
             let text: String?
             if let session = sessions[placement.item.id] {
                 if let load = sessionLoads[placement.item.id] { await load.value }
-                text = session.isEditingEnabled ? session.text : nil
+                // An editor that couldn't lock still holds the text.
+                text = session.isEditingEnabled && !isLocked(placement.item.id) ? session.text : nil
             } else {
-                switch await noteStorage(placement.item.id).load() {
-                case .current(let snapshot):
-                    if snapshot.noteID == placement.item.id {
-                        text = try await Task.detached(priority: .userInitiated) {
-                            try Task.checkCancellation()
-                            return try NoteDocument(snapshot: snapshot).text
-                        }.value
-                    } else {
-                        text = nil
-                    }
-                case .firstLaunch, .recoveryRequired, .blocked:
+                if let snapshot = await readableStoredSnapshot(placement.item.id) {
+                    text = try await Task.detached(priority: .userInitiated) {
+                        try Task.checkCancellation()
+                        return try NoteDocument(snapshot: snapshot).text
+                    }.value
+                } else {
                     text = nil
                 }
             }
-            if text == nil { unavailableCount += 1 }
+            if text == nil { unavailable.insert(placement.item.id) }
             entries.append(NotebookSearchCorpus.Entry(
                 id: placement.item.id,
                 title: Self.searchTitle(from: placement.displayName),
@@ -1915,10 +1989,20 @@ public final class NotebookReplica {
             ))
             await Task.yield()
         }
+        // A note locked while this read is found by its name only, and that
+        // isn't missing.
+        for (index, entry) in entries.enumerated() where isLocked(entry.id) {
+            entries[index] = NotebookSearchCorpus.Entry(
+                id: entry.id, title: entry.title, path: entry.path, text: "")
+            lockedCount += 1
+            unavailable.remove(entry.id)
+        }
+        unavailableCount = unavailable.count
         return NotebookSearchCorpus(
             notebookID: notebookID,
             entries: entries,
-            unavailableCount: unavailableCount
+            unavailableCount: unavailableCount,
+            lockedCount: lockedCount
         )
     }
 
@@ -1945,13 +2029,12 @@ public final class NotebookReplica {
                     editorRevisions[id] = revision
                 }
             } else {
-                switch await noteStorage(id).load() {
-                case .current(let snapshot) where snapshot.noteID == id:
+                if let snapshot = await readableStoredSnapshot(id) {
                     text = try? await Task.detached(priority: .userInitiated) {
                         try Task.checkCancellation()
                         return try NoteDocument(snapshot: snapshot).text
                     }.value
-                case .firstLaunch, .current, .recoveryRequired, .blocked:
+                } else {
                     text = nil
                 }
             }
@@ -1960,6 +2043,11 @@ public final class NotebookReplica {
         }
         guard catalogSnapshot?.heads == startingCatalogHeads else {
             throw NotebookReplicaError.busy
+        }
+        for id in texts.keys where isLocked(id) {
+            texts[id] = nil
+            unavailable.insert(id)
+            editorRevisions[id] = nil
         }
         return NotebookLinkCorpus(
             notes: notes, texts: texts, unavailableIDs: unavailable,
@@ -2077,7 +2165,15 @@ public final class NotebookReplica {
             try await acceptSeed(record)
             return
         }
+        if record.kind == .encryptedNote {
+            try await applySealed(record)
+            return
+        }
         let id = record.snapshot.noteID
+        if encryption.generation(of: id) != nil, !(try deletedIDs.contains(id)) {
+            try await applyPlainToEncrypted(record)
+            return
+        }
         if try catalog.items().contains(where: { $0.id == id && $0.kind != .note }) {
             throw SyncError.identityConflict
         }
@@ -2153,7 +2249,7 @@ public final class NotebookReplica {
         var brokenSessions: Set<UUID> = []
         for (id, session) in sessions where !(try deletedIDs.contains(id)) {
             if let load = sessionLoads[id] { await load.value }
-            if session.isWaitingForRemoteBody { continue }
+            if session.isWaitingForRemoteBody || session.isLocked { continue }
             // A note that needs recovery has nothing to save, and must not
             // keep every other note from syncing.
             if session.needsRecovery {
@@ -2168,12 +2264,23 @@ public final class NotebookReplica {
         var unreadable = brokenSessions
         var nextCache: [UUID: NoteFileStorage.ValidatedSnapshot] = [:]
         var cachedBytes = 0
-        let ids = try storedNoteIDs().filter {
+        let stored = try storedNoteIDs().filter {
             !deleted.contains($0) && (includeUnlisted || listed.contains($0))
         }.sorted(by: { $0.uuidString < $1.uuidString })
-        let total = ids.count + 1 // The catalog is appended after note bodies.
+        // An encrypted note offers its sealed copy, never a plain one.
+        let ids = stored.filter { encryption.generation(of: $0) == nil }
+        let sealedIDs = stored.filter { encryption.generation(of: $0) != nil }
+        // Every body read counts, sealed ones first; the catalog comes last.
+        let total = sealedIDs.count + ids.count + 1
         let progressInterval = max(1, (total + 99) / 100)
         progress?(0, total)
+        for (index, id) in sealedIDs.enumerated() {
+            records.append(contentsOf: await sealedRecords(for: [id], notebookID: catalog.notebookID))
+            let completed = index + 1
+            if completed == 1 || completed.isMultiple(of: progressInterval) {
+                progress?(completed, total)
+            }
+        }
         var loads: [ScannedNote] = []
         for (index, id) in ids.enumerated() {
             if index.isMultiple(of: Self.scanWindow) {
@@ -2202,7 +2309,7 @@ public final class NotebookReplica {
             case .firstLaunch: break
             case .recoveryRequired, .blocked: unreadable.insert(id)
             }
-            let completed = index + 1
+            let completed = sealedIDs.count + index + 1
             if completed == 1 || completed.isMultiple(of: progressInterval) {
                 progress?(completed, total)
             }
@@ -2270,8 +2377,28 @@ public final class NotebookReplica {
             ($0.documentKey, $0.snapshot.heads)
         })
         let unmatched = checkpoints.filter { heads[$0.key] != $0.value }
+        var sealedHistories: [String: Set<ChangeHash>] = [:]
+        for record in records where record.kind == .encryptedNote && unmatched[record.documentKey] != nil {
+            guard let sealed = record.sealedNote else { continue }
+            if let key = contentKey(sealed.noteID, generation: sealed.generation),
+               let snapshot = try? sealed.open(key: key),
+               let document = try? NoteDocument(snapshot: snapshot) {
+                sealedHistories[record.documentKey] = document.historyHashes
+                continue
+            }
+            // Locked: only the heads of the copies stored here can be read.
+            // A copy received while locked waits in pending.
+            let store = sealedStorage(sealed.noteID)
+            var heads = sealed.heads
+            for copy in [await store.previous()].compactMap({ $0 }) + (await store.pending())
+            where copy.documentID == sealed.documentID {
+                heads.formUnion(copy.heads)
+            }
+            sealedHistories[record.documentKey] = NotebookHistoryChecker.changeHashes(heads) ?? []
+        }
         return try await historyChecker.containsHistory(
-            unmatched, records: records, deleted: deleted, progress: progress
+            unmatched, records: records, deleted: deleted,
+            sealedHistories: sealedHistories, progress: progress
         )
     }
 
@@ -2306,7 +2433,7 @@ public final class NotebookReplica {
         return (listed.count, listed.subtracting(try storedNoteIDs()).count)
     }
 
-    private func storedNoteIDs() throws -> [UUID] {
+    func storedNoteIDs() throws -> [UUID] {
         let url = directory.appending(path: "notes")
         do {
             return try FileManager.default.contentsOfDirectory(
@@ -2316,7 +2443,7 @@ public final class NotebookReplica {
         } catch CocoaError.fileReadNoSuchFile { return [] }
     }
 
-    private func ensureAlive(_ id: UUID) throws {
+    func ensureAlive(_ id: UUID) throws {
         guard let catalog else { throw NotebookReplicaError.notJoined }
         guard try catalog.items().contains(where: { $0.id == id }) else {
             throw NotebookCatalogError.itemNotFound
@@ -2516,7 +2643,7 @@ public final class NotebookReplica {
         }) else { throw NotebookImportError.catalogConflict }
     }
 
-    private func waitForWrites() async {
+    func waitForWrites() async {
         while writingCatalog {
             await withCheckedContinuation { writeWaiters.append($0) }
         }
@@ -2524,7 +2651,7 @@ public final class NotebookReplica {
 
     /// True inside a catalog write, so a nested write fails instead of
     /// waiting for itself.
-    @TaskLocal private static var holdsCatalogWrite = false
+    @TaskLocal static var holdsCatalogWrite = false
 
     private func saveCatalog(_ next: NotebookCatalogDocument) async throws {
         try await withCatalogWrite { try await self.persistCatalog(next) }
@@ -2532,7 +2659,7 @@ public final class NotebookReplica {
 
     /// Serializes catalog and unopened-note writes. Callers wait their turn,
     /// so a user edit during a sync download no longer fails as busy.
-    private func withCatalogWrite<T>(
+    func withCatalogWrite<T>(
         _ operation: () async throws -> T
     ) async throws -> T {
         guard !Self.holdsCatalogWrite else { throw NotebookReplicaError.busy }
@@ -2652,6 +2779,12 @@ public final class NotebookReplica {
         }
     }
 
+    /// An encrypted note left for later is checked once it's open and
+    /// unlocked.
+    func checkLinksIfPending(_ id: UUID) {
+        if linkJournal?.pending.contains(id) == true { checkLinks(in: [id]) }
+    }
+
     /// Waits until queued link upkeep has finished.
     func linkUpdatesFinished() async {
         while let run = linkUpdateRun { await run.value }
@@ -2753,8 +2886,9 @@ public final class NotebookReplica {
 
     /// Link upkeep for one note. An open note changes through its session,
     /// so the editor shows it; any other note changes in its file. A note
-    /// whose text isn't here yet stays pending until it arrives. Returns
-    /// the request each rewritten link counts for.
+    /// whose text isn't here yet stays pending until it arrives, and so does
+    /// an encrypted note until it's open and unlocked. Returns the request
+    /// each rewritten link counts for.
     private func updateLinks(in id: UUID) async throws -> (changed: Bool, requests: [UUID?]) {
         let generation = linkMovesRecorded
         let settled = linkMovesInstalled == generation
@@ -2792,6 +2926,8 @@ public final class NotebookReplica {
             done()
             return (changed || !requests.isEmpty, requests)
         }
+        // Its text lives sealed; only its session may change it.
+        guard !isEncrypted(id) else { return (false, []) }
         let (notes, lookup) = currentLinkLookup
         let inCharge = Set(linkJournal.map { Array($0.inCharge.keys) } ?? [])
         // A first look without the write lock; most notes need nothing.
@@ -2803,10 +2939,11 @@ public final class NotebookReplica {
             done()
             return (false, [])
         }
-        enum Locked { case opened, checked(changed: Bool, requests: [UUID?]) }
+        enum Locked { case opened, encrypted, checked(changed: Bool, requests: [UUID?]) }
         let locked: Locked = try await withCatalogWrite {
             // The note may have opened, changed or gone meanwhile.
             guard self.sessions[id] == nil else { return .opened }
+            guard !self.isEncrypted(id) else { return .encrypted }
             let (notes, lookup) = self.currentLinkLookup
             let inCharge = Set(self.linkJournal.map { Array($0.inCharge.keys) } ?? [])
             guard notes[id] != nil else { return .checked(changed: false, requests: []) }
@@ -2829,6 +2966,8 @@ public final class NotebookReplica {
             // Go through its session instead.
             linkUpdateQueue.insert(id)
             return (false, [])
+        case .encrypted:
+            return (false, [])
         case .checked(let changed, let requests):
             done()
             return (changed, requests)
@@ -2847,7 +2986,7 @@ public final class NotebookReplica {
 
     /// Returns the notes whose place changed.
     @discardableResult
-    private func persistCatalog(
+    func persistCatalog(
         _ next: NotebookCatalogDocument, local: Bool = false
     ) async throws -> Set<UUID> {
         try await catalogWriteSuspension?()
@@ -2936,6 +3075,7 @@ public final class NotebookReplica {
         if self.textRuleNotes != textRuleNotes { self.textRuleNotes = textRuleNotes }
         defaultNewNoteParentID = try document.defaultNewNoteParentID()
         try updateRecentProjection(from: document, placements: nextPlacements)
+        installEncryption(try document.encryptionMetadata())
         searchBodyGeneration &+= 1
         for id in try deletedIDs { sessions[id]?.markPermanentlyDeleted() }
         releaseLinksMovedElsewhere(notebookID: document.notebookID)

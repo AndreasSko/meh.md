@@ -29,6 +29,7 @@ public final class FakeS3Server: @unchecked Sendable {
     private var _putFailurePrefix = ""
     private var _putFailureMethod = "PUT"
     private var _storedBeforePut: [String: Data] = [:]
+    private var _storedOnPut: (prefix: String, key: String, data: Data)?
 
     /// A failed PUT. With `afterStoring`, the object is stored but the
     /// reply is still an error, as when a response is lost on the way back.
@@ -99,6 +100,12 @@ public final class FakeS3Server: @unchecked Sendable {
         lock.withLock { _storedBeforePut[bucket + "/" + key] = data }
     }
 
+    /// Stores `data` at `key` when the next PUT to a key under `prefix`
+    /// arrives, as another device writing at that moment would.
+    public func storeOnNextPut(under prefix: String, _ data: Data, bucket: String, key: String) {
+        lock.withLock { _storedOnPut = (bucket + "/" + prefix, bucket + "/" + key, data) }
+    }
+
     /// Fails the next DELETE requests to keys under `prefix` with a 503.
     public func failNextDeletes(_ count: Int, prefix: String = "") {
         failNext(count, method: "DELETE", with: PutFailure(), prefix: prefix)
@@ -160,6 +167,10 @@ public final class FakeS3Server: @unchecked Sendable {
             case "PUT":
                 if let first = _storedBeforePut.removeValue(forKey: full) {
                     objects[full] = first
+                }
+                if let other = _storedOnPut, full.hasPrefix(other.prefix) {
+                    _storedOnPut = nil
+                    objects[other.key] = other.data
                 }
                 if request.value(forHTTPHeaderField: "If-None-Match") == "*" {
                     switch _conditionalWrites {

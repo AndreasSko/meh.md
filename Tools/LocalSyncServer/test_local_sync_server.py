@@ -206,6 +206,30 @@ class WorkspaceStoreTests(unittest.TestCase):
         self.assertEqual(second["records"], notes[1:])
         self.assertFalse(second["hasMore"])
 
+    def test_older_readers_get_the_catalog_instead_of_sealed_notes(self) -> None:
+        notebook_id = uuid.UUID("628FC016-B345-4B2E-A004-1942FFB800B6")
+        catalog = make_v2_record(b"catalog", notebook_id, notebook_id, "catalog")
+        plain = make_v2_record(b"plain", notebook_id, uuid.UUID(int=10))
+        sealed = make_v2_record(
+            b"sealed", notebook_id, uuid.UUID(int=11), "encryptedNote"
+        )
+        newer = make_v2_record(b"catalog-3", notebook_id, notebook_id, "catalog")
+        self.store.bootstrap("workspace", catalog, 2)
+        for record in (plain, sealed, newer):
+            self.store.publish("workspace", record, 2)
+
+        first = self.store.fetch("workspace", protocol_version=2)
+        self.assertEqual(first["records"], [catalog, plain])
+        self.assertTrue(first["hasMore"])
+        # At the sealed note the reader gets the newest catalog, which asks
+        # for an update, and its cursor doesn't move.
+        held = self.store.fetch("workspace", first["cursor"], protocol_version=2)
+        self.assertEqual(held["records"], [newer])
+        self.assertEqual(held["cursor"], first["cursor"])
+
+        current = self.store.fetch("workspace", protocol_version=2, reader_format=3)
+        self.assertEqual(current["records"], [catalog, plain, sealed, newer])
+
     def test_v2_first_catalog_wins_across_fresh_proposals(self) -> None:
         first_id = uuid.UUID(int=100)
         second_id = uuid.UUID(int=101)

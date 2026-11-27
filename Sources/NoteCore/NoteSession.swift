@@ -79,7 +79,7 @@ public final class NoteSession {
         }
     }
 
-    @ObservationIgnored private let storage: any NoteStorage
+    @ObservationIgnored private var storage: any NoteStorage
     @ObservationIgnored private let saveScheduling: NoteSaveSchedulingPolicy
     @ObservationIgnored private var document: NoteDocument?
     @ObservationIgnored private var cachedHistoryReader: (
@@ -202,6 +202,71 @@ public final class NoteSession {
         case let .blocked(failure):
             status = .blocked(failure)
         }
+    }
+
+    /// Encrypting or decrypting a note moves its storage. The save that
+    /// may be running finishes in the old one; every later save uses the
+    /// new one. Nothing else suspends between the check and the swap.
+    func switchStorage(to storage: any NoteStorage) async {
+        while loadInFlight || recoveryInFlight || saveTask != nil {
+            await waitForPendingSave()
+        }
+        self.storage = storage
+    }
+
+    /// The note locked again: the editor shows nothing of it until it is
+    /// opened with its password again.
+    public private(set) var isLocked = false
+
+    /// A session for an encrypted note that is locked here. It shows
+    /// nothing until `unlock(with:)` gives it the note's storage.
+    static func locked() -> NoteSession {
+        let session = NoteSession(storage: LockedNoteStorage())
+        session.isLocked = true
+        session.isEditingSuspended = true
+        session.loadStarted = true
+        return session
+    }
+
+    /// Opens the note with its storage after its password was entered.
+    func unlock(with storage: any NoteStorage) async {
+        guard isLocked else { return }
+        self.storage = storage
+        isLocked = false
+        isEditingSuspended = false
+        loadStarted = false
+        status = .loading
+        await load()
+    }
+
+    /// Returns false, and the note stays open, when what was typed can't
+    /// be saved: locking never drops it.
+    @discardableResult
+    func lock() async -> Bool {
+        guard !isLocked else { return true }
+        if let document, document.heads != persistedHeads {
+            do { try await flush() } catch { return false }
+        }
+        // Nothing can be typed between the save above and this point.
+        isEditingSuspended = true
+        cancelDelayedSave()
+        await waitForPendingSave()
+        // Another lock may have finished while this one waited.
+        guard !isLocked else { return true }
+        isLocked = true
+        status = .loading
+        recoveryErrorMessage = nil
+        lastSaveFailure = nil
+        document = nil
+        cachedHistoryReader = nil
+        editorRevision = nil
+        cachedSnapshot = nil
+        persistedHeads = nil
+        persistedSnapshot = nil
+        text = ""
+        // The note's storage holds its key; a locked session keeps none.
+        storage = LockedNoteStorage()
+        return true
     }
 
     func markPermanentlyDeleted() {
@@ -645,5 +710,16 @@ public final class NoteSession {
             return description
         }
         return String(describing: error)
+    }
+}
+
+/// The storage of a locked session: it reads and writes nothing.
+private struct LockedNoteStorage: NoteStorage {
+    func load() async -> NoteLoadResult {
+        .blocked(NoteLoadFailure(current: .unreadable, previous: .unreadable))
+    }
+    func save(_ snapshot: NoteSnapshot) async throws { throw SyncError.localSaveRequired }
+    func recover(_ recovery: NoteRecovery) async throws -> NoteSnapshot {
+        throw SyncError.localSaveRequired
     }
 }

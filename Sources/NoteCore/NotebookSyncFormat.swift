@@ -18,6 +18,7 @@ public enum NotebookSyncFormat {
     }
 
     public static func version(of record: SyncRecord) throws -> UInt64 {
+        if record.kind == .encryptedNote { return 3 }
         guard record.kind == .catalog else { return 1 }
         let document = try Document(record.snapshot.data)
         guard let snapshot = record.catalogSnapshot else { throw SyncError.invalidRecord }

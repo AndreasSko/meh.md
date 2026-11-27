@@ -4,6 +4,12 @@ import Synchronization
 
 public enum SyncDocumentKind: String, Codable, Sendable {
     case note, catalog
+    /// One generation of an encrypted note, sealed with its content key.
+    /// Its document ID is the generation's own, see `NoteGeneration`.
+    case encryptedNote
+
+    /// Both note kinds: permanent deletion and storage treat them alike.
+    var isNoteBody: Bool { self != .catalog }
 }
 
 /// Version 1 preserves the single-note wire format. Version 2 binds each
@@ -30,6 +36,24 @@ public struct SyncRecord: Codable, Equatable, Sendable {
         kind = .note
         self.notebookID = notebookID
         id = Self.digest(snapshot: snapshot, kind: .note, notebookID: notebookID)
+    }
+
+    init(sealed: SealedNote, notebookID: UUID) {
+        snapshot = NoteSnapshot(data: sealed.data, heads: sealed.heads, noteID: sealed.documentID)
+        protocolVersion = 2
+        kind = .encryptedNote
+        self.notebookID = notebookID
+        id = Self.digest(snapshot: snapshot, kind: .encryptedNote, notebookID: notebookID)
+    }
+
+    /// The note a body belongs to. A sealed copy's document ID is its
+    /// generation's, so the note comes from its header.
+    var bodyNoteID: UUID { sealedNote?.noteID ?? snapshot.noteID }
+
+    /// The sealed body of an `encryptedNote` record.
+    var sealedNote: SealedNote? {
+        guard kind == .encryptedNote else { return nil }
+        return try? SealedNote(data: snapshot.data)
     }
 
     public init(catalog: NotebookCatalogSnapshot) {
@@ -95,6 +119,13 @@ public struct SyncRecord: Codable, Equatable, Sendable {
             switch kind {
             case .note:
                 _ = try NoteDocument(snapshot: snapshot)
+                return nil
+            case .encryptedNote:
+                // Only the header can be checked without the key. Opening
+                // checks the body against it.
+                guard let sealed = try? SealedNote(data: snapshot.data),
+                      sealed.documentID == snapshot.noteID, sealed.heads == snapshot.heads
+                else { throw SyncError.invalidRecord }
                 return nil
             case .catalog:
                 guard snapshot.noteID == notebookID, let catalogSnapshot else {

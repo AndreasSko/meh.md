@@ -27,6 +27,13 @@ MAX_PAGE_SIZE = 1_000
 DEFAULT_PAGE_SIZE = 100
 
 
+# Plain and encrypted note bodies; permanent deletion treats them alike.
+NOTE_BODY_KINDS = ("note", "encryptedNote")
+# The notebook format that adds encryptedNote records. Readers say which
+# format they know in the X-Meh-Sync-Format header.
+ENCRYPTED_NOTE_FORMAT = 3
+
+
 def encode_json(value: object) -> bytes:
     return (
         json.dumps(
@@ -110,7 +117,7 @@ class WorkspaceStore:
             self._bind_notebook(state, checked_record, checked_version)
             if (
                 checked_version == 2
-                and checked_record["kind"] == "note"
+                and checked_record["kind"] in NOTE_BODY_KINDS
                 and checked_record["snapshot"]["noteID"]
                 in state["deletedNoteIDs"]
             ):
@@ -151,7 +158,7 @@ class WorkspaceStore:
             state["records"] = [
                 None
                 if record is not None
-                and record["kind"] == "note"
+                and record["kind"] in NOTE_BODY_KINDS
                 and record["snapshot"]["noteID"] in deleted
                 else record
                 for record in state["records"]
@@ -164,6 +171,7 @@ class WorkspaceStore:
         cursor: object = None,
         limit: object = DEFAULT_PAGE_SIZE,
         protocol_version: int = 1,
+        reader_format: int = 1,
     ) -> dict[str, Any]:
         checked_scope = self._validate_scope(scope)
         checked_limit = self._validate_limit(limit)
@@ -195,7 +203,40 @@ class WorkspaceStore:
                     "A stored record exceeds the response-size limit.",
                     500,
                 )
+            if reader_format < ENCRYPTED_NOTE_FORMAT:
+                return self._older_reader_page(storage_scope, records, offset, low)
             return self._page(storage_scope, records, offset, low)
+
+    def _older_reader_page(
+        self,
+        scope: str,
+        records: list[dict[str, Any] | None],
+        offset: int,
+        end: int,
+    ) -> dict[str, Any]:
+        """An app that can't decode sealed notes fails on the whole page.
+        It gets the records before the first one, and at that record the
+        newest catalog instead, which tells it to update. Its cursor stays."""
+        for index in range(offset, end):
+            record = records[index]
+            if record is None or record.get("kind") != "encryptedNote":
+                continue
+            if index > offset:
+                return self._page(scope, records, offset, index)
+            catalog = next(
+                (
+                    item
+                    for item in reversed(records)
+                    if item is not None and item.get("kind") == "catalog"
+                ),
+                None,
+            )
+            return {
+                "records": [catalog] if catalog is not None else [],
+                "cursor": self._encode_cursor(scope, offset),
+                "hasMore": True,
+            }
+        return self._page(scope, records, offset, end)
 
     def _page(
         self,
@@ -322,7 +363,7 @@ class WorkspaceStore:
                 )
                 deleted_note_id_set = set(deleted_note_ids)
                 if any(
-                    item["kind"] == "note"
+                    item["kind"] in NOTE_BODY_KINDS
                     and item["snapshot"]["noteID"] in deleted_note_id_set
                     for item in live_records
                 ):
@@ -552,7 +593,7 @@ class WorkspaceStore:
             kind = value.get("kind")
             notebook_id = value.get("notebookID")
             if value.get("protocolVersion") != 2 or kind not in (
-                "note",
+                *NOTE_BODY_KINDS,
                 "catalog",
             ):
                 raise StoreError(
@@ -767,10 +808,17 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
                     default=str(DEFAULT_PAGE_SIZE),
                 ),
                 version,
+                self._reader_format(),
             )
             self._send_json(200, result)
         except StoreError as error:
             self._send_error(error)
+
+    def _reader_format(self) -> int:
+        try:
+            return int(self.headers.get("X-Meh-Sync-Format", "1"))
+        except ValueError:
+            return 1
 
     def _read_json_body(self) -> dict[str, Any]:
         content_length = self.headers.get("Content-Length")

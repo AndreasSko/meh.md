@@ -393,8 +393,10 @@ public final class NotebookSyncCoordinator {
         let remembered = state.deletedIDs.union(try replica.deletedIDs)
         let checkpoints = state.appliedHeads.merging(state.acknowledgedHeads) { $0.union($1) }
         diagnosticLog?.record("history_check_start", counts: ["checkpoints": checkpoints.count])
+        // A plain body or an older generation of an encrypted note is
+        // replaced by its current sealed copy, so it is no longer kept here.
         let hasHistory = try await replica.containsHistory(
-            checkpoints, deleted: remembered,
+            checkpoints, deleted: remembered.union(replica.supersededBodyIDs),
             scanProgress: { [weak self] completed, total in
                 self?.updateProgress(
                     phase: .checking, phaseFraction: 0.5 * Self.fraction(completed, total),
@@ -412,6 +414,7 @@ public final class NotebookSyncCoordinator {
         // A note that was unreadable when its newer versions arrived is
         // readable again, for example after the user restored it.
         let readableAgain = (state.skippedNotes ?? []).subtracting(replica.unreadableNoteIDs)
+            .subtracting(replica.lockedNoteIDs)
         if !readableAgain.isEmpty {
             diagnosticLog?.record("replay_recovered_notes", counts: ["notes": readableAgain.count])
             state.skippedNotes?.subtract(readableAgain)
@@ -462,6 +465,12 @@ public final class NotebookSyncCoordinator {
                     // this page's cursor, so the version is received again.
                     state.skippedNotes = (state.skippedNotes ?? []).union([id])
                     diagnosticLog?.record("note_unreadable_skipped")
+                } catch NotebookReplicaError.noteLocked(let id)
+                    where record.kind == .note && id == record.snapshot.noteID {
+                    // A plain copy written before the note was encrypted
+                    // waits until it is unlocked here, then is received again.
+                    state.skippedNotes = (state.skippedNotes ?? []).union([id])
+                    diagnosticLog?.record("note_locked_skipped")
                 }
                 if record.kind == .catalog { recordCatalogAcceptance(record, before: before) }
                 applied += 1
@@ -476,6 +485,9 @@ public final class NotebookSyncCoordinator {
                 )
             }
             diagnosticLog?.record("page_applied")
+            // A sealed copy can arrive before the catalog that names its key;
+            // it is merged once that catalog is installed.
+            await replica.waitForEncryptionUpkeep()
             if page.hasMore && page.cursor == state.cursor { throw SyncError.invalidCursor }
             let persisted = try await replica.records(includeUnlisted: true)
             let persistedByKey = Dictionary(
@@ -496,7 +508,7 @@ public final class NotebookSyncCoordinator {
                 counts: [
                     "catalogs": page.records.count { $0.kind == .catalog },
                     "exactAcknowledgements": exactAcknowledgements,
-                    "notes": page.records.count { $0.kind == .note },
+                    "notes": page.records.count { $0.kind.isNoteBody },
                     "records": page.records.count,
                 ]
             )
@@ -539,14 +551,14 @@ public final class NotebookSyncCoordinator {
             "withoutBody": catalogNotes.withoutBody,
         ])
         let pendingNotes = outgoing.filter {
-            $0.kind == .note
+            $0.kind.isNoteBody
                 && state.acknowledgedHeads[$0.documentKey] != $0.snapshot.heads
         }
-        let pendingCatalog = outgoing.first {
+        var pendingCatalog = outgoing.first {
             $0.kind == .catalog
                 && state.acknowledgedHeads[$0.documentKey] != $0.snapshot.heads
         }
-        let notes = outgoing.filter { $0.kind == .note }
+        let notes = outgoing.filter { $0.kind.isNoteBody }
         let noAcknowledgement = notes.filter {
             state.acknowledgedHeads[$0.documentKey] == nil
         }.count
@@ -577,13 +589,29 @@ public final class NotebookSyncCoordinator {
             phaseFraction: pendingNotes.isEmpty ? 1 : 0,
             completedUnits: 0, totalUnits: pendingNotes.count
         )
+        // Older apps learn they need an update from the format 3 catalog.
+        // It goes out before the first sealed note, so no backend shows
+        // sealed notes without it; if it fails, they wait too. It goes out
+        // even when it came from another device: S3 readers read each
+        // device's log on its own.
+        if let catalog = outgoing.first(where: { $0.kind == .catalog }),
+           pendingNotes.contains(where: { $0.kind == .encryptedNote }),
+           (try? NotebookSyncFormat.version(of: catalog)) ?? 1 >= 3 {
+            updateProgress(phase: .uploadingCatalog)
+            try await publish([catalog], state: &state, completedNoteCount: 0)
+            if pendingCatalog?.id == catalog.id { pendingCatalog = nil }
+        }
         var oversizedError: (any Error)?
         for start in stride(from: 0, to: pendingNotes.count, by: 50) {
             try Task.checkCancellation()
             let end = min(start + 50, pendingNotes.count)
             let capturedBatch = Array(pendingNotes[start..<end])
             let deleted = try replica.deletedIDs
-            let batch = capturedBatch.filter { !deleted.contains($0.snapshot.noteID) }
+            // A note encrypted since the scan never uploads its plain copy.
+            let batch = capturedBatch.filter {
+                !deleted.contains($0.bodyNoteID)
+                    && !($0.kind == .note && replica.encryption.generation(of: $0.snapshot.noteID) != nil)
+            }
             let skipped = capturedBatch.count - batch.count
             if skipped > 0 {
                 skippedUploadCount += skipped
@@ -613,6 +641,20 @@ public final class NotebookSyncCoordinator {
                 oversizedError = oversizedError ?? error
             }
         }
+        // Once a sealed copy is stored remotely, the copies it covers go.
+        // The catalog that says so is uploaded now; their removal below
+        // waits for it, like a permanent deletion.
+        var catalogRecord = outgoing.first { $0.kind == .catalog }
+        do {
+            if try await replica.retireCoveredBodies(acknowledged: state.acknowledgedHeads),
+               let snapshot = replica.catalogSnapshot {
+                let record = SyncRecord(catalog: snapshot)
+                catalogRecord = record
+                pendingCatalog = record
+            }
+        } catch where !Task.isCancelled {
+            diagnosticLog?.record("retire_error:" + NotebookSyncEventLog.errorCode(error))
+        }
         if let pendingCatalog {
             updateProgress(phase: .uploadingCatalog)
             try await publish([pendingCatalog], state: &state, completedNoteCount: 0)
@@ -623,12 +665,14 @@ public final class NotebookSyncCoordinator {
         // Purge only identities represented by a remotely acknowledged catalog.
         // A deletion made during an upload remains pending until its own marker
         // has been published; removing its body earlier could strand a peer.
-        if let publishedCatalog = outgoing.first(where: { $0.kind == .catalog }),
+        if let publishedCatalog = catalogRecord,
             state.acknowledgedHeads[publishedCatalog.documentKey]
                 == publishedCatalog.snapshot.heads,
             let snapshot = publishedCatalog.catalogSnapshot
         {
-            let deleted = try await replica.permanentlyDeletedIDs(in: snapshot)
+            let permanentlyDeleted = try await replica.permanentlyDeletedIDs(in: snapshot)
+            let deleted = try permanentlyDeleted.union(
+                replica.encryptedBodyIDsToPurge(in: snapshot, deleted: permanentlyDeleted))
             if !deleted.isEmpty {
                 updateProgress(phase: .cleaningUp, cleanupItemCount: deleted.count)
                 diagnosticLog?.record("deletion_cleanup_start", counts: ["items": deleted.count])

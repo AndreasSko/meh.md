@@ -83,15 +83,19 @@ public actor NotebookMarkdownPublisher {
         self.maximumCachedBytes = max(0, maximumCachedBytes)
     }
 
+    /// Notes in `excluding`, such as encrypted ones, get no copy; a copy
+    /// published before is removed.
     public func publish(
         catalog: NotebookCatalogSnapshot,
         placements suppliedPlacements: [NotebookPlacement],
-        notes: [NoteSnapshot]
+        notes: [NoteSnapshot],
+        excluding excluded: Set<UUID> = []
     ) throws {
         try publish(
             catalog: catalog,
             placements: suppliedPlacements,
             notes: notes,
+            excluding: excluded,
             afterStage: { _ in }
         )
     }
@@ -100,6 +104,7 @@ public actor NotebookMarkdownPublisher {
         catalog: NotebookCatalogSnapshot,
         placements suppliedPlacements: [NotebookPlacement],
         notes: [NoteSnapshot],
+        excluding excluded: Set<UUID> = [],
         afterStage: (NotebookMarkdownPublishStage) throws -> Void
     ) throws {
         lastDecodedNoteCount = 0
@@ -108,7 +113,8 @@ public actor NotebookMarkdownPublisher {
         guard placements == suppliedPlacements else {
             throw NotebookMarkdownPublisherError.invalidCatalog
         }
-        let plan = try makePlan(placements: placements, notes: notes)
+        let plan = try makePlan(
+            placements: placements.filter { !excluded.contains($0.item.id) }, notes: notes)
         try prepareRoot()
         var manifest = try loadOrCreateManifest(notebookID: catalog.notebookID)
         try recover(&manifest)

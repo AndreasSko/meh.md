@@ -10,6 +10,7 @@ public enum NotebookImportError: Error, Equatable, LocalizedError {
     case catalogConflict
     case identityConflict(UUID)
     case notebookIdentityMismatch
+    case encryptedDestination
 
     public var errorDescription: String? {
         switch self {
@@ -29,6 +30,8 @@ public enum NotebookImportError: Error, Equatable, LocalizedError {
             "An imported item has the same identity as an existing notebook item."
         case .notebookIdentityMismatch:
             "This saved import belongs to a different notebook."
+        case .encryptedDestination:
+            "Files can’t be imported into an encrypted folder yet."
         }
     }
 }

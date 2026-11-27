@@ -76,7 +76,7 @@ struct CloudKitSnapshotRecoveryProof {
         }
         var remaining: [SyncRecord] = []
         for required in uncovered {
-            if required.kind == .note, required.notebookID == record.notebookID,
+            if required.kind.isNoteBody, required.notebookID == record.notebookID,
                deletedIDs.contains(required.snapshot.noteID) { continue }
             if snapshotHistoryIdentityMatches(required, record),
                try history(required).isSubset(of: candidateHistory) { continue }
