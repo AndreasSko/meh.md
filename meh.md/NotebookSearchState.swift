@@ -27,6 +27,8 @@ final class NotebookSearchState {
     private(set) var results: [NotebookSearchResult] = []
     private(set) var isPreparing = false
     private(set) var unavailableCount = 0
+    /// Locked notes, searched by name only.
+    private(set) var lockedCount = 0
     private(set) var error: String?
     @ObservationIgnored private var corpus: NotebookSearchCorpus?
     @ObservationIgnored private var corpusRevision: NotebookSearchRevision?
@@ -61,6 +63,7 @@ final class NotebookSearchState {
         if scopeChanged {
             results = []
             unavailableCount = 0
+            lockedCount = 0
             selectedResultID = nil
             quickSelectionID = nil
         } else {
@@ -70,7 +73,11 @@ final class NotebookSearchState {
                 $0.item.kind == .note && !$0.isInTrash
                     && !$0.item.isPermanentlyDeleted
             }.map(\.item.id))
-            results.removeAll { !activeIDs.contains($0.id) }
+            // A note that locked loses its excerpt now, not after the
+            // rebuild.
+            results.removeAll {
+                !activeIDs.contains($0.id) || (replica.isLocked($0.id) && !$0.excerpt.isEmpty)
+            }
             if selectedResultID.map({ !activeIDs.contains($0) }) == true {
                 selectedResultID = nil
             }
@@ -103,6 +110,7 @@ final class NotebookSearchState {
                         corpusReplicaID = replicaID
                         corpusRevision = revision
                         unavailableCount = source.unavailableCount
+                        lockedCount = source.lockedCount
                     }
                 }
             }
@@ -135,6 +143,7 @@ final class NotebookSearchState {
             corpusRevision = revision
             resultsQuery = query
             unavailableCount = source.unavailableCount
+            lockedCount = source.lockedCount
             results = matches
             if showingQuickOpen {
                 let selectionIsPresent = matches.contains {
@@ -179,6 +188,7 @@ final class NotebookSearchState {
         isPresented = false
         showingQuickOpen = false
         unavailableCount = 0
+        lockedCount = 0
         isPreparing = false
         error = nil
     }

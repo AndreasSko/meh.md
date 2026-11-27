@@ -127,6 +127,8 @@ final class NotebookWorkspace {
     }
 
     private(set) var replica: NotebookReplica?
+    /// Unlocking encrypted notes, and locking them again, for every window.
+    let encryption = NotebookEncryptionController(defaults: .standard)
     private(set) var sync: NotebookSyncCoordinator?
     /// Moves the bytes of files; nil until a storage that can is ready.
     private(set) var attachmentSync: NotebookAttachmentSync?
@@ -772,14 +774,20 @@ final class NotebookWorkspace {
             guard let catalog = replica.catalogSnapshot else {
                 throw NotebookReplicaError.catalogUnavailable
             }
-            let placements = replica.placements
             let notes = try await replica.persistedNoteSnapshots()
+            // Encrypted notes stay encrypted in backups. One this device has
+            // no protected copy of yet is left out, not written as text.
+            let sealedNotes = await replica.encryptedBackupFiles()
+            let encrypted = replica.encryptedNoteIDs
+            let placements = replica.placements.filter {
+                !encrypted.contains($0.item.id) || sealedNotes[$0.item.id] != nil
+            }
             try Task.checkCancellation()
             let store = backupStore ?? NotebookMarkdownBackupStore(directory: backupDirectory)
             backupStore = store
             lastBackup = try await store.createBackup(
                 catalog: catalog, placements: placements, notes: notes,
-                retentionCount: backupRetentionCount
+                sealedNotes: sealedNotes, retentionCount: backupRetentionCount
             )
             backupError = nil
             backupRetryNotBefore = nil
@@ -1254,6 +1262,11 @@ final class NotebookWorkspace {
         guard sceneActivityPhases[id] != phase else { return }
         sceneActivityPhases[id] = phase
         if phase == .active {
+            encryption.appBecameActive(replica)
+        } else if sceneActivityPhases.values.allSatisfy({ Self.hasLeftApp($0) }) {
+            encryption.appEnteredBackground(replica)
+        }
+        if phase == .active {
             activeSceneIDs.insert(id)
         } else {
             activeSceneIDs.remove(id)
@@ -1268,6 +1281,17 @@ final class NotebookWorkspace {
         if phase == .background {
             Task { await syncEventLog.flush() }
         }
+        #endif
+    }
+
+    /// The app was left once every window is away. On iPhone and iPad a
+    /// window is only inactive during a Face ID check or with Control Center
+    /// open; on the Mac, windows of an app in the background are inactive.
+    private static func hasLeftApp(_ phase: SceneActivityPhase) -> Bool {
+        #if os(macOS)
+        phase != .active
+        #else
+        phase == .background
         #endif
     }
 
@@ -2392,10 +2416,12 @@ final class NotebookWorkspace {
             guard let catalog = replica.catalogSnapshot else { return }
             let placements = replica.placements
             let notes = try await replica.persistedNoteSnapshots()
+            // Markdown copies are plain text: encrypted notes get none.
             try await publisher.publish(
                 catalog: catalog,
                 placements: placements,
-                notes: notes
+                notes: notes,
+                excluding: replica.encryptedNoteIDs
             )
             copiesURL = output.appending(path: "Markdown")
             copyError = nil

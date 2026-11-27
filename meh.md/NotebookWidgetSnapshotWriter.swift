@@ -98,7 +98,8 @@ final class NotebookWidgetSnapshotWriter {
         cache = cache.filter { wanted.contains($0.key) }
         for id in wanted where cache[id] == nil || staleIDs.contains(id) {
             guard !Task.isCancelled else { return }
-            let preview = try? await replica.notePreview(
+            // Widgets keep their text on disk: encrypted notes never.
+            let preview = replica.isEncrypted(id) ? nil : try? await replica.notePreview(
                 for: id, characterLimit: Self.contentCharacterLimit
             )
             // A superseded write must not touch the cache the newer one uses.

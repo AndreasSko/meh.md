@@ -41,6 +41,17 @@ struct NotebookSettingsView: View {
                 NotebookFeedbackSection(
                     log: workspace.syncEventLog, storage: workspace.syncStorage
                 )
+                if replica.isEncryptionEnabled || !replica.passwordsInUse.isEmpty {
+                    Section {
+                        NavigationLink {
+                            NotebookEncryptedNotesSettingsView(
+                                replica: replica, controller: workspace.encryption)
+                        } label: {
+                            Label("Encrypted Notes", systemImage: "lock")
+                        }
+                        .accessibilityIdentifier("notebook-encrypted-notes-settings")
+                    }
+                }
                 Section {
                     NavigationLink {
                         NotebookLabsView(replica: replica)
@@ -79,7 +90,7 @@ struct NotebookSettingsView: View {
 
 #if os(macOS)
 enum NotebookSettingsTab: Hashable {
-    case general, appearance, syncBackups, labs
+    case general, appearance, syncBackups, encryption, labs
 }
 
 /// The tab the Settings window shows. Notebook windows set it before they
@@ -160,6 +171,14 @@ struct NotebookMacSettingsView: View {
                         beforeExport: { try await replica.flushOpenNotes() },
                         onOpenNote: openNote
                     )
+                }
+            }
+            if replica.isEncryptionEnabled || !replica.passwordsInUse.isEmpty {
+                Tab("Encrypted Notes", systemImage: "lock", value: .encryption) {
+                    NavigationStack {
+                        NotebookEncryptedNotesSettingsView(
+                            replica: replica, controller: workspace.encryption)
+                    }
                 }
             }
             Tab("Labs", systemImage: "flask", value: .labs) {
@@ -360,6 +379,7 @@ private struct NotebookSettingsSignature: View {
 /// Experiments that are off until someone turns them on on this device.
 private struct NotebookLabsView: View {
     let replica: NotebookReplica
+    @State private var encryptionError: String?
     @AppStorage(MarkdownTimeCalculator.enabledKey, store: NotebookEditorPreferences.store)
     private var timeCalculator = false
     @AppStorage(SpeakerTimer.enabledKey, store: NotebookEditorPreferences.store)
@@ -382,6 +402,28 @@ private struct NotebookLabsView: View {
                 NotebookTimeCalculatorSample()
             } footer: {
                 Text("End a line with = to add up the times above it. Turn it on for a note in … › Editor Display.")
+            }
+            Section {
+                Toggle(isOn: Binding(
+                    get: { replica.isEncryptionEnabled },
+                    set: { enabled in
+                        encryptionError = nil
+                        Task {
+                            do { try await replica.setEncryptionEnabled(enabled) } catch {
+                                encryptionError = error.localizedDescription
+                            }
+                        }
+                    }
+                )) {
+                    Label("Encrypted Notes", systemImage: "lock")
+                }
+                .accessibilityIdentifier("notebook-labs-encryption")
+            } footer: {
+                if let encryptionError {
+                    Text(encryptionError)
+                } else {
+                    Text("Encrypt a note or a folder with a password from its menu. Turning this on shows it on all your devices. Turning it off only hides the menu items; encrypted notes keep working.")
+                }
             }
             Section {
                 Toggle(isOn: $speakerMode) {

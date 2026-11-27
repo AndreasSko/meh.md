@@ -936,6 +936,8 @@ private struct NotebookNoteCard: View {
 
     var body: some View {
         let id = placement.item.id
+        // A note encrypted since its text was read shows none of it.
+        let preview = scene.replica.isEncrypted(id) ? nil : preview
         NotebookPageButton(
             isRenaming: isCompact && scene.editingID == id, action: action
         ) {
@@ -983,11 +985,15 @@ private struct NotebookNoteCard: View {
             .contentShape(.rect(cornerRadius: 14))
         }
         .task(id: NotebookCardSource(id, in: scene.replica.searchRevision)) {
+            if scene.replica.isEncrypted(id) {
+                self.preview = nil
+                return
+            }
             // A first load is immediate; refreshes wait until edits pause.
-            if preview != nil {
+            if self.preview != nil {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
             }
-            preview = try? await scene.replica.notePreview(for: id, characterLimit: 600)
+            self.preview = try? await scene.replica.notePreview(for: id, characterLimit: 600)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
