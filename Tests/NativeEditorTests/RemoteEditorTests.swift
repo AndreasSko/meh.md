@@ -556,15 +556,9 @@ final class RemoteEditorTests: XCTestCase {
         let originalSize = try XCTUnwrap(textView.font).pointSize
         model.fontSize = 24
         model.fontFamily = .serif
-        // The editor applies the new font after the update, in an edit of
-        // the text's attributes.
         let serif = MarkdownPresentation.bodyFont(for: .serif, pointSize: 24).fontName
-        let serifApplied = expectation(
-            forNotification: NSTextStorage.didProcessEditingNotification,
-            object: textView.textStorage
-        ) { _ in textView.font?.fontName == serif }
         model.receiveRemote(text: "remote replacement", revision: revision(9))
-        wait(for: [serifApplied], timeout: 10)
+        mounted.flushUpdates { textView.font?.fontName == serif }
 
         XCTAssertGreaterThan(try XCTUnwrap(textView.font).pointSize, originalSize)
         XCTAssertEqual(try XCTUnwrap(textView.font).fontName, serif)
