@@ -214,6 +214,15 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         XCTAssertEqual(MarkdownEditingRules.firstBlankOffset(in: plain), 16)
     }
 
+    func testBodyStartsAfterClosedFrontmatter() {
+        XCTAssertEqual(MarkdownEditingRules.bodyStartOffset(in: "Plain note\n"), 0)
+        XCTAssertEqual(MarkdownEditingRules.bodyStartOffset(in: ""), 0)
+        let note = "---\ntags: travel\n---\nHarbor"
+        XCTAssertEqual(MarkdownEditingRules.bodyStartOffset(in: note), 21)
+        XCTAssertEqual(MarkdownEditingRules.bodyStartOffset(in: "---\na: b\n..."), 12)
+        XCTAssertEqual(MarkdownEditingRules.bodyStartOffset(in: "---\nNot closed"), 0)
+    }
+
     func testOpenTasksIgnoreCheckedTasksAndCode() {
         XCTAssertTrue(MarkdownEditingRules.hasOpenTask(in: "- [x] Paint\n- [ ] Dry"))
         XCTAssertFalse(MarkdownEditingRules.hasOpenTask(in: "- [x] Paint\n- [X] Dry"))

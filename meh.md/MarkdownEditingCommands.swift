@@ -227,6 +227,23 @@ enum MarkdownEditingRules {
         )
     }
 
+    /// Where the note's own writing starts: after a closed frontmatter
+    /// block, or else at the very start. UTF-16 offset into `text`.
+    static func bodyStartOffset(in text: String) -> Int {
+        let source = text as NSString
+        let first = source.lineRange(for: NSRange(location: 0, length: 0))
+        guard source.substring(with: first)
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "---" else { return 0 }
+        var location = NSMaxRange(first)
+        while location < source.length {
+            let line = source.lineRange(for: NSRange(location: location, length: 0))
+            let trimmed = source.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed == "---" || trimmed == "..." { return NSMaxRange(line) }
+            location = NSMaxRange(line)
+        }
+        return 0
+    }
+
     /// Where the caret goes after inserting a snippet: at the first place
     /// left to fill in, such as after `Squats:` or in an empty `- [ ] `, or
     /// else after the snippet. UTF-16 offset into `snippet`.
