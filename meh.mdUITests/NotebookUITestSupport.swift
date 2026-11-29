@@ -80,12 +80,7 @@ extension XCUIApplication {
         let newNote = newNoteButton
         XCTAssertTrue(newNote.waitForExistence(timeout: timeout))
 #if os(iOS)
-        XCTAssertTrue(
-            buttons["notebook-app-menu"].waitForExistence(timeout: 1)
-                || (buttons["notebook-settings"].waitForExistence(timeout: timeout)
-                    && buttons["notebook-trash-toggle"].exists),
-            "Expected compact app actions or wide settings controls"
-        )
+        XCTAssertTrue(buttons["notebook-app-menu"].waitForExistence(timeout: timeout))
 #else
         let settings = buttons["notebook-settings"]
         let trash = buttons["notebook-trash-toggle"]
@@ -239,10 +234,7 @@ extension XCUIApplication {
         }
 #if os(iOS)
         XCTAssertTrue(
-            buttons["notebook-app-menu"].waitForExistence(timeout: 1)
-                || buttons["notebook-trash-toggle"].waitForExistence(
-                    timeout: timeout
-                ),
+            buttons["notebook-app-menu"].waitForExistence(timeout: timeout),
             "Expected to return to the notebook browser"
         )
 #else
@@ -500,7 +492,6 @@ extension XCUIApplication {
         }
 
         let action = buttons[identifier]
-        if waitUntilHittable(action) { return action }
 #if os(iOS)
         let menu = buttons["notebook-app-menu"]
         guard waitUntilHittable(menu) else {
@@ -514,6 +505,7 @@ extension XCUIApplication {
         }
         return action
 #else
+        if waitUntilHittable(action) { return action }
         XCTFail("Expected a hittable \(identifier)")
         return nil
 #endif

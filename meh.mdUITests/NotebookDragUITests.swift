@@ -220,23 +220,14 @@ final class NotebookDragUITests: XCTestCase {
         let edgeY = list.frame.maxY - 12
         #else
         // iPhone places New Item at the bottom; iPad places it at the top.
-        // Anchor the iPad edge in the gap between its floating footer buttons.
         let newItem = app.descendants(matching: .any)
             .matching(identifier: "notebook-new-item").firstMatch
-        let footer = app.buttons["notebook-trash-toggle"]
-        let edgeY: CGFloat
-        if newItem.frame.minY > list.frame.midY {
-            edgeY = min(list.frame.maxY, newItem.frame.minY - 24) - 12
-        } else {
-            XCTAssertTrue(footer.exists && footer.isHittable,
-                          "The native iPad footer must be visible before edge dragging")
-            edgeY = min(list.frame.maxY - 12, footer.frame.midY)
-        }
+        let edgeY = newItem.frame.minY > list.frame.midY
+            ? min(list.frame.maxY, newItem.frame.minY - 24) - 12
+            : list.frame.maxY - 24
         let geometry = XCTAttachment(string:
-            "list=\(list.frame) newItem=\(newItem.frame) "
-                + "footer=\(footer.exists ? String(describing: footer.frame) : "absent") "
-                + "edgeY=\(edgeY)")
-        geometry.name = "Visible footer geometry before native edge drag"
+            "list=\(list.frame) newItem=\(newItem.frame) edgeY=\(edgeY)")
+        geometry.name = "Edge geometry before native edge drag"
         geometry.lifetime = .keepAlways
         add(geometry)
         #endif

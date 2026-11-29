@@ -190,10 +190,12 @@ struct NotebookFolderPage: View {
                 ToolbarItem(placement: .principal) {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                 }
+            }
+            if isCompact && NotebookLibraryNewNote.usesBottomBar {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) { NotebookLibraryNewNote(scene: scene) }
                     .sharedBackgroundVisibility(.hidden)
-            } else if scene.columnVisibility == .detailOnly {
+            } else if isCompact || scene.columnVisibility == .detailOnly {
                 ToolbarItem { NotebookLibraryNewNote(scene: scene) }
                     .sharedBackgroundVisibility(.hidden)
             }
