@@ -120,19 +120,18 @@ struct NotebookSidebar: View {
             .overlay(alignment: .bottom) {
                 if isCompact { NotebookTrashUndoBar(scene: scene) }
             }
+            #if os(macOS)
             .overlay(alignment: .bottom) {
-                if !isCompact && !search.isPresented && !scene.showsSelectionControls
+                if !search.isPresented && !scene.showsSelectionControls
                     && !scene.browsingAllRecents && !showsTrash {
                     NotebookSidebarControls(
                         busy: scene.busy,
                         showSettings: { scene.openSettings() },
                         showTrash: { scene.openTrash() }
                     )
-                    // Stay at the bottom under the keyboard instead of
-                    // floating over the Files rows while typing.
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
                 }
             }
+            #endif
             .navigationTitle(sidebarTitle)
             #if os(iOS)
             // The split sidebar has no title. A large mode there leaves an
@@ -184,7 +183,7 @@ struct NotebookSidebar: View {
                         #endif
                     } else {
                         ToolbarItem(placement: .primaryAction) { applicationMenu }
-                        if isCompact {
+                        if isCompact && NotebookLibraryNewNote.usesBottomBar {
                             #if os(iOS)
                             DefaultToolbarItem(kind: .search, placement: .bottomBar)
                             if !search.isPresented {
@@ -327,16 +326,16 @@ struct NotebookSidebar: View {
                     openWindow(id: "notebook", value: NotebookWindowValue())
                 }
             }
-            if isCompact {
-                Button { scene.openSettings() } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .accessibilityIdentifier("notebook-settings")
-                Button { scene.openTrash() } label: {
-                    Label("Trash", systemImage: "trash")
-                }
-                .accessibilityIdentifier("notebook-trash-toggle")
+            #if os(iOS)
+            Button { scene.openSettings() } label: {
+                Label("Settings", systemImage: "gearshape")
             }
+            .accessibilityIdentifier("notebook-settings")
+            Button { scene.openTrash() } label: {
+                Label("Trash", systemImage: "trash")
+            }
+            .accessibilityIdentifier("notebook-trash-toggle")
+            #endif
         } label: {
             Label("Browser Actions", systemImage: "ellipsis")
         }
@@ -884,9 +883,10 @@ private struct NotebookLibraryBrowser: View {
         .overlay(NotebookBrowserAppKitDropSurface(interaction: scene.browserDropInteraction()))
         #endif
         #if os(iOS)
-        // Keep a small buffer above the floating controls, including in
+        // Keep a small buffer above iPhone's bottom bar, including in
         // shorter windows, without leaving half the browser empty.
-        .contentMargins(.bottom, max(96, scene.browserViewportHeight / 5),
+        .contentMargins(.bottom, NotebookLibraryNewNote.usesBottomBar
+                            ? max(96, scene.browserViewportHeight / 5) : 24,
                         for: .scrollContent)
         .listSectionSpacing(12)
         .listSectionMargins(.top, 8)
@@ -1664,6 +1664,17 @@ private struct NotebookFileRowBackground: ViewModifier {
 
 struct NotebookLibraryNewNote: View {
     let scene: NotebookSceneState
+
+    /// iPhone puts New Note next to search in the bottom bar. A narrow iPad
+    /// window keeps search at the top, so the bottom bar would hold New Note
+    /// alone and blur the rows behind it.
+    static var usesBottomBar: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
     #if os(iOS)
         @Environment(\.mehPalette) private var palette
     #endif

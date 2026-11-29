@@ -222,6 +222,8 @@ struct NotebookRecentCardBackground: View {
     }
 }
 
+#if os(macOS)
+/// iPhone and iPad keep Settings and Trash in the sidebar's More menu.
 struct NotebookSidebarControls: View {
     let busy: Bool
     let showSettings: () -> Void
@@ -240,16 +242,7 @@ struct NotebookSidebarControls: View {
             )
         }
         .disabled(busy)
-        #if os(macOS)
         .padding(12)
-        #else
-        // A real toolbar would sit under the formatting bar's window,
-        // which swallows taps there. The keyboard safe area still applies,
-        // so the buttons rise above the keyboard and the formatting bar.
-        .padding(.horizontal, 10)
-        .padding(.bottom, 10)
-        .ignoresSafeArea(.container, edges: .bottom)
-        #endif
     }
 }
 
@@ -265,7 +258,7 @@ private struct NotebookFloatingButton: View {
                 .labelStyle(.iconOnly)
                 .font(.title3)
                 .foregroundStyle(.secondary)
-                .frame(width: controlSize, height: controlSize)
+                .frame(width: 36, height: 36)
                 .contentShape(Circle())
         }
         .buttonStyle(.glass)
@@ -273,12 +266,5 @@ private struct NotebookFloatingButton: View {
         .help(Text(title))
         .accessibilityIdentifier(identifier)
     }
-
-    private var controlSize: CGFloat {
-        #if os(macOS)
-        36
-        #else
-        32
-        #endif
-    }
 }
+#endif
