@@ -56,6 +56,7 @@
         "UIReleasePolishUITests/testNoteMenusExposeTemplatesAndEditorDisplay",
         "UIReleasePolishUITests/testPlusContextActionCreatesFolder",
         "UIReleasePolishUITests/testRetryCountdownMatchesTheDisabledRetryWindow",
+        "UIReleasePolishUITests/testReturnFromTitleContinuesAtStartOfBody",
         "FlairUITests/testSearchWithoutResultsNamesTheQuery",
         "FlairUITests/testSettingsEndWithTheVersion",
         "FlairUITests/testLibraryEndsWithTheNoteCount",

@@ -67,6 +67,30 @@ final class UIReleasePolishUITests: XCTestCase {
         capture("After - first note is created and edited")
     }
 
+    func testReturnFromTitleContinuesAtStartOfBody() throws {
+        app.launch()
+        let plus = app.buttons["notebook-new-item"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 20))
+        plus.tap()
+        let title = app.textFields["title-field"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        title.typeText("Fictional travel log\n")
+        let editor = app.textViews["markdown-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.typeText("Harbor observations")
+
+        let noteTitle = app.buttons["note-title"]
+        XCTAssertTrue(noteTitle.waitForExistence(timeout: 5))
+        noteTitle.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.typeText("\n")
+        XCTAssertTrue(noteTitle.waitForExistence(timeout: 5))
+        editor.typeText("Day one. ")
+
+        XCTAssertEqual(editor.value as? String, "Day one. Harbor observations",
+                       "Return from the title should continue at the body's start")
+    }
+
     func testEmptyLibraryImportOpensPickerAndCanCancel() throws {
         app.launch()
         let importButton = app.buttons["notebook-empty-import"]

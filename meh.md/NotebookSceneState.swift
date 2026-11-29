@@ -820,9 +820,14 @@ final class NotebookSceneState {
                 newTemplateNoteID = nil
                 return
             }
-            // A note just made from a template continues at its first blank.
-            if let id = newTemplateNoteID, id == selectedID, let text = session?.text {
-                editorNavigation.focusCaretLocation = MarkdownEditingRules.firstBlankOffset(in: text)
+            // The title reads as the document's first line, so leaving it
+            // continues at the start of the body. A note just made from a
+            // template continues at its first blank instead.
+            if let text = session?.text {
+                let isNewTemplate = newTemplateNoteID != nil && newTemplateNoteID == selectedID
+                editorNavigation.focusCaretLocation = isNewTemplate
+                    ? MarkdownEditingRules.firstBlankOffset(in: text)
+                    : MarkdownEditingRules.bodyStartOffset(in: text)
             }
             newTemplateNoteID = nil
             bodyFocusRequest &+= 1

@@ -82,6 +82,7 @@
         "UIReleasePolishUITests/testNoteMenusExposeTemplatesAndEditorDisplay",
         "UIReleasePolishUITests/testPlusContextActionCreatesFolder",
         "UIReleasePolishUITests/testRetryCountdownMatchesTheDisabledRetryWindow",
+        "UIReleasePolishUITests/testReturnFromTitleContinuesAtStartOfBody",
         "WelcomeNoteUITests/testFreshNotebookOpensTheWelcomeNoteOnce",
         "WritingDurabilityUITests/testFormattedWritingUndoAndRelaunchPreserveExactNote",
         "WritingFlowUITests/testSyncStatusLivesInCloudDetailsWhileWriting",
