@@ -144,13 +144,15 @@ jobs:
         run: |
           version=$(scripts/app_version.sh)
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          footer="Commit $GITHUB_SHA"
+          # What to Test takes 4,000 characters, the footer included.
           notes=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
             | jq -r '.[0].body // ""' | scripts/release_notes.py paragraph \
-            | scripts/release_notes.py plain)
+            | scripts/release_notes.py testflight $((4000 - ${#footer} - 2)))
           {
             echo 'TEST_NOTES<<END_OF_NOTES'
-            printf '%s\n\nCommit %s\n' "${notes:-Automatic build from main.}" "$GITHUB_SHA"
+            printf '%s\n\n%s\n' "${notes:-Automatic build from main.}" "$footer"
             echo 'END_OF_NOTES'
           } >> "$GITHUB_ENV"
           echo "Version $version" >> "$GITHUB_STEP_SUMMARY"

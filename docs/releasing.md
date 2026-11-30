@@ -68,6 +68,11 @@ TestFlight and the App Store show text as it is (`scripts/release_notes.py`).
 The same text then appears in three places: the beta's What to Test, the
 GitHub release, and What's New on the App Store.
 
+What to Test refuses emoji and takes at most 4,000 characters. So the
+beta and internal builds drop emoji and, for a longer draft, end the notes
+after the last line that fits with "…and more." The Beta run then shows a
+warning. The App Store keeps the emoji, but has the same length limit.
+
 ## Send a build to beta testers
 
 ```sh
