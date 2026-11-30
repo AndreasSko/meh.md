@@ -20,6 +20,8 @@ import uuid
 
 
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024 * 1024
+ATTACHMENT_CHUNK_BYTES = 1024 * 1024
 MAX_RESPONSE_BYTES = 24 * 1024 * 1024
 MAX_PAGE_SIZE = 1_000
 DEFAULT_PAGE_SIZE = 100
@@ -209,6 +211,46 @@ class WorkspaceStore:
             "cursor": self._encode_cursor(scope, end),
             "hasMore": end < len(records),
         }
+
+    # Attachments: one file per notebook file ID, stored apart from records.
+    # Bytes stream to a temporary file that is renamed into place, so a
+    # reader never sees half a file.
+
+    def attachment_path(self, scope: object, attachment_id: object) -> Path:
+        scope = self._validate_scope(scope)
+        attachment_id = self._validate_uuid(attachment_id, "The file ID is invalid.")
+        digest = hashlib.sha256(scope.encode("utf-8")).hexdigest()
+        return self.root / "attachments" / digest / attachment_id.lower()
+
+    def store_attachment(self, path: Path, body: Any, length: int) -> None:
+        if length < 0 or length > MAX_ATTACHMENT_BYTES:
+            raise StoreError(
+                "request_too_large",
+                f"Files are limited to {MAX_ATTACHMENT_BYTES} bytes.",
+                413,
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".upload-")
+        try:
+            with os.fdopen(descriptor, "wb") as output:
+                remaining = length
+                while remaining > 0:
+                    chunk = body.read(min(remaining, ATTACHMENT_CHUNK_BYTES))
+                    if not chunk:
+                        raise StoreError("incomplete_body", "The file was cut short.")
+                    output.write(chunk)
+                    remaining -= len(chunk)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+            directory = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
 
     def _path(self, scope: str) -> Path:
         name = hashlib.sha256(scope.encode("utf-8")).hexdigest() + ".json"
@@ -654,8 +696,57 @@ class SyncRequestHandler(BaseHTTPRequestHandler):
         except StoreError as error:
             self._send_error(error)
 
+    def _attachment_path(self) -> Path:
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        if set(query) != {"scope", "id"} or any(len(v) != 1 for v in query.values()):
+            raise StoreError("invalid_query", "Name the file with scope and id.")
+        return self.store.attachment_path(query["scope"][0], query["id"][0])
+
+    def _is_attachment_route(self) -> bool:
+        return urlsplit(self.path).path == "/v2/attachments"
+
+    def do_PUT(self) -> None:
+        try:
+            if not self._is_attachment_route():
+                raise StoreError("not_found", "The route does not exist.", 404)
+            length = self.headers.get("Content-Length")
+            if length is None or not length.isdigit():
+                raise StoreError("length_required", "Content-Length is required.", 411)
+            self.store.store_attachment(self._attachment_path(), self.rfile, int(length))
+            self._send_json(200, {"stored": True})
+        except StoreError as error:
+            self.close_connection = True
+            self._send_error(error)
+
+    def do_DELETE(self) -> None:
+        try:
+            if not self._is_attachment_route():
+                raise StoreError("not_found", "The route does not exist.", 404)
+            self._attachment_path().unlink(missing_ok=True)
+            self._send_json(200, {"stored": True})
+        except StoreError as error:
+            self._send_error(error)
+
+    def _send_attachment(self) -> None:
+        path = self._attachment_path()
+        try:
+            file = path.open("rb")
+        except FileNotFoundError as error:
+            raise StoreError("not_found", "The file was never uploaded.", 404) from error
+        with file:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(os.fstat(file.fileno()).st_size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            while chunk := file.read(ATTACHMENT_CHUNK_BYTES):
+                self.wfile.write(chunk)
+
     def do_GET(self) -> None:
         try:
+            if self._is_attachment_route():
+                self._send_attachment()
+                return
             parsed = urlsplit(self.path)
             if parsed.path not in ("/v1/records", "/v2/records"):
                 raise StoreError("not_found", "The route does not exist.", 404)

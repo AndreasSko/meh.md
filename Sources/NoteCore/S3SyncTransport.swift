@@ -40,6 +40,8 @@ public actor S3SyncTransport: SyncTransport {
     private var countedIDs = Set<String>()
     private var purgedInPass = 0
     private var formatChecked = false
+    /// The version the folder's format record asks for, once read.
+    private var formatVersion: UInt64 = 1
     /// Unreadable objects are read again once per launch: an app update may
     /// have taught this device to read them.
     private var retriedUnreadable = false
@@ -94,6 +96,9 @@ public actor S3SyncTransport: SyncTransport {
             return seed
         }
         let body = try JSONEncoder().encode(record)
+        // A seed that already holds files raises the format first, as a
+        // logged catalog does.
+        try await raiseFormat(for: [record])
         for attempt in 0..<3 {
             do {
                 if try await client.put(seedKey, body, ifNoneMatch: true)
@@ -173,6 +178,7 @@ public actor S3SyncTransport: SyncTransport {
                 // exchange began.
                 formatChecked = false
                 try await checkFormat()
+                try await raiseFormat(for: stored)
                 try await writeLog(try JSONEncoder().encode(manifest))
                 publishedIDs.formUnion(stored.map(\.id))
                 acknowledged.formUnion(stored.map(\.id))
@@ -686,6 +692,8 @@ public actor S3SyncTransport: SyncTransport {
             // Otherwise the next device to join would start a different
             // notebook here.
             let body = try JSONEncoder().encode(seed)
+            formatVersion = 1
+            try await raiseFormat(for: [seed])
             if try await client.put(seedKey, body, ifNoneMatch: true) == .conditionUnsupported,
                try await client.get(seedKey) == nil {
                 _ = try await client.put(seedKey, body)
@@ -750,16 +758,34 @@ public actor S3SyncTransport: SyncTransport {
             }
             try NotebookSyncFormat.requireSupported(format.minimumReaderVersion)
             try NotebookSyncFormat.requireSupported(format.minimumWriterVersion)
+            formatVersion = max(format.minimumReaderVersion, format.minimumWriterVersion)
+        } else {
+            // A wiped folder has no record; whoever sets it up writes one.
+            formatVersion = 1
         }
         formatChecked = true
+    }
+
+    /// A catalog in a newer format raises the folder's format record before
+    /// any device can see it, so an older device stops at the record
+    /// instead of first writing beside a catalog it can't read. The record
+    /// only ever goes up.
+    private func raiseFormat(for records: [SyncRecord]) async throws {
+        let required = records.filter { $0.kind == .catalog }
+            .compactMap { try? NotebookSyncFormat.version(of: $0) }.max() ?? 1
+        guard required > formatVersion else { return }
+        let body = try JSONEncoder().encode(
+            Format(minimumReaderVersion: required, minimumWriterVersion: required))
+        _ = try await client.put(formatKey, body)
+        formatVersion = required
     }
 
     private func writeFormatIfMissing() async throws {
         // A service that ignores If-None-Match would overwrite the record and
         // raise the folder's minimum to this device's version.
         if try await client.get(formatKey) != nil { return }
-        // Every version reads a notebook without files. One with files
-        // stops older devices through its catalog's own format.
+        // Every version reads a notebook without files. A catalog with
+        // files raises the record before it is stored; see `raiseFormat`.
         let current = Format(minimumReaderVersion: 1, minimumWriterVersion: 1)
         let body = try JSONEncoder().encode(current)
         if try await client.put(formatKey, body, ifNoneMatch: true) == .conditionUnsupported,
@@ -979,5 +1005,47 @@ private func concurrentMap<Item: Sendable, Output: Sendable>(
             }
         }
         return results.map { $0! }
+    }
+}
+
+extension S3SyncTransport: NotebookAttachmentSyncTransport {
+    public func attachmentTransport() async throws -> any NotebookAttachmentTransport {
+        S3AttachmentTransport(client: client, prefix: root + "attachments/")
+    }
+}
+
+/// One object per file under the notebook's folder. Large files go
+/// straight between disk and the bucket.
+struct S3AttachmentTransport: NotebookAttachmentTransport {
+    let client: any S3Client
+    let prefix: String
+
+    private func key(_ id: UUID, _ notebookID: UUID) -> String {
+        prefix + notebookID.uuidString.lowercased() + "/" + id.uuidString.lowercased()
+    }
+
+    func upload(
+        _ descriptor: NotebookAttachmentDescriptor, notebookID: UUID, from file: URL
+    ) async throws {
+        try await client.putFile(
+            key(descriptor.id, notebookID), from: file, sha256: descriptor.content.sha256)
+    }
+
+    func download(
+        _ descriptor: NotebookAttachmentDescriptor, notebookID: UUID,
+        into accept: @Sendable (URL) async throws -> Void
+    ) async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard try await client.getFile(key(descriptor.id, notebookID), to: url) else {
+            throw NotebookAttachmentTransferError.notUploaded
+        }
+        try await accept(url)
+    }
+
+    func delete(_ ids: Set<UUID>, notebookID: UUID) async throws {
+        for id in ids.sorted(by: { $0.uuidString < $1.uuidString }) {
+            try await client.delete(key(id, notebookID))
+        }
     }
 }

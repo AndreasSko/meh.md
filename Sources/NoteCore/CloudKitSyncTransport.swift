@@ -1236,15 +1236,6 @@ enum CloudKitNotebookLabScope {
             zoneName != CloudKitTransportMode.notebook.zoneName
         else { throw SyncError.scopeChanged }
     }
-
-    static func fetchOptions(
-        _ original: CKSyncEngine.FetchChangesOptions, runID: UUID?
-    ) -> CKSyncEngine.FetchChangesOptions {
-        guard let runID else { return original }
-        var options = original
-        options.scope = .zoneIDs([CKRecordZone.ID(zoneName: zoneName(runID: runID))])
-        return options
-    }
 }
 
 /// An existing zone needs only its canonical record read. Resolve a zone
@@ -1988,6 +1979,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
 
     private let account: any CloudKitAccountClient
     private let database: any CloudKitDatabaseClient
+    var databaseClient: any CloudKitDatabaseClient { database }
+    var isNotebookMode: Bool { mode == .notebook }
     private let engineFactory: CloudKitSyncEngineFactory
     private let expectedUserRecordID: CKRecord.ID
     private let zoneID: CKRecordZone.ID
@@ -1999,7 +1992,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
     private let automaticallySync: Bool
     private let readOnlyRecovery: Bool
     #if DEBUG
-    private let labRunID: UUID?
+    let labRunID: UUID?
     #endif
     private var assetStaging: CloudKitAssetStaging
     private var engineAssetLeases: [String: [URL]] = [:]
@@ -3643,9 +3636,15 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         publishWaiters.removeFirst().resume()
     }
 
-    private func verifyAccount() async throws {
+    /// The same check as for notes, asked anew each time: file transfers
+    /// run beside an exchange, whose result is cached for its own requests.
+    func verifyAccountForAttachments() async throws {
+        try await verifyAccount(reusingExchangeCheck: false)
+    }
+
+    private func verifyAccount(reusingExchangeCheck: Bool = true) async throws {
         try assertActive()
-        if exchangeActive && exchangeAccountVerified { return }
+        if reusingExchangeCheck && exchangeActive && exchangeAccountVerified { return }
         let status = try await cloudRequest(labLabel: "verifyAccount.accountStatus") {
             try await account.accountStatus()
         }
@@ -4126,16 +4125,23 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
 
 @available(macOS 14.0, iOS 17.0, *)
 extension CloudKitSyncTransport: CKSyncEngineDelegate {
-    #if DEBUG
+    /// Automatic engine requests otherwise include every zone in the
+    /// database: the attachments zone, whose assets would all download
+    /// with the notes, and in Development other runs' lab zones.
     public func syncEngine(
         _ syncEngine: CKSyncEngine,
         fetchChangesOptions context: CKSyncEngine.FetchChangesContext
     ) async -> CKSyncEngine.FetchChangesOptions {
-        // Automatic engine requests otherwise include every Development
-        // zone. A lab must not fetch ordinary developer notebook records.
-        CloudKitNotebookLabScope.fetchOptions(context.options, runID: labRunID)
+        Self.fetchOptions(context.options, zoneID: zoneID)
     }
-    #endif
+
+    static func fetchOptions(
+        _ original: CKSyncEngine.FetchChangesOptions, zoneID: CKRecordZone.ID
+    ) -> CKSyncEngine.FetchChangesOptions {
+        var options = original
+        options.scope = .zoneIDs([zoneID])
+        return options
+    }
 
     public func handleEvent(
         _ event: CKSyncEngine.Event, syncEngine: CKSyncEngine

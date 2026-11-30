@@ -289,3 +289,70 @@ private struct ErrorResponse: Decodable {
     let error: String
     let message: String
 }
+
+extension LocalSyncTransport: NotebookAttachmentSyncTransport {
+    public func attachmentTransport() async throws -> any NotebookAttachmentTransport {
+        guard protocolVersion == 2 else {
+            throw SyncError.unavailable("Files need the notebook sync service.")
+        }
+        return LocalSyncAttachmentTransport(transport: self)
+    }
+
+    /// Files stream from and to disk, so they have no size cap here.
+    fileprivate func attachmentRequest(
+        _ method: String, id: UUID, notebookID: UUID
+    ) throws -> URLRequest {
+        let url = try serviceURL(path: "/v2/attachments", query: [
+            URLQueryItem(name: "scope", value: workspace + "#" + notebookID.uuidString),
+            URLQueryItem(name: "id", value: id.uuidString),
+        ])
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.httpMethod = method
+        return request
+    }
+
+    fileprivate var attachmentSession: URLSession { session }
+
+    fileprivate func check(_ response: URLResponse, data: Data = Data()) throws {
+        guard let http = response as? HTTPURLResponse else {
+            throw SyncError.unavailable("The sync service returned no HTTP status.")
+        }
+        if http.statusCode == 404 { throw NotebookAttachmentTransferError.notUploaded }
+        if http.statusCode == 413 { throw NotebookAttachmentTransferError.tooLarge }
+        guard (200..<300).contains(http.statusCode) else {
+            throw decodeServiceError(data: data, status: http.statusCode)
+        }
+    }
+}
+
+struct LocalSyncAttachmentTransport: NotebookAttachmentTransport {
+    let transport: LocalSyncTransport
+
+    func upload(
+        _ descriptor: NotebookAttachmentDescriptor, notebookID: UUID, from file: URL
+    ) async throws {
+        let request = try transport.attachmentRequest("PUT", id: descriptor.id, notebookID: notebookID)
+        let (data, response) = try await transport.attachmentSession.upload(
+            for: request, fromFile: file)
+        try transport.check(response, data: data)
+    }
+
+    func download(
+        _ descriptor: NotebookAttachmentDescriptor, notebookID: UUID,
+        into accept: @Sendable (URL) async throws -> Void
+    ) async throws {
+        let request = try transport.attachmentRequest("GET", id: descriptor.id, notebookID: notebookID)
+        let (file, response) = try await transport.attachmentSession.download(for: request)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try transport.check(response)
+        try await accept(file)
+    }
+
+    func delete(_ ids: Set<UUID>, notebookID: UUID) async throws {
+        for id in ids {
+            let request = try transport.attachmentRequest("DELETE", id: id, notebookID: notebookID)
+            let (data, response) = try await transport.attachmentSession.data(for: request)
+            try transport.check(response, data: data)
+        }
+    }
+}

@@ -12,26 +12,20 @@ final class CloudKitNotebookLabScopeTests: XCTestCase {
         uuidString: "E6290B3B-90EC-4BE0-83CC-E5CDE173395D"
     )!
 
-    func testAutomaticLabFetchExcludesOrdinaryAndOtherRunZones() {
-        let options = CloudKitNotebookLabScope.fetchOptions(.init(), runID: firstRun)
-        XCTAssertTrue(options.scope.contains(CKRecordZone.ID(
-            zoneName: CloudKitNotebookLabScope.zoneName(runID: firstRun)
-        )))
-        for name in [CloudKitTransportMode.notebook.zoneName,
-                     CloudKitTransportMode.legacy.zoneName,
-                     CloudKitNotebookLabScope.zoneName(runID: secondRun)] {
-            XCTAssertFalse(options.scope.contains(CKRecordZone.ID(zoneName: name)))
+    func testAutomaticFetchCoversOnlyItsOwnZone() {
+        let lab = CKRecordZone.ID(zoneName: CloudKitNotebookLabScope.zoneName(runID: firstRun))
+        let notebook = CKRecordZone.ID(zoneName: CloudKitTransportMode.notebook.zoneName)
+        for zone in [lab, notebook] {
+            let options = CloudKitSyncTransport.fetchOptions(.init(), zoneID: zone)
+            XCTAssertTrue(options.scope.contains(zone))
+            // Neither file assets nor other notebooks come with the notes.
+            for other in [CloudKitAttachmentTransport.zoneName,
+                          CloudKitTransportMode.legacy.zoneName,
+                          CloudKitNotebookLabScope.zoneName(runID: secondRun),
+                          lab == zone ? notebook.zoneName : lab.zoneName] {
+                XCTAssertFalse(options.scope.contains(CKRecordZone.ID(zoneName: other)))
+            }
         }
-    }
-
-    func testOrdinaryTransportRetainsItsFetchOptions() {
-        let zone = CKRecordZone.ID(zoneName: "ordinary-scope")
-        let original = CKSyncEngine.FetchChangesOptions(scope: .zoneIDs([zone]))
-        let options = CloudKitNotebookLabScope.fetchOptions(original, runID: nil)
-        XCTAssertTrue(options.scope.contains(zone))
-        XCTAssertFalse(options.scope.contains(CKRecordZone.ID(
-            zoneName: CloudKitNotebookLabScope.zoneName(runID: firstRun)
-        )))
     }
 
     func testLabZoneIsDerivedAndDisjointFromCanonicalNotebook() throws {
