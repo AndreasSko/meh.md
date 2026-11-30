@@ -4,7 +4,8 @@ import Foundation
 import Synchronization
 
 public enum NotebookItemKind: String, Codable, Sendable {
-    case note, folder
+    /// A file kept beside the notes, such as a PDF. Catalog format 2.
+    case note, folder, attachment
 }
 
 public struct NotebookCatalogSnapshot: Equatable, Sendable {
@@ -48,6 +49,8 @@ public struct NotebookItem: Equatable, Sendable {
     public let isPermanentlyDeleted: Bool
     /// Origin scope for links imported together. Absent on pre-link catalogs.
     public let importRootID: UUID?
+    /// The bytes an attachment holds; nil for notes and folders.
+    public var attachment: NotebookAttachmentContent? = nil
 }
 
 public struct NotebookPlacement: Equatable, Sendable {
@@ -243,7 +246,10 @@ final class NotebookCatalogDocument {
     private static func validatedRoot(
         of document: Document
     ) throws -> (notebookID: UUID, items: ObjId) {
-        guard try document.getAll(obj: .ROOT, key: "schemaVersion") == [.Scalar(.Uint(1))] else {
+        let versions = try document.getAll(obj: .ROOT, key: "schemaVersion")
+        guard !versions.isEmpty, versions.allSatisfy({
+            $0 == .Scalar(.Uint(1)) || $0 == .Scalar(.Uint(2))
+        }) else {
             throw NotebookCatalogError.unsupportedSchemaVersion
         }
         guard try document.getAll(obj: .ROOT, key: "kind") == [.Scalar(.String("notebookCatalog"))],
@@ -881,6 +887,7 @@ final class NotebookCatalogDocument {
             for (key, value) in try local.copiedFields(for: item.id) {
                 try candidate.document.put(obj: destination, key: key, value: value)
             }
+            if item.kind == .attachment { try candidate.raiseSchemaForAttachments() }
         }
         // These optional registers describe individual items. Keep template
         // settings, snippet sources, time calculator notes, text rules, pins,
@@ -939,6 +946,7 @@ final class NotebookCatalogDocument {
             for (key, value) in try other.copiedFields(for: item.id) {
                 try candidate.document.put(obj: destination, key: key, value: value)
             }
+            if item.kind == .attachment { try candidate.raiseSchemaForAttachments() }
         }
         // Template settings, snippet sources, time calculator notes, pins and
         // former links of the added items come along. The stored notebook's
@@ -992,9 +1000,13 @@ final class NotebookCatalogDocument {
     @discardableResult
     func add(
         id: UUID = UUID(), kind: NotebookItemKind, name: String,
-        parentID: UUID? = nil, position: NotebookCreationPosition = .append
+        parentID: UUID? = nil, position: NotebookCreationPosition = .append,
+        attachment: NotebookAttachmentContent? = nil
     ) throws -> UUID
     {
+        guard (kind == .attachment) == (attachment != nil) else {
+            throw NotebookCatalogError.invalidDocument
+        }
         try NotebookName.validate(name)
         guard try document.get(obj: itemsObject, key: id.uuidString) == nil else {
             throw NotebookCatalogError.duplicateIdentity
@@ -1030,6 +1042,7 @@ final class NotebookCatalogDocument {
         }
         let item = try document.putObject(obj: itemsObject, key: id.uuidString, ty: .Map)
         try document.put(obj: item, key: "kind", value: .String(kind.rawValue))
+        if let attachment { try writeAttachment(attachment, to: item) }
         try document.put(obj: item, key: "name", value: .String(name))
         try document.put(
             obj: item, key: "parent", value: parentID.map { .String($0.uuidString) } ?? .Null)
@@ -1041,6 +1054,22 @@ final class NotebookCatalogDocument {
         }
         try writeOrder(order, parentID: parentID, object: item)
         return id
+    }
+
+    /// Format 1 apps can't read attachments, so the first one raises the
+    /// catalog to format 2, which makes them pause sync with Update
+    /// Required. A catalog without attachments stays readable by them.
+    private func writeAttachment(_ content: NotebookAttachmentContent, to object: ObjId) throws {
+        try raiseSchemaForAttachments()
+        try document.put(obj: object, key: "attachmentSHA256", value: .String(content.sha256))
+        try document.put(
+            obj: object, key: "attachmentByteCount", value: .Uint(UInt64(content.byteCount)))
+    }
+
+    private func raiseSchemaForAttachments() throws {
+        guard try document.getAll(obj: .ROOT, key: "schemaVersion") != [.Scalar(.Uint(2))]
+        else { return }
+        try document.put(obj: .ROOT, key: "schemaVersion", value: .Uint(2))
     }
 
     #if DEBUG
@@ -1101,14 +1130,7 @@ final class NotebookCatalogDocument {
             do { try NotebookName.validate(entry.name) } catch {
                 throw NotebookImportError.invalidPlan
             }
-            switch entry.kind {
-            case .folder where entry.text != nil:
-                throw NotebookImportError.invalidPlan
-            case .note where entry.text == nil:
-                throw NotebookImportError.invalidPlan
-            default:
-                break
-            }
+            guard entry.isWellFormed else { throw NotebookImportError.invalidPlan }
             if let parentID = entry.parentID {
                 guard let parent = byID[parentID], parent.kind == .folder else {
                     throw NotebookImportError.invalidPlan
@@ -1140,6 +1162,9 @@ final class NotebookCatalogDocument {
                 key: "kind",
                 value: .String(entry.kind.rawValue)
             )
+            if let attachment = entry.attachment {
+                try candidate.writeAttachment(attachment.content, to: item)
+            }
             try candidate.document.put(
                 obj: item,
                 key: "name",
@@ -1635,10 +1660,13 @@ final class NotebookCatalogDocument {
                 }
                 issues[item.id, default: []].insert(.nameCollision)
                 var suffix = 1
-                var name = NotebookName.collisionName(item.name, id: item.id)
+                let keepsExtension = item.kind == .attachment
+                var name = NotebookName.collisionName(
+                    item.name, id: item.id, keepsExtension: keepsExtension)
                 while reserved.contains(NotebookName.collisionKey(name)) {
                     suffix += 1
-                    name = NotebookName.collisionName(item.name, id: item.id, attempt: suffix)
+                    name = NotebookName.collisionName(
+                        item.name, id: item.id, attempt: suffix, keepsExtension: keepsExtension)
                 }
                 reserved.insert(NotebookName.collisionKey(name))
                 names[item.id] = name
@@ -1847,7 +1875,7 @@ final class NotebookCatalogDocument {
             id: id, kind: shown.item.kind, name: shown.item.name,
             parentID: shown.item.parentID, orderKey: shown.item.orderKey,
             isTrashed: trashed, isPermanentlyDeleted: deleted,
-            importRootID: shown.item.importRootID)
+            importRootID: shown.item.importRootID, attachment: shown.item.attachment)
         var alternatives = NotebookItemAlternatives()
         if names.count > 1 { alternatives.names = names.sorted() }
         if parents.count > 1 {
@@ -1937,7 +1965,8 @@ final class NotebookCatalogDocument {
             id: id, kind: kind, name: name,
             parentID: parentID, orderKey: order, isTrashed: trashed,
             isPermanentlyDeleted: !deleted.isEmpty,
-            importRootID: try readImportRootID(object, conflicted: &conflicted))
+            importRootID: try readImportRootID(object, conflicted: &conflicted),
+            attachment: try readAttachment(object, kind: kind))
         return DecodedCopy(
             item: item, conflicted: conflicted,
             names: Set(try names.map {
@@ -1947,6 +1976,26 @@ final class NotebookCatalogDocument {
                 return name
             }),
             parents: Set(try parentValues.map(decodeParent)))
+    }
+
+    /// Attachment fields are written once, with the item, so each has
+    /// exactly one value. Only a format 2 catalog may hold them.
+    private func readAttachment(
+        _ object: ObjId, kind: NotebookItemKind
+    ) throws -> NotebookAttachmentContent? {
+        let hashes = try document.getAll(obj: object, key: "attachmentSHA256")
+        let sizes = try document.getAll(obj: object, key: "attachmentByteCount")
+        guard kind == .attachment else {
+            guard hashes.isEmpty, sizes.isEmpty else { throw NotebookCatalogError.invalidDocument }
+            return nil
+        }
+        guard try document.getAll(obj: .ROOT, key: "schemaVersion").contains(.Scalar(.Uint(2))),
+              hashes.count == 1, sizes.count == 1,
+              case .Scalar(.String(let hash)) = hashes.first,
+              case .Scalar(.Uint(let size)) = sizes.first, size <= UInt64(Int64.max),
+              let content = try? NotebookAttachmentContent(sha256: hash, byteCount: Int64(size))
+        else { throw NotebookCatalogError.invalidDocument }
+        return content
     }
 
     private func readImportRootID(_ object: ObjId, conflicted: inout Bool) throws -> UUID? {

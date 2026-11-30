@@ -208,7 +208,8 @@ public actor NotebookMarkdownPublisher {
             var used: Set<String> = [
                 NotebookName.collisionKey(Self.generationName)
             ]
-            for placement in children[parent] ?? [] {
+            // Markdown copies hold notes only; files stay in the notebook.
+            for placement in children[parent] ?? [] where placement.item.kind != .attachment {
                 var name = placement.displayName
                 if placement.item.kind == .note {
                     name = markdownFileName(name)
@@ -238,6 +239,8 @@ public actor NotebookMarkdownPublisher {
                         )
                     )
                     try appendChildren(parent: placement.item.id, path: relative)
+                case .attachment:
+                    break
                 case .note:
                     guard let candidates = noteMap[placement.item.id],
                           candidates.count == 1 else {

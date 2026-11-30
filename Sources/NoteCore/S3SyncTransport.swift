@@ -758,10 +758,9 @@ public actor S3SyncTransport: SyncTransport {
         // A service that ignores If-None-Match would overwrite the record and
         // raise the folder's minimum to this device's version.
         if try await client.get(formatKey) != nil { return }
-        let current = Format(
-            minimumReaderVersion: NotebookSyncFormat.supportedVersion,
-            minimumWriterVersion: NotebookSyncFormat.supportedVersion
-        )
+        // Every version reads a notebook without files. One with files
+        // stops older devices through its catalog's own format.
+        let current = Format(minimumReaderVersion: 1, minimumWriterVersion: 1)
         let body = try JSONEncoder().encode(current)
         if try await client.put(formatKey, body, ifNoneMatch: true) == .conditionUnsupported,
            try await client.get(formatKey) == nil {

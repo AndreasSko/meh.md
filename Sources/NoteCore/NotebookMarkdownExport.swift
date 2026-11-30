@@ -44,7 +44,8 @@ public enum NotebookMarkdownExport {
         func build(_ parent: UUID?, inherited: Bool) throws -> FileWrapper {
             var files: [String: FileWrapper] = [:]
             var used = Set<String>()
-            for placement in children[parent] ?? [] {
+            // A Markdown export holds notes only.
+            for placement in children[parent] ?? [] where placement.item.kind != .attachment {
                 let id = placement.item.id
                 let selected = inherited || selectedIDs.contains(id)
                 let wrapper: FileWrapper

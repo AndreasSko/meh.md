@@ -294,7 +294,7 @@ final class NotebookCatalogStorageTests: XCTestCase {
         try document.put(
             obj: .ROOT,
             key: "schemaVersion",
-            value: .Uint(2)
+            value: .Uint(NotebookSyncFormat.supportedVersion + 1)
         )
         return document.save()
     }
