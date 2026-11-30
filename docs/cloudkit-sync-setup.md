@@ -52,6 +52,21 @@ with its snapshots, including engine background uploads. See the
 [upgrade safety and rollout contract](notebook-upgrade-safety.md) for local
 editing while paused, devices running older releases, and live acceptance.
 
+## Attachments
+
+[Attachments](attachments.md) live in their own private zone,
+`meh-md-attachments-v1`, one `NotebookAttachmentV1` record per file. The
+record type is already in the Production schema with these fields; a new
+field would need deploying from Development before release:
+
+| Field | CloudKit type |
+| --- | --- |
+| `notebookID` | String |
+| `attachmentID` | String |
+| `sha256` | String |
+| `byteCount` | Int64 |
+| `asset` | Asset |
+
 ## App scheduling
 
 Both cloud configurations include APNs entitlements and the iOS remote

@@ -63,6 +63,8 @@ and the evidence collected along the way.
 - [Folder pages](notebook-folder-pages.md): a folder's notes as a list or
   cards, and the path above a note.
 - [Markdown import](notebook-import-contract.md): source-preserving import.
+- [Attachments](attachments.md): PDFs, images and other files beside notes,
+  and how their bytes sync.
 - [Markdown copies](markdown-copy-contract.md): portable, one-way output.
 - [Markdown backups](markdown-backups.md): local schedule and retention.
 - [Local durability](durability-contract.md): per-note save and recovery rules.
