@@ -91,10 +91,10 @@ extension NotebookSceneState {
                 return true
             }
             guard let completion = linkCompletion else { return false }
-            let suggestions = links.suggestions(for: completion.query, excluding: selectedID)
+            let suggestions = linkSuggestions(for: completion)
             let headings = completionHeadings
             let isHeading = completion.query.contains("#")
-            let newNoteTitle = isHeading ? nil : linkedNoteTitle(for: completion.query)
+            let newNoteTitle = isHeading ? nil : linkedNoteTitle(for: completion)
             let count = isHeading ? headings.count
                 : suggestions.count + (newNoteTitle == nil ? 0 : 1)
             switch command {
@@ -109,12 +109,15 @@ extension NotebookSceneState {
                 if isHeading, let target = completionHeadingTarget {
                     let heading = headings[min(linkCompletionSelection, headings.count - 1)]
                     insertCompletedLink(to: target,
-                        fragment: NotebookLinkDestination.wikiHeadingFragment(heading))
+                        fragment: completionFragment(heading, completion: completion))
                 } else if createsNote, let newNoteTitle {
                     createLinkedNote(named: newNoteTitle)
                 } else {
                     insertCompletedLink(to: suggestions[min(linkCompletionSelection, suggestions.count - 1)])
                 }
+            case "next" where count == 0, "previous" where count == 0:
+                // No rows to move through: the arrow moves the caret.
+                return false
             case "next":
                 if !isHeading, newNoteTitle != nil,
                    linkNewNoteChosen || linkCompletionSelection + 1 >= suggestions.count {
@@ -125,7 +128,8 @@ extension NotebookSceneState {
                 }
             case "previous":
                 linkNewNoteChosen = false
-                linkCompletionSelection = max(0, min(linkCompletionSelection, suggestions.count) - 1)
+                linkCompletionSelection = max(0, min(linkCompletionSelection,
+                    isHeading ? count : suggestions.count) - 1)
             default: return false
             }
             return true
@@ -151,10 +155,15 @@ extension NotebookSceneState {
                 linkNewNoteChosen = false
             }
             linkCompletion = completion
+            let label = completion == nil && variable == nil
+                ? NotebookLinkLabelCompletion.detect(in: text, selection: range) : nil
+            linkLabelCompletion = label.flatMap { labelLinkTarget(for: $0) } == nil ? nil : label
             navigation?.hasLinkCompletion = completion != nil || variable != nil
             // Only an active completion needs a source snapshot. Publishing
             // the whole note here otherwise redraws this scene on every key.
-            if completion != nil || variable != nil { linkCompletionText = text }
+            if completion != nil || variable != nil || linkLabelCompletion != nil {
+                linkCompletionText = text
+            }
         }
     }
 
@@ -172,6 +181,7 @@ extension NotebookSceneState {
 
     func dismissEditorCompletion() {
         linkCompletion = nil
+        linkLabelCompletion = nil
         variableCompletion = nil
         editorNavigation.hasLinkCompletion = false
     }
@@ -211,10 +221,56 @@ extension NotebookSceneState {
         return names
     }
 
+    /// Suggestions for a `[[` or `](` completion, recent notes first.
+    func linkSuggestions(for completion: NotebookLinkCompletion) -> [NotebookLinkNote] {
+        links.suggestions(for: completion.searchText, excluding: selectedID,
+                          recentIDs: navigationState.recentNoteIDs)
+    }
+
+    /// The note a `[label]` names exactly. The most recent one wins when
+    /// several share a name. Reads the catalog, so it works before the
+    /// link index has loaded.
+    func labelLinkTarget(for completion: NotebookLinkLabelCompletion) -> NotebookLinkNote? {
+        let recents = navigationState.recentNoteIDs
+        return replica.linkNotes.filter {
+            $0.id != selectedID && NotebookNoteName.title(from: $0.name)
+                .compare(completion.label, options: [.caseInsensitive, .diacriticInsensitive])
+                == .orderedSame
+        }.min {
+            (recents.firstIndex(of: $0.id) ?? .max, $0.fullPath)
+                < (recents.firstIndex(of: $1.id) ?? .max, $1.fullPath)
+        }
+    }
+
+    /// Finishes `[label]` as a Markdown link to the note it names.
+    func insertLabelLink(_ completion: NotebookLinkLabelCompletion, to target: NotebookLinkNote,
+                         textSnapshot: String, sourceID: UUID) {
+        guard sourceID == selectedID,
+              let source = replica.linkNotes.first(where: { $0.id == sourceID }),
+              let currentTarget = replica.linkNotes.first(where: { $0.id == target.id }),
+              let destination = NotebookLinkDestination.make(target: currentTarget,
+                source: source, kind: .markdown) else { return }
+        let replacement = "(\(destination))"
+        let change = MarkdownEditingChange(
+            range: NSRange(location: completion.location, length: 0), replacement: replacement,
+            selection: NSRange(location: completion.location + replacement.utf16.count, length: 0))
+        if editorNavigation.insertLink?(change, textSnapshot) != true {
+            errorMessage = NotebookLinkUIError.changed.localizedDescription
+        }
+        dismissEditorCompletion()
+    }
+
     /// The title for a new note when `[[` names one that doesn't exist yet.
+    /// `](` never offers one: with no match, the writer is usually about to
+    /// type a web address.
+    func linkedNoteTitle(for completion: NotebookLinkCompletion) -> String? {
+        completion.isMarkdown ? nil : linkedNoteTitle(for: completion.searchText)
+    }
+
     func linkedNoteTitle(for query: String) -> String? {
         let title = query.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty,
+        // File names are limited to 255 bytes.
+        guard !title.isEmpty, (title + ".md").utf8.count <= 255,
               title.rangeOfCharacter(from: CharacterSet(charactersIn: "#|[]/\\\n")) == nil,
               !replica.linkNotes.contains(where: {
                   NotebookNoteName.title(from: $0.name).caseInsensitiveCompare(title) == .orderedSame
@@ -238,6 +294,7 @@ extension NotebookSceneState {
               let sourceID = sourceID ?? selectedID, sourceID == selectedID,
               let source = replica.placements.first(where: { $0.item.id == sourceID })
         else { return }
+        guard !completion.isMarkdown else { return }
         let replacement = "[[\(title)]]"
         let change = MarkdownEditingChange(range: completion.range, replacement: replacement,
             selection: NSRange(location: completion.range.location + replacement.utf16.count, length: 0))
@@ -261,6 +318,20 @@ extension NotebookSceneState {
         guard let completion = linkCompletion, completion.query.contains("#"),
               let selectedID else { return nil }
         let path = NotebookLinkParser.literalDestinationParts(completion.query).path
+        // A Markdown link resolves next to its note first, unlike `[[`.
+        if completion.isMarkdown, !path.isEmpty {
+            // A typed `Packing%20list.md` is already encoded once.
+            let decoded = path.removingPercentEncoding ?? path
+            let encoded = decoded.split(separator: "/", omittingEmptySubsequences: false)
+                .map { Self.markdownPath(String($0)) }.joined(separator: "/")
+            for candidate in [encoded, encoded + ".md"] {
+                if let occurrence = NotebookLinkParser.parse("[x](\(candidate))").first,
+                   case .resolved(let id, _) = NotebookLinkResolver.resolve(
+                    occurrence, sourceID: selectedID, notes: replica.linkNotes) {
+                    return replica.linkNotes.first { $0.id == id }
+                }
+            }
+        }
         let probe = "[[\(path.isEmpty ? "#__heading" : path)]]"
         guard let occurrence = NotebookLinkParser.parse(probe).first,
               case .resolved(let id, _) = NotebookLinkResolver.resolve(
@@ -289,15 +360,20 @@ extension NotebookSceneState {
               let source = replica.linkNotes.first(where: { $0.id == sourceID }),
               let currentTarget = replica.linkNotes.first(where: { $0.id == target.id }),
               let destination = NotebookLinkDestination.make(target: currentTarget, source: source,
-                kind: .wiki,
+                kind: completion.isMarkdown ? .markdown : .wiki,
                 fragment: fragment ?? NotebookLinkParser.literalDestinationParts(completion.query).fragment,
-                includeExtension: false) else { return }
-        let alias = links.alias(for: completion.query, noteID: target.id)
-        let escapedAlias = alias.map {
-            $0.replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "]", with: "\\]")
+                includeExtension: completion.isMarkdown) else { return }
+        let replacement: String
+        if completion.isMarkdown {
+            replacement = "(\(destination))"
+        } else {
+            let alias = links.alias(for: completion.query, noteID: target.id)
+            let escapedAlias = alias.map {
+                $0.replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "]", with: "\\]")
+            }
+            replacement = "[[\(destination)\(escapedAlias.map { "|" + $0 } ?? "")]]"
         }
-        let replacement = "[[\(destination)\(escapedAlias.map { "|" + $0 } ?? "")]]"
         let change = MarkdownEditingChange(range: completion.range, replacement: replacement,
             selection: NSRange(location: completion.range.location + replacement.utf16.count, length: 0))
         if editorNavigation.insertLink?(change, textSnapshot ?? linkCompletionText) != true {
@@ -305,6 +381,20 @@ extension NotebookSceneState {
         }
         dismissEditorCompletion()
         editorNavigation.hasLinkCompletion = false
+    }
+
+    /// Wiki destinations escape heading text; Markdown encodes it later.
+    func completionFragment(_ heading: String, completion: NotebookLinkCompletion) -> String {
+        // Markdown keeps existing percent escapes, so a literal `%` in
+        // the heading must be escaped first.
+        completion.isMarkdown ? heading.replacingOccurrences(of: "%", with: "%25")
+            : NotebookLinkDestination.wikiHeadingFragment(heading)
+    }
+
+    /// A file name as a Markdown destination, like Insert Link writes it.
+    static func markdownPath(_ name: String) -> String {
+        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        return name.addingPercentEncoding(withAllowedCharacters: safe) ?? name
     }
 
     func insertPickedLink(to target: NotebookLinkNote,

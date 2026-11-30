@@ -3,10 +3,33 @@ import NoteCore
 import Observation
 
 struct NotebookLinkCompletion: Equatable {
+    enum Kind: Equatable {
+        case wiki
+        /// The `(destination` part of `[label](destination`.
+        case markdown(label: String)
+    }
+
+    /// Wiki: the whole `[[…]]`. Markdown: from `(` to the caret, plus an
+    /// existing `)` right after it.
     let range: NSRange
     let query: String
+    var kind: Kind = .wiki
+
+    /// What suggestions search for. Until something is typed after `(`,
+    /// a Markdown link searches for its label.
+    var searchText: String {
+        if case .markdown(let label) = kind, query.isEmpty { return label }
+        return query
+    }
+
+    var isMarkdown: Bool { kind != .wiki }
 
     static func detect(in text: String, selection: NSRange) -> Self? {
+        detectWiki(in: text, selection: selection)
+            ?? detectMarkdown(in: text, selection: selection)
+    }
+
+    private static func detectWiki(in text: String, selection: NSRange) -> Self? {
         let source = text as NSString
         guard selection.length == 0, selection.location >= 2,
               selection.location <= source.length else { return nil }
@@ -28,6 +51,104 @@ struct NotebookLinkCompletion: Equatable {
         let closingLength = suffix.hasPrefix("]]") ? 2 : 0
         return Self(range: NSRange(location: start,
             length: selection.location - start + closingLength), query: query)
+    }
+
+    /// `[label](query` with the caret at the end. A destination that looks
+    /// like a web or mail address is left alone.
+    private static func detectMarkdown(in text: String, selection: NSRange) -> Self? {
+        let source = text as NSString
+        guard selection.length == 0, selection.location >= 4,
+              selection.location <= source.length else { return nil }
+        let line = source.lineRange(for: NSRange(location: selection.location - 1, length: 0))
+        let prefix = source.substring(with: NSRange(
+            location: line.location, length: selection.location - line.location)) as NSString
+        let opening = prefix.range(of: "](", options: .backwards)
+        guard opening.location != NSNotFound else { return nil }
+        let query = prefix.substring(from: NSMaxRange(opening))
+        guard query.count < 160, query.rangeOfCharacter(
+                from: CharacterSet(charactersIn: "()[]<>\"\\:")) == nil,
+              !["http", "www."].contains(where: query.lowercased().hasPrefix)
+        else { return nil }
+        let labelStart = prefix.range(of: "[", options: .backwards,
+            range: NSRange(location: 0, length: opening.location))
+        guard labelStart.location != NSNotFound else { return nil }
+        let label = prefix.substring(with: NSRange(location: NSMaxRange(labelStart),
+            length: opening.location - NSMaxRange(labelStart)))
+        guard !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let start = line.location + labelStart.location
+        let parenthesis = line.location + opening.location + 1
+        // Probe the structure with a plain destination, since spaces end a
+        // Markdown destination but are fine in a search.
+        let suffix = source.substring(from: selection.location)
+        let hasClosing = suffix.hasPrefix(")")
+        // The caret is inside an existing destination or before its title:
+        // a pick would leave the rest behind.
+        if let next = suffix.unicodeScalars.first, !hasClosing,
+           !CharacterSet.newlines.contains(next) {
+            if !CharacterSet.whitespaces.contains(next) { return nil }
+            if NotebookLinkParser.parse(text).contains(where: { $0.range.location == start }) {
+                return nil
+            }
+        }
+        let probe = source.replacingCharacters(
+            in: NSRange(location: parenthesis + 1, length: selection.location - parenthesis - 1),
+            with: hasClosing ? "x" : "x)")
+        guard NotebookLinkParser.parse(probe).contains(where: {
+            $0.kind == .markdown && !$0.isEmbed && $0.range.location == start
+        }) else { return nil }
+        return Self(range: NSRange(location: parenthesis,
+            length: selection.location - parenthesis + (hasClosing ? 1 : 0)),
+            query: query, kind: .markdown(label: label))
+    }
+}
+
+/// A just-closed `[label]` whose label names a note: the chip offers to
+/// finish it as a Markdown link.
+struct NotebookLinkLabelCompletion: Equatable {
+    /// Where `(destination)` goes: right after `]`.
+    let location: Int
+    let label: String
+
+    static func detect(in text: String, selection: NSRange) -> Self? {
+        let source = text as NSString
+        guard selection.length == 0, selection.location >= 3,
+              selection.location <= source.length,
+              source.character(at: selection.location - 1) == 93 else { return nil }
+        if selection.location < source.length {
+            let next = source.character(at: selection.location)
+            // `(`, `[` and `:` already continue the brackets as a link,
+            // reference or definition.
+            if [UInt16(40), 91, 58].contains(next) { return nil }
+        }
+        let line = source.lineRange(for: NSRange(location: selection.location - 1, length: 0))
+        let prefix = source.substring(with: NSRange(
+            location: line.location, length: selection.location - 1 - line.location)) as NSString
+        let opening = prefix.range(of: "[", options: .backwards)
+        guard opening.location != NSNotFound else { return nil }
+        let label = prefix.substring(from: NSMaxRange(opening))
+        let trimmed = label.trimmingCharacters(in: .whitespaces)
+        // Task boxes and footnotes use brackets too.
+        guard !trimmed.isEmpty, !label.contains("]"), !trimmed.hasPrefix("^") else { return nil }
+        let lead = prefix.substring(to: opening.location)
+        if ["x", "X"].contains(trimmed),
+           lead.range(of: #"^\s*([-*+]|\d+[.)])\s+$"#, options: .regularExpression) != nil {
+            return nil
+        }
+        let start = line.location + opening.location
+        // `[[Plan]¦]` is a Wikilink being edited, not a label.
+        if start > 0, source.character(at: start - 1) == 91 { return nil }
+        if selection.location < source.length, source.character(at: selection.location) == 93 {
+            return nil
+        }
+        // A shortcut reference already points somewhere.
+        let definition = "(?im)^ {0,3}\\[" + NSRegularExpression.escapedPattern(for: label) + "\\]:"
+        if text.range(of: definition, options: .regularExpression) != nil { return nil }
+        let probe = source.replacingCharacters(
+            in: NSRange(location: selection.location, length: 0), with: "(x)")
+        guard NotebookLinkParser.parse(probe).contains(where: {
+            $0.kind == .markdown && !$0.isEmbed && $0.range.location == start
+        }) else { return nil }
+        return Self(location: selection.location, label: trimmed)
     }
 }
 
@@ -52,6 +173,7 @@ final class NotebookLinkState {
     @ObservationIgnored private var corpusReplicaID: ObjectIdentifier?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var noteAliases: [UUID: [String]] = [:]
+    @ObservationIgnored private var suggestionCache: (key: SuggestionKey, notes: [NotebookLinkNote])?
 
     func refresh(replica: NotebookReplica, targetID: UUID? = nil) async {
         if let targetID { prepareBacklinks(replica: replica, targetID: targetID) }
@@ -63,6 +185,7 @@ final class NotebookLinkState {
         // Note names and paths are already in the catalog. Authoring should
         // not wait for every body to be read for aliases, headings, or backlinks.
         notes = replica.linkNotes
+        suggestionCache = nil
         defer { if request == generation { isLoading = false } }
         do {
             let source: NotebookLinkCorpus
@@ -87,6 +210,7 @@ final class NotebookLinkState {
             revision = expected == replica.searchRevision ? expected : nil
             notes = source.notes
             noteAliases = derived.1
+            suggestionCache = nil
             headingNames = derived.2
             if targetID != nil {
                 backlinks = derived.0
@@ -126,27 +250,71 @@ final class NotebookLinkState {
             && expected.catalogHeads == current.catalogHeads
     }
 
-    /// Notes matching a `[[` query. The note being edited is left out, since
-    /// linking a note to itself only makes sense with a heading.
-    func suggestions(for query: String, excluding excludedID: UUID? = nil) -> [NotebookLinkNote] {
-        let name = query.components(separatedBy: "#").first ?? query
-        return notes.filter {
-            $0.id != excludedID
-        }.filter {
-            name.isEmpty || NotebookNoteName.title(from: $0.name)
-                .localizedCaseInsensitiveContains(name)
-                || $0.fullPath.localizedCaseInsensitiveContains(name)
-                || (noteAliases[$0.id] ?? []).contains {
-                    $0.localizedCaseInsensitiveContains(name)
-                }
-        }.sorted {
-            let left = NotebookNoteName.title(from: $0.name)
-            let right = NotebookNoteName.title(from: $1.name)
-            let order = left.localizedStandardCompare(right)
-            if order != .orderedSame { return order == .orderedAscending }
-            if $0.path != $1.path { return $0.path < $1.path }
-            return $0.id.uuidString < $1.id.uuidString
+    /// Notes for a link query, best first. With no query, the recent notes
+    /// come first. Otherwise a better match always wins: title start, then a
+    /// word start, then anywhere in the title or an alias, then only the
+    /// folder path. Recency only orders notes within the same group, so the
+    /// list doesn't reshuffle under the caret. The note being edited is left
+    /// out, since linking a note to itself only makes sense with a heading.
+    func suggestions(for query: String, excluding excludedID: UUID? = nil,
+                     recentIDs: [UUID] = []) -> [NotebookLinkNote] {
+        // Rendering and arrow keys ask for the same list on every keystroke.
+        let key = SuggestionKey(query: query, excludedID: excludedID, recentIDs: recentIDs)
+        if let cached = suggestionCache, cached.key == key { return cached.notes }
+        let result = rankedSuggestions(for: query, excluding: excludedID, recentIDs: recentIDs)
+        suggestionCache = (key, result)
+        return result
+    }
+
+    private struct SuggestionKey: Equatable {
+        let query: String
+        let excludedID: UUID?
+        let recentIDs: [UUID]
+    }
+
+    private func rankedSuggestions(for query: String, excluding excludedID: UUID?,
+                                   recentIDs: [UUID]) -> [NotebookLinkNote] {
+        let name = (query.components(separatedBy: "#").first ?? query)
+            .trimmingCharacters(in: .whitespaces)
+        var recency: [UUID: Int] = [:]
+        for (index, id) in recentIDs.enumerated() where recency[id] == nil { recency[id] = index }
+        let ranked: [(note: NotebookLinkNote, tier: Int, title: String)] = notes.compactMap { note in
+            guard note.id != excludedID else { return nil }
+            let title = NotebookNoteName.title(from: note.name)
+            guard let tier = Self.matchTier(name, title: title, path: note.fullPath,
+                                            aliases: noteAliases[note.id] ?? []) else { return nil }
+            return (note, tier, title)
         }
+        return ranked.sorted { left, right in
+            if left.tier != right.tier { return left.tier < right.tier }
+            let leftRecency = recency[left.note.id] ?? .max
+            let rightRecency = recency[right.note.id] ?? .max
+            if leftRecency != rightRecency { return leftRecency < rightRecency }
+            let order = left.title.localizedStandardCompare(right.title)
+            if order != .orderedSame { return order == .orderedAscending }
+            if left.note.path != right.note.path { return left.note.path < right.note.path }
+            return left.note.id.uuidString < right.note.id.uuidString
+        }.map(\.note)
+    }
+
+    /// 0 title start, 1 word start, 2 title or alias, 3 path; nil no match.
+    static func matchTier(_ query: String, title: String, path: String,
+                          aliases: [String]) -> Int? {
+        if query.isEmpty { return 0 }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        var searchRange = title.startIndex..<title.endIndex
+        var best: Int?
+        while let match = title.range(of: query, options: options, range: searchRange) {
+            if match.lowerBound == title.startIndex { return 0 }
+            let previous = title[title.index(before: match.lowerBound)]
+            if !previous.isLetter && !previous.isNumber { best = 1; break }
+            best = best ?? 2
+            searchRange = title.index(after: match.lowerBound)..<title.endIndex
+        }
+        if let best { return best }
+        if aliases.contains(where: { $0.range(of: query, options: options) != nil }) { return 2 }
+        if path.range(of: query, options: options) != nil { return 3 }
+        return nil
     }
 
     func alias(for query: String, noteID: UUID) -> String? {
@@ -160,6 +328,7 @@ final class NotebookLinkState {
     func clear() {
         generation += 1
         notes = []; backlinks = []; corpus = nil; revision = nil; noteAliases = [:]
+        suggestionCache = nil
         backlinkScope = nil; corpusReplicaID = nil
         unavailableCount = 0; headingNames = [:]; isLoading = false; error = nil
     }

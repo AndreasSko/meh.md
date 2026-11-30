@@ -35,6 +35,38 @@ final class NotebookLinksUITests: XCTestCase {
         )
     }
 
+    func testMarkdownLinkLabelChipAndCompletionInsertLinks() throws {
+        continueAfterFailure = false
+        let app = makeApp()
+        app.launch()
+
+        createNote(in: app, title: "Fictional Project", body: "# Next steps")
+        // A closed label naming a note offers the link right away.
+        createNote(in: app, title: "Fictional Link Draft", body: "See [fictional project]")
+        let chip = app.buttons["link-label-suggestion"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        activate(chip)
+        let draft = app.textViews["markdown-editor"]
+        let link = "(./Fictional%20Project.md)"
+        XCTAssertTrue(waitForValue(of: draft, containing: "[fictional project]\(link)"),
+                      "draft was: \(draft.value as? String ?? "<unavailable>")")
+
+        // `](` searches by the label until something is typed after it.
+        draft.typeText(" and [plan](")
+        let suggestion = app.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                "link-suggestion-", "Fictional Project"
+            )
+        ).firstMatch
+        XCTAssertFalse(suggestion.waitForExistence(timeout: 2))
+        draft.typeText("fict")
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+        activate(suggestion)
+        XCTAssertTrue(waitForValue(of: draft, containing: "[plan]\(link)"),
+                      "draft was: \(draft.value as? String ?? "<unavailable>")")
+    }
+
 #if os(iOS)
     func testWikiNavigationAndBacklinks() throws {
         continueAfterFailure = false
@@ -461,6 +493,14 @@ final class NotebookLinksUITests: XCTestCase {
         assertTitle(title, in: app)
         editor.typeText(body)
         XCTAssertEqual(editor.value as? String, body)
+    }
+
+    private func waitForValue(of element: XCUIElement, containing text: String) -> Bool {
+        let predicate = NSPredicate { object, _ in
+            ((object as? XCUIElement)?.value as? String ?? "").contains(text)
+        }
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+                              timeout: 10) == .completed
     }
 
     private func activate(_ element: XCUIElement) {

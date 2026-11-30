@@ -131,6 +131,8 @@ final class NotebookSceneState {
     var linkCompletionSelection = 0
     /// The link picker's New Note row was chosen with the arrow keys.
     var linkNewNoteChosen = false
+    /// A just-closed `[label]` naming a note, offered as a one-tap link.
+    var linkLabelCompletion: NotebookLinkLabelCompletion?
 
     // MARK: Reading Mode
 

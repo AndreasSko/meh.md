@@ -163,12 +163,28 @@ struct NotebookLinkSuggestions: View {
     var newNoteTitle: String? = nil
     var isNewNoteSelected = false
     var createNote: () -> Void = {}
+    /// Nothing typed yet, so the rows are the recent notes.
+    var isRecent = false
     let dismiss: () -> Void
+    #if os(macOS)
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 40
+    #else
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 56
+    #endif
 
     private var selectedNoteID: UUID? {
         guard !notes.isEmpty, !isNewNoteSelected else { return nil }
         return notes[min(max(0, selection), notes.count - 1)].id
+    }
+
+    @Environment(\.notebookCompletionRoom) private var room
+
+    /// Fewer rows when the space next to the caret line is short, such as
+    /// a landscape iPhone at a large text size. Always at least one.
+    private func visibleRows(_ preferred: Int, count: Int, reserved: CGFloat = 0) -> Int {
+        let header: CGFloat = 40
+        let fitting = Int((room - header - reserved) / rowHeight)
+        return max(1, min(preferred, count, fitting))
     }
 
     private var selectedHeading: String? {
@@ -177,7 +193,9 @@ struct NotebookLinkSuggestions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            NotebookLinkSuggestionsHeader(isHeading: !headings.isEmpty, dismiss: dismiss)
+            NotebookLinkSuggestionsHeader(
+                title: !headings.isEmpty ? "Link to heading" : isRecent ? "Recent" : "Link to note",
+                dismiss: dismiss)
             if isLoading && notes.isEmpty && headings.isEmpty {
                 ProgressView("Loading notes…").padding(16)
             } else if !headings.isEmpty {
@@ -195,7 +213,8 @@ struct NotebookLinkSuggestions: View {
                             }
                         }
                     }
-                    .frame(height: rowHeight * CGFloat(min(3, headings.count)))
+                    .frame(height: rowHeight * CGFloat(visibleRows(3, count: headings.count)))
+                    .scrollIndicators(.never)
                     .onChange(of: selectedHeading, initial: true) { _, heading in
                         if let heading { scroll.scrollTo(heading, anchor: .center) }
                     }
@@ -220,7 +239,10 @@ struct NotebookLinkSuggestions: View {
                                 }
                             }
                         }
-                        .frame(height: rowHeight * CGFloat(min(newNoteTitle == nil ? 3 : 2, notes.count)))
+                        .frame(height: rowHeight * CGFloat(visibleRows(
+                            newNoteTitle == nil ? 3 : 2, count: notes.count,
+                            reserved: newNoteTitle == nil ? 0 : rowHeight)))
+                    .scrollIndicators(.never)
                         .onChange(of: selectedNoteID, initial: true) { _, id in
                             if let id { scroll.scrollTo(id, anchor: .center) }
                         }
@@ -238,36 +260,195 @@ struct NotebookLinkSuggestions: View {
             }
         }
         .padding(.bottom, 6)
-        .frame(maxWidth: 480)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
+        // A paper tint keeps the note behind from smudging the rows.
+        .glassEffect(.regular.tint(MehStyle.paperColor.opacity(0.75)),
+                     in: .rect(cornerRadius: notebookCompletionCornerRadius))
         .accessibilityIdentifier("note-link-suggestions")
     }
 }
 
 private struct NotebookLinkSuggestionsHeader: View {
-    let isHeading: Bool
+    let title: LocalizedStringKey
     let dismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(isHeading ? "Link to heading" : "Link to note")
-                .font(.subheadline.weight(.semibold))
+            Text(title)
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 16)
+                .padding(.vertical, 8)
             Spacer(minLength: 0)
+            // Escape closes it on the Mac, like other completion lists.
+            #if !os(macOS)
             Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.subheadline.weight(.semibold))
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 44, height: 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.trailing, 2)
             .accessibilityLabel("Dismiss suggestions")
+            #endif
         }
+        .padding(.top, 2)
+    }
+}
+
+extension EnvironmentValues {
+    /// Height a floating completion list may use next to the caret line.
+    @Entry var notebookCompletionRoom: CGFloat = .infinity
+}
+
+#if os(macOS)
+private let notebookCompletionCornerRadius: CGFloat = 12
+#else
+private let notebookCompletionCornerRadius: CGFloat = 20
+#endif
+
+/// Offers to finish a just-closed `[label]` as a link to the note it names.
+struct NotebookLinkLabelChip: View {
+    let title: String
+    let action: () -> Void
+    @Environment(\.mehPalette) private var palette
+
+    var body: some View {
+        Button(action: action) {
+            Label(title.count > 40 ? title.prefix(39) + "…" : title, systemImage: "link")
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(MehStyle.onHighlighterColor)
+        .background(palette.highlighterColor, in: .capsule)
+        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+        .accessibilityLabel("Link to \(title)")
+        .accessibilityIdentifier("link-label-suggestion")
+    }
+}
+
+/// Floats suggestions over the note at the caret, so the text stays in
+/// view. A card sits under the caret's line, or above it near the bottom,
+/// and keeps that side and its left edge while the completion lasts so it
+/// doesn't jump around while typing. A chip sits right after the caret.
+struct NotebookCaretPlacement<Content: View>: View {
+    enum Style { case card, chip }
+
+    let anchor: MarkdownCaretAnchor
+    let style: Style
+    /// Where the completion starts. A new one decides its place afresh.
+    let key: Int
+    @ViewBuilder let content: Content
+    @State private var size = CGSize.zero
+    @State private var left: CGFloat?
+    @State private var above = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    #if os(iOS)
+    private var margin: CGFloat { isCompact ? 8 : 12 }
+    #else
+    private let margin: CGFloat = 12
+    #endif
+    private let gap: CGFloat = 6
+
+    var body: some View {
+        GeometryReader { geometry in
+            // The editor keeps the caret just above the keyboard, sometimes
+            // inside the small gap it leaves there, so only a caret that has
+            // scrolled clearly out of view hides the list.
+            if let caret = anchor.caret, caret.maxY > anchor.visibleTop - caret.height,
+               caret.minY < anchor.visibleBottom + caret.height {
+                let side = side(caret: caret)
+                let frame = frame(caret: caret, bounds: geometry.size, above: side.above,
+                                  room: side.room)
+                content
+                    .environment(\.notebookCompletionRoom, side.room)
+                    .frame(width: style == .card ? frame.width : nil)
+                    .fixedSize(horizontal: style == .chip, vertical: true)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                    // Above the line the card hangs from its bottom edge, so
+                    // a shorter list never slides over the line being typed.
+                    .frame(width: frame.width, height: style == .card ? frame.height : nil,
+                           alignment: side.above ? .bottom : .top)
+                    .offset(x: frame.minX, y: frame.minY)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: frame.minY)
+                    .transition(.opacity)
+                    // The shown side is where the next decision starts from.
+                    .onChange(of: side.above) { _, shown in above = shown }
+            }
+        }
+        .onChange(of: key, initial: true) { _, _ in place() }
+    }
+
+    private var isCompact: Bool {
+        #if os(iOS)
+        sizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
+    /// Room that fits about three rows; with less below, the roomier side wins.
+    private var comfortableRoom: CGFloat {
+        #if os(macOS)
+        170
+        #else
+        220
+        #endif
+    }
+
+    private func place() {
+        guard let caret = anchor.caret else { return }
+        left = caret.minX
+        let below = anchor.visibleBottom - caret.maxY - 2 * gap
+        let aboveRoom = caret.minY - anchor.visibleTop - 2 * gap
+        above = below < comfortableRoom && aboveRoom > below
+    }
+
+    /// Which side of the line the card takes, and the room there. The
+    /// chosen side sticks until the card no longer fits; when neither side
+    /// fits, the roomier one wins and the list gets shorter.
+    private func side(caret: CGRect) -> (above: Bool, room: CGFloat) {
+        let below = anchor.visibleBottom - caret.maxY - 2 * gap
+        let aboveRoom = caret.minY - anchor.visibleTop - 2 * gap
+        var flipped = above
+        // Decide by room, not by the list's current height: a list already
+        // shortened to fit would otherwise never move to the roomier side.
+        if flipped, aboveRoom < comfortableRoom, below > aboveRoom { flipped = false }
+        if !flipped, below < comfortableRoom, aboveRoom > below { flipped = true }
+        return (flipped, min(600, max(0, flipped ? aboveRoom : below)))
+    }
+
+    private func frame(caret: CGRect, bounds: CGSize, above flipped: Bool,
+                       room: CGFloat) -> CGRect {
+        let height = size.height
+        if style == .chip {
+            let width = size.width
+            if caret.maxX + gap + width <= bounds.width - margin {
+                return CGRect(x: caret.maxX + gap, y: caret.midY - height / 2,
+                              width: width, height: height)
+            }
+            // Keep it attached to the `]` it finishes.
+            let x = max(margin, min(caret.maxX - width, bounds.width - margin - width))
+            let below = caret.maxY + gap + height <= anchor.visibleBottom
+            return CGRect(x: x, y: below ? caret.maxY + gap : caret.minY - gap - height,
+                          width: width, height: height)
+        }
+        let width = isCompact ? bounds.width - 2 * margin : min(360, bounds.width - 2 * margin)
+        // Line the rows' text up with the text being typed.
+        let x = isCompact ? margin
+            : max(margin, min((left ?? caret.minX) - 44, bounds.width - margin - width))
+        let y = flipped ? caret.minY - gap - room : caret.maxY + gap
+        return CGRect(x: x, y: y, width: width, height: room)
     }
 }
 
@@ -297,8 +478,8 @@ private struct NotebookLinkSuggestionRow: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: max(44, height), alignment: .leading)
-            .background(isSelected ? Color.accentColor.opacity(0.12) : .clear,
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+            .background(isSelected ? Color.primary.opacity(0.07) : .clear,
                         in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
         }
