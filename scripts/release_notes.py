@@ -2,13 +2,29 @@
 """Turns Markdown into release notes. See docs/releasing.md.
 
     release_notes.py paragraph < pr-body.md     the PR's first paragraph
-    release_notes.py plain < release-body.md    text for TestFlight and
-                                                the App Store
+    release_notes.py plain < release-body.md    text for the App Store
+    release_notes.py testflight [limit] < notes.md
+                                                plain text that TestFlight's
+                                                What to Test accepts
 """
 import re
 import sys
 
 COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+# What to Test refuses these with "Text for whatsNew contains invalid
+# characters": emoji, pictographic symbols, variation selectors and
+# private-use characters. The ranges are the ones the asc CLI probed against
+# App Store Connect (internal/cli/shared/test_notes.go). A zero-width joiner
+# inside an emoji sequence goes with it.
+TESTFLIGHT_REFUSED = re.compile(
+    " ?(?:["
+    "\u20d0-\u20ff\u2400-\u245f\u2500-\u259f\u2600-\u27ef\u2800-\u28ff"
+    "\u2980-\u2bff\ue000-\uf8ff\ufe00-\ufe0f\ufffd\U00010000-\U0010ffff"
+    "]\u200d?)+"
+)
+TESTFLIGHT_LIMIT = 4000
+MORE = "…and more."
 
 
 def paragraph(body):
@@ -38,8 +54,29 @@ def plain(markdown):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
+def testflight(markdown, limit=TESTFLIGHT_LIMIT):
+    """Plain text without the characters What to Test refuses, cut at a line
+    to fit its 4,000 characters, or a lower limit that leaves room for more
+    text, so a long draft can't stop a beta."""
+    text = TESTFLIGHT_REFUSED.sub("", plain(markdown))
+    text = "\n".join(line.rstrip() for line in text.split("\n")).strip()
+    if len(text) <= limit:
+        return text
+    budget = limit - len(MORE) - 1
+    kept = ""
+    for line in text.split("\n"):
+        if len(kept) + len(line) + 1 > budget:
+            break
+        kept += line + "\n"
+    kept = kept.strip() or text[:budget].rstrip()
+    return f"{kept}\n{MORE}"
+
+
 if __name__ == "__main__":
-    modes = {"paragraph": paragraph, "plain": plain}
-    if len(sys.argv) != 2 or sys.argv[1] not in modes:
+    modes = {"paragraph": paragraph, "plain": plain, "testflight": testflight}
+    if not 2 <= len(sys.argv) <= 3 or sys.argv[1] not in modes:
         sys.exit(__doc__)
-    print(modes[sys.argv[1]](sys.stdin.read()))
+    if len(sys.argv) == 3 and sys.argv[1] != "testflight":
+        sys.exit(__doc__)
+    limits = [int(sys.argv[2])] if len(sys.argv) == 3 else []
+    print(modes[sys.argv[1]](sys.stdin.read(), *limits))

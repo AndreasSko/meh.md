@@ -65,7 +65,11 @@ jobs:
           fi
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$(jq -r .id <<< "$release")" \
             -f tag_name="v$VERSION" -f target_commitish="$COMMIT" > /dev/null
-          notes=$(jq -r '.body // ""' <<< "$release" | scripts/release_notes.py plain)
+          body=$(jq -r '.body // ""' <<< "$release")
+          notes=$(scripts/release_notes.py testflight <<< "$body")
+          if [[ $notes != "$(scripts/release_notes.py plain <<< "$body")" ]]; then
+            echo "::warning::The draft release v$VERSION has emoji or is over 4,000 characters, so What to Test leaves part of it out."
+          fi
           [[ -n $notes ]] || exit 0
           {
             echo 'TEST_NOTES<<END_OF_NOTES'

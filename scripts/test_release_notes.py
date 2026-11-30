@@ -1,6 +1,6 @@
 import unittest
 
-from release_notes import paragraph, plain
+from release_notes import TESTFLIGHT_LIMIT, paragraph, plain, testflight
 
 
 class ParagraphTests(unittest.TestCase):
@@ -35,6 +35,43 @@ class PlainTests(unittest.TestCase):
 
     def test_keeps_snake_case_and_lone_asterisks(self):
         self.assertEqual(plain("Use 2 * 3 in a_b_c"), "Use 2 * 3 in a_b_c")
+
+    def test_keeps_emoji_for_the_app_store(self):
+        self.assertEqual(plain("Show :) as 😊"), "Show :) as 😊")
+
+
+class TestFlightTests(unittest.TestCase):
+    def test_drops_characters_what_to_test_refuses(self):
+        markdown = (
+            "- 🎉 Show :) as 😊, or ❤️ as text (#407)\n"
+            "- Family 👨‍👩‍👧 sync\n"
+            "- Tap ⋯ › Reading Mode, then → Edit…"
+        )
+        self.assertEqual(
+            testflight(markdown),
+            "• Show :) as, or as text\n• Family sync\n"
+            "• Tap ⋯ › Reading Mode, then → Edit…",
+        )
+
+    def test_short_notes_stay_whole(self):
+        notes = "\n".join(f"- Change {n}" for n in range(10))
+        self.assertEqual(testflight(notes), plain(notes))
+
+    def test_cuts_long_notes_at_a_line(self):
+        lines = [f"• Change {n} " + "x" * 300 for n in range(20)]
+        notes = testflight("\n".join(lines))
+        self.assertLessEqual(len(notes), TESTFLIGHT_LIMIT)
+        kept, more = notes.rsplit("\n", 1)
+        self.assertEqual(more, "…and more.")
+        self.assertEqual(kept.split("\n"), lines[: len(kept.split("\n"))])
+
+    def test_cuts_a_single_long_line(self):
+        notes = testflight("x" * 5000)
+        self.assertEqual(len(notes), TESTFLIGHT_LIMIT)
+        self.assertTrue(notes.endswith("x\n…and more."))
+
+    def test_leaves_room_below_a_lower_limit(self):
+        self.assertEqual(len(testflight("x" * 5000, 3900)), 3900)
 
 
 if __name__ == "__main__":
