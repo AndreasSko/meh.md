@@ -334,7 +334,7 @@ private extension NotebookStorageCategory {
     var storageTitle: LocalizedStringResource {
         switch self {
         case .notesAndHistory: "Notes & History"
-        case .files: "Files"
+        case .files: "Attachments"
         case .recoveryCopies: "Recovery Copies"
         case .markdownCopies: "Markdown Copies"
         case .backups: "Backups"

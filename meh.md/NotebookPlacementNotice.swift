@@ -94,7 +94,13 @@ struct NotebookPlacementNotice: Equatable {
         }
     }
 
-    private var noun: String { itemKind == .folder ? "folder" : "note" }
+    private var noun: String {
+        switch itemKind {
+        case .folder: "folder"
+        case .attachment: "file"
+        case .note: "note"
+        }
+    }
 
     /// One of the names or folders someone can keep.
     struct Choice: Equatable {

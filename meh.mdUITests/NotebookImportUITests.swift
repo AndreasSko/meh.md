@@ -47,9 +47,7 @@ final class NotebookImportUITests: XCTestCase {
         XCTAssertTrue(second.isSelected)
         capture("import-files-selected")
         pickerOpenButton.tap()
-        assertCompletionAfterDismissal()
-        app.buttons["OK"].tap()
-        XCTAssertEqual(noteTitles, ["First", "Second"])
+        assertImportedAfterDismissal(["First", "Second"])
         capture("import-files-at-root")
 
         openImport()
@@ -60,7 +58,7 @@ final class NotebookImportUITests: XCTestCase {
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         cancel.tap()
         XCTAssertTrue(app.buttons["notebook-app-menu"].waitForExistence(timeout: 5))
-        XCTAssertFalse(completionAlert.waitForExistence(timeout: 3))
+        XCTAssertFalse(pickerOpenButton.waitForExistence(timeout: 3))
         XCTAssertEqual(noteTitles, ["First", "Second"])
         capture("import-cancel-preserves-notes")
     }
@@ -74,7 +72,7 @@ final class NotebookImportUITests: XCTestCase {
         invalid.tap()
         pickerOpenButton.tap()
         let error = app.alerts.containing(
-            .staticText, identifier: "Couldn’t Import Markdown"
+            .staticText, identifier: "Couldn’t Import"
         ).firstMatch
         XCTAssertTrue(error.waitForExistence(timeout: 15))
         XCTAssertFalse(pickerOpenButton.exists)
@@ -94,10 +92,32 @@ final class NotebookImportUITests: XCTestCase {
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
         folder.tap()
         pickerOpenButton.tap()
-        assertCompletionAfterDismissal()
-        app.buttons["OK"].tap()
-        XCTAssertEqual(noteTitles, ["Child", "Folder"])
+        assertImportedAfterDismissal(["Child", "Folder"])
         capture("import-folder-at-root")
+    }
+
+    func testFileImportsBesideNotesAndOpensInQuickLook() {
+        openImport()
+        openPicker(folder: false)
+        navigateToFixture()
+        let ticket = sourceCell("Ticket")
+        XCTAssertTrue(ticket.waitForExistence(timeout: 5))
+        ticket.tap()
+        pickerOpenButton.tap()
+        assertImportedAfterDismissal([])
+        let row = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "notebook-sidebar-file-"
+        )).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Ticket.pdf"), row.label)
+        capture("import-file-in-files")
+        row.tap()
+        // Quick Look shows the file with its own close and Share buttons.
+        let close = button(["Done", "Fertig", "close", "Close"])
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        capture("import-file-quick-look")
+        close.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
     }
 
     private func openImport() {
@@ -123,8 +143,9 @@ final class NotebookImportUITests: XCTestCase {
             format: "identifier IN %@",
             ["DOC.sidebar.item.On My iPhone", "DOC.sidebar.item.Auf meinem iPhone"]
         )).firstMatch
-        XCTAssertTrue(local.waitForExistence(timeout: 5))
-        local.tap()
+        // iOS 27 can open Browse in On My iPhone already, without the list
+        // of locations.
+        if local.waitForExistence(timeout: 5) { local.tap() }
         let container = app.cells.matching(NSPredicate(
             format: "identifier BEGINSWITH %@", "meh.md,"
         )).firstMatch
@@ -147,15 +168,15 @@ final class NotebookImportUITests: XCTestCase {
 
     private var pickerOpenButton: XCUIElement { button(["Open", "Öffnen"]) }
 
-    private var completionAlert: XCUIElement {
-        app.alerts.containing(.staticText, identifier: "Import Complete").firstMatch
-    }
-
-    private func assertCompletionAfterDismissal() {
+    private func assertImportedAfterDismissal(_ titles: [String]) {
         // Regresses native auto-dismissal firing SwiftUI onDismiss before the
         // picker delivers its URLs, which silently lost successful selections.
-        XCTAssertTrue(completionAlert.waitForExistence(timeout: 15))
-        XCTAssertFalse(pickerOpenButton.exists)
+        // A finished import shows no alert; the notes appear in Files.
+        let imported = expectation(for: NSPredicate { _, _ in
+            self.noteTitles == titles && !self.pickerOpenButton.exists
+        }, evaluatedWith: app)
+        wait(for: [imported], timeout: 15)
+        XCTAssertEqual(app.alerts.count, 0)
         capture("import-completion-after-dismissal")
     }
 

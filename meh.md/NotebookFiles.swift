@@ -1,0 +1,227 @@
+import NoteCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Files such as PDFs kept beside notes.
+enum NotebookFiles {
+    /// "PDF document · 2.4 MB", the second line of a file's row.
+    static func summary(name: String, content: NotebookAttachmentContent) -> String {
+        let size = ByteCountFormatter.string(fromByteCount: content.byteCount, countStyle: .file)
+        guard let kind = UTType(filenameExtension: (name as NSString).pathExtension)?
+            .localizedDescription else { return size }
+        // Some system descriptions start lowercase, such as for CSV.
+        return "\(kind.prefix(1).uppercased() + kind.dropFirst()) · \(size)"
+    }
+
+    /// "2 notes, 1 file and 1 folder", for a deletion's confirmation.
+    static func deletionCounts(_ kinds: [NotebookItemKind]) -> String {
+        let parts: [(NotebookItemKind, String, String)] = [
+            (.note, "note", "notes"), (.attachment, "file", "files"),
+            (.folder, "folder", "folders"),
+        ]
+        let counts = parts.compactMap { kind, one, many -> String? in
+            let count = kinds.count { $0 == kind }
+            return count == 0 ? nil : "\(count) \(count == 1 ? one : many)"
+        }
+        guard let last = counts.last else { return "" }
+        return counts.count == 1 ? last
+            : counts.dropLast().joined(separator: ", ") + " and " + last
+    }
+
+    /// What a rename selects: the name without its extension, as Finder
+    /// does, so typing keeps ".pdf".
+    static func baseNameRange(in name: String) -> Range<String.Index> {
+        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else {
+            return name.startIndex..<name.endIndex
+        }
+        return name.startIndex..<dot
+    }
+
+    /// The symbol for a file in Files, from its extension.
+    static func symbol(for name: String) -> String {
+        guard let type = UTType(filenameExtension: (name as NSString).pathExtension)
+        else { return "doc" }
+        let symbols: [(UTType, String)] = [
+            (.pdf, "doc.richtext"), (.image, "photo"), (.movie, "film"),
+            (.audio, "waveform"), (.archive, "doc.zipper"),
+            (.spreadsheet, "tablecells"), (.commaSeparatedText, "tablecells"),
+            (.tabSeparatedText, "tablecells"),
+            (.presentation, "rectangle.on.rectangle.angled"),
+            (.sourceCode, "chevron.left.forwardslash.chevron.right"),
+            (.text, "doc.plaintext"),
+        ]
+        return symbols.first { type.conforms(to: $0.0) }?.1 ?? "doc"
+    }
+}
+
+extension NotebookSceneState {
+    /// Shows a file in Quick Look, downloading it first if it isn't here.
+    func openAttachment(_ id: UUID) {
+        guard openingFileID == nil else { return }
+        openingFileID = id
+        Task { @MainActor in
+            defer { openingFileID = nil }
+            do {
+                try await workspace?.downloadAttachment(id)
+                quickLookURL = try await replica.attachmentPreviewURL(for: id)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    #if os(iOS)
+    /// The share sheet with a copy named like the file.
+    func shareAttachment(_ id: UUID) {
+        guard openingFileID == nil else { return }
+        openingFileID = id
+        Task { @MainActor in
+            defer { openingFileID = nil }
+            do {
+                try await workspace?.downloadAttachment(id)
+                let preview = try await replica.attachmentPreviewURL(for: id)
+                // A copy of its own: opening the file again replaces the
+                // preview while a share extension may still read it.
+                let shareID = UUID()
+                let folder = FileManager.default.temporaryDirectory
+                    .appending(path: "meh.md-shares/\(shareID.uuidString)")
+                try FileManager.default.createDirectory(
+                    at: folder, withIntermediateDirectories: true)
+                let url = folder.appending(path: preview.lastPathComponent)
+                try FileManager.default.copyItem(at: preview, to: url)
+                sharedFile = NotebookSharedFile(id: shareID, url: url)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+    #endif
+
+    func isDownloadingFile(_ id: UUID) -> Bool {
+        openingFileID == id || workspace?.attachmentSync?.downloadingIDs.contains(id) == true
+    }
+
+    /// Why the sync storage refused this file, if it did.
+    func uploadFailure(_ id: UUID) -> String? {
+        workspace?.attachmentSync?.failedUploads[id]
+    }
+}
+
+/// A file's icon in Files, Trash and folder pages.
+struct NotebookFileIcon: View {
+    let name: String
+
+    var body: some View {
+        // As wide as a note's icon, so names line up and a wide symbol
+        // such as a photo doesn't stand out.
+        Image(systemName: NotebookFiles.symbol(for: name))
+            .symbolRenderingMode(.hierarchical)
+            .frame(width: 22)
+    }
+}
+
+/// After a file's name: a spinner while it downloads, a warning when the
+/// sync storage refused it, and a quiet arrow while it is only in the sync
+/// storage.
+struct NotebookFileState: View {
+    let scene: NotebookSceneState
+    let id: UUID
+
+    var body: some View {
+        if scene.isDownloadingFile(id) {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Downloading")
+        } else if let reason = scene.uploadFailure(id) {
+            // Its menu and the sync details say why.
+            Image(systemName: "exclamationmark.triangle")
+                .imageScale(.small)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Couldn’t upload")
+                .accessibilityValue(reason)
+                .help("Couldn’t upload: \(reason)")
+                .accessibilityIdentifier("notebook-file-upload-failed")
+        } else if !scene.replica.isAttachmentStored(id) {
+            // The mark iOS Files shows for a file only in iCloud; a status,
+            // not a button.
+            Image(systemName: scene.workspace?.syncStorage == .s3
+                ? "arrow.down.circle" : "icloud.and.arrow.down")
+                .imageScale(.small)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Not downloaded")
+                .accessibilityHint("Downloads when you open it")
+                .help("Downloads when you open it")
+        }
+    }
+}
+
+/// A file's name that shortens before its extension, as Finder does:
+/// "Boarding pa….pdf" still says what kind of file it is.
+struct NotebookFileName: View {
+    let name: String
+
+    var body: some View {
+        let ext = (name as NSString).pathExtension
+        if ext.isEmpty || ext.count + 1 >= name.count {
+            Text(name).lineLimit(1)
+        } else {
+            HStack(spacing: 0) {
+                Text(name.dropLast(ext.count + 1)).lineLimit(1).truncationMode(.tail)
+                Text("." + ext).lineLimit(1).fixedSize()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(name)
+        }
+    }
+}
+
+/// Files still to upload, or that couldn't be, in the sync details. Note
+/// sync can be done while a large file still uploads, so this says so.
+struct NotebookFileSyncStatusView: View {
+    let workspace: NotebookWorkspace
+
+    var body: some View {
+        let files = workspace.attachmentSync
+        let failed = (files?.failedUploads ?? [:]).sorted { name($0.key) < name($1.key) }
+        let waiting = max(0, (files?.pendingUploadCount ?? 0) - failed.count)
+        let error = workspace.attachmentSyncError ?? files?.lastError
+        if files?.uploadingID != nil || waiting > 0 || !failed.isEmpty || error != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                if let id = files?.uploadingID {
+                    HStack(spacing: 6) {
+                        Text("Uploading “\(name(id))”…")
+                        ProgressView().controlSize(.mini)
+                    }
+                    if waiting > 1 {
+                        Text("\(waiting - 1) more files waiting to upload")
+                    }
+                } else if waiting > 0 {
+                    Text(waiting == 1 ? "1 file waiting to upload"
+                         : "\(waiting) files waiting to upload")
+                }
+                if !failed.isEmpty {
+                    Label(failed.count == 1 ? "1 file couldn’t upload"
+                          : "\(failed.count) files couldn’t upload",
+                          systemImage: "exclamationmark.triangle")
+                    ForEach(failed, id: \.key) { id, reason in
+                        Text(verbatim: "\(name(id)) · \(reason)")
+                            .font(.caption)
+                    }
+                }
+                if let error {
+                    Label("Files paused: \(error)", systemImage: "exclamationmark.triangle")
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("notebook-sync-file-status")
+        }
+    }
+
+    private func name(_ id: UUID) -> String {
+        workspace.replica?.placements.first { $0.item.id == id }?.displayName
+            ?? String(localized: "File")
+    }
+}

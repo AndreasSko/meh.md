@@ -47,13 +47,13 @@ final class NotebookReleaseMenuUITests: XCTestCase {
         editor.typeText(source)
 
         openMenu("File")
-        for title in ["New Note", "New Folder", "New Window", "Import Markdown…",
+        for title in ["New Note", "New Folder", "New Window", "Import…",
                       "Export All Notes…"] {
             XCTAssertTrue(app.menuItems[title].exists, title)
             XCTAssertTrue(app.menuItems[title].isEnabled, title)
         }
         capture("Mac File menu")
-        app.menuItems["Import Markdown…"].click()
+        app.menuItems["Import…"].click()
         cancelPicker()
         editor.click()
         editor.typeText(" Saved after import cancellation.")

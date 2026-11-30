@@ -79,7 +79,7 @@ struct NotebookTrashView: View {
                           let item = replica.placements.first(where: { $0.item.id == id })
                     else { return }
                     if item.item.kind == .folder { toggleFolder(id) }
-                    else { onOpenNote(id) }
+                    else if item.item.kind == .note { onOpenNote(id) }
                 }
                 #endif
             }
@@ -404,12 +404,7 @@ struct NotebookTrashView: View {
     }
 
     private func deletionMessage(_ selection: NotebookDeletionSelection) -> String {
-        let notes = selection.items.filter { $0.kind == .note }.count
-        let folders = selection.items.count - notes
-        let counts = [
-            notes > 0 ? "\(notes) \(notes == 1 ? "note" : "notes")" : nil,
-            folders > 0 ? "\(folders) \(folders == 1 ? "folder" : "folders")" : nil,
-        ].compactMap { $0 }.joined(separator: " and ")
+        let counts = NotebookFiles.deletionCounts(selection.items.map(\.kind))
         let names = selection.items.prefix(5).map(\.name).joined(separator: ", ")
         let remainder = selection.items.count > 5 ? ", …" : ""
         return "Delete \(counts): \(names)\(remainder)? "
@@ -450,7 +445,9 @@ private struct NotebookTrashItemRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Group {
-                if selecting {
+                // A file in Trash opens once it is restored; its row only
+                // offers the menu.
+                if selecting || placement.item.kind == .attachment {
                     rowLabel
                 } else {
                     Button(action: placement.item.kind == .folder ? toggleFolder : openNote) {
@@ -549,7 +546,9 @@ private struct NotebookTrashItemRow: View {
                     }
                 }
             } icon: {
-                Image(systemName: placement.item.kind == .folder ? "folder" : "doc.text")
+                Image(systemName: placement.item.kind == .folder ? "folder"
+                    : placement.item.kind == .attachment
+                        ? NotebookFiles.symbol(for: placement.displayName) : "doc.text")
             }
             Spacer(minLength: 0)
         }

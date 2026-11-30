@@ -80,6 +80,7 @@ struct NotebookFolderIcon: View {
 /// one face you see every day that also changes its mood on tap.
 struct NotebookLibraryFooter: View {
     let noteCount: Int
+    var fileCount = 0
     var faceFrameChanged: (CGRect) -> Void = { _ in }
 
     var body: some View {
@@ -88,7 +89,7 @@ struct NotebookLibraryFooter: View {
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .global)
                 } action: { faceFrameChanged($0) }
-            Text(noteCount == 1 ? "1 note" : "\(noteCount) notes")
+            Text(NotebookLibraryFooter.counts(notes: noteCount, files: fileCount))
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -96,6 +97,13 @@ struct NotebookLibraryFooter: View {
         .padding(.top, 16)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("notebook-library-footer")
+    }
+
+    /// "4 notes", or "1 note · 3 files" once a notebook holds files.
+    static func counts(notes: Int, files: Int) -> String {
+        let noteText = notes == 1 ? "1 note" : "\(notes) notes"
+        guard files > 0 else { return noteText }
+        return noteText + " · " + (files == 1 ? "1 file" : "\(files) files")
     }
 }
 

@@ -47,12 +47,20 @@ final class NotebookUITestFixtureTests: XCTestCase {
             case .conflicts:
                 expected = ["Inbox", "Projects", "Archive", "Rome 2023.md"]
             case .textRules: expected = ["Bible study.md", "Travel day.md"]
+            case .attachments: expected = ["Lisbon in May"]
             case .dragLongList:
                 expected = (1 ... 48).map {
                     String(format: "%02d Field observation.md", $0)
                 } + ["Journeys"]
             }
             XCTAssertEqual(children.map(\.name), expected)
+            if fixture == .attachments {
+                let files = replica.placements.filter { $0.item.kind == .attachment }
+                XCTAssertEqual(
+                    Set(files.map(\.displayName)),
+                    ["Boarding pass.pdf", "Tram 28.png", "Budget.csv"])
+                XCTAssertTrue(files.allSatisfy { replica.isAttachmentStored($0.item.id) })
+            }
             if fixture == .conflicts {
                 let notices = Dictionary(uniqueKeysWithValues: replica.placements.compactMap {
                     placement in NotebookPlacementNotice(placement).map { (placement.item.name, $0.kind) }

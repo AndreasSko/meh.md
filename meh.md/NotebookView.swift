@@ -1,5 +1,6 @@
 import Foundation
 import NoteCore
+import QuickLook
 import SwiftUI
 
 #if os(macOS)
@@ -558,7 +559,9 @@ private struct NotebookScenePresentation: ViewModifier {
             isPresented: $scene.showingImport, choosingFolder: scene.importingFolder,
             replica: scene.replica, onImport: scene.importMarkdown
         )
-        .confirmationDialog("Import Markdown", isPresented: $scene.choosingImportSource) {
+        // Quick Look brings zoom and Share for every kind of file.
+        .quickLookPreview($scene.quickLookURL)
+        .confirmationDialog("Import", isPresented: $scene.choosingImportSource) {
             Button("Import Files…") { scene.showImport(choosingFolder: false) }
                 .accessibilityIdentifier("notebook-import-files")
             Button("Import Folder…") { scene.showImport(choosingFolder: true) }

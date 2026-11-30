@@ -36,7 +36,7 @@ final class UIReleasePolishUITests: XCTestCase {
                            "Start Writing should skip the title prompt")
         }
         let importButton = app.buttons["notebook-empty-import"]
-        let importFallback = app.buttons["Import Markdown"]
+        let importFallback = app.buttons["Import"]
         if hasStartWriting {
             let emptyImport = importButton.exists ? importButton : importFallback
             XCTAssertTrue(emptyImport.waitForExistence(timeout: 5))
@@ -151,7 +151,7 @@ final class UIReleasePolishUITests: XCTestCase {
         }
 
         if !isBeforeCapture {
-            XCTFail("The browser actions should expose Import Markdown")
+            XCTFail("The browser actions should expose Import")
             return
         }
 
@@ -327,6 +327,36 @@ final class UIReleasePolishUITests: XCTestCase {
         livePreview.tap()
         editor.tap()
         capture("After - Live Preview renders outside the active paragraph")
+    }
+
+    func testPlusContextActionOffersImport() throws {
+        app.launch()
+        let plus = app.buttons["notebook-new-item"].firstMatch
+        XCTAssertTrue(plus.waitForExistence(timeout: 20))
+        plus.press(forDuration: 1)
+        // Menus may drop a submenu's identifier, so match its label too.
+        let importMenu = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "notebook-menu-import", "Import"
+        )).firstMatch
+        XCTAssertTrue(importMenu.waitForExistence(timeout: 5))
+        capture("After - plus context actions with Import")
+        importMenu.tap()
+        let files = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@",
+            "notebook-menu-import-files", "Import Files…"
+        )).firstMatch
+        XCTAssertTrue(files.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@",
+            "notebook-menu-import-folder", "Import Folder…"
+        )).firstMatch.exists)
+        capture("After - plus Import submenu")
+        // No Files-or-Folder dialog in between: the picker opens directly.
+        files.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(
+            format: "label IN %@", ["Cancel", "Abbrechen"]
+        )).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["notebook-import-files"].exists)
     }
 
     func testPlusContextActionCreatesFolder() throws {
