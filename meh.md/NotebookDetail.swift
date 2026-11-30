@@ -255,6 +255,12 @@ struct NotebookDetail: View {
                     .toolbarMinimizationBehavior(
                         minimizesControls ? .onScrollDown : .never, for: .navigationBar
                     )
+                    // The note already scrolls under the bar. On iPhone,
+                    // Files stays laid out behind it and shares the bar's
+                    // safe area: a minimizing bar shrank Files' inset, its
+                    // large title collapsed and expanded in response, and
+                    // the app hung in that layout loop.
+                    .toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)
                     #endif
                     .task(id: EditorAttachmentID(
                         noteID: selectedID, isEditingEnabled: session.isEditingEnabled,
