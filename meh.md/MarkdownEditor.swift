@@ -13,6 +13,24 @@ final class MarkdownEditorFindPresentation {
     var isVisible = false
 }
 
+/// Where the caret is on screen, for suggestions that float under its line.
+@Observable
+@MainActor
+final class MarkdownCaretAnchor {
+    /// The caret in the editor's own coordinates, top-left origin.
+    var caret: CGRect?
+    /// The part of the editor that bars and the keyboard don't cover.
+    var visibleTop: CGFloat = 0
+    var visibleBottom: CGFloat = .infinity
+
+    func update(caret: CGRect?, visibleTop: CGFloat, visibleBottom: CGFloat) {
+        let caret = caret.flatMap { $0.isNull || $0.isInfinite ? nil : $0.integral }
+        if self.caret != caret { self.caret = caret }
+        if self.visibleTop != visibleTop { self.visibleTop = visibleTop }
+        if self.visibleBottom != visibleBottom { self.visibleBottom = visibleBottom }
+    }
+}
+
 /// Synchronously commits the native buffer and freezes input before an
 /// asynchronous navigation/save operation can replace the editor.
 @MainActor
@@ -47,6 +65,7 @@ final class MarkdownEditorNavigation {
     var selectionChanged: ((String, NSRange, Bool) -> Void)?
     var insertLink: ((MarkdownEditingChange, String) -> Bool)?
     var hasLinkCompletion = false
+    let caretAnchor = MarkdownCaretAnchor()
     var completionCommand: ((String) -> Bool)?
     var revealSearchMatch: ((NSRange) -> Void)?
     /// Removes the mark a search result left on the matched text.
@@ -651,7 +670,7 @@ final class MarkdownTextView: NSTextView {
     }
 
     func insertNoteLink(_ change: MarkdownEditingChange, expected: String) -> Bool {
-        guard isEditable, !hasMarkedText(), string == expected,
+        guard isEditable, !hasMarkedText(), string.literallyEquals(expected),
               NSMaxRange(change.range) <= (string as NSString).length else { return false }
         window?.makeFirstResponder(self)
         breakUndoCoalescing()
@@ -1075,7 +1094,9 @@ struct MarkdownEditor: NSViewRepresentable {
         context.coordinator.observeUndoAndRedo(for: textView)
         textView.markdownHistoryChanges = historyChanges
         textView.markdownTimeCalculator = timeCalculator
-        if isReadOnly { context.coordinator.observeViewport(of: scrollView) }
+        // History reports what's visible; editors keep floating
+        // suggestions on the caret while the writer scrolls.
+        context.coordinator.observeViewport(of: scrollView)
 
         context.coordinator.attachNavigation(to: textView)
         textView.updateMarkdownTitle(title, height: titleHeight)
@@ -1396,6 +1417,32 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let clipView = notification.object as? NSClipView,
                   let textView = clipView.documentView as? NSTextView else { return }
             reportVisibleRange(in: textView)
+            reportCaret(in: textView)
+        }
+
+        private func reportCaret(in textView: NSTextView) {
+            guard let anchor = parent.navigation?.caretAnchor,
+                  let scrollView = textView.enclosingScrollView else { return }
+            // The scroll view can reach past the window's edges, so only
+            // its visible part counts.
+            let insets = scrollView.contentInsets
+            let visible = scrollView.visibleRect
+            let height = scrollView.bounds.height
+            let visibleTop = scrollView.isFlipped ? max(insets.top, visible.minY)
+                : max(insets.top, height - visible.maxY)
+            let visibleBottom = scrollView.isFlipped ? min(height - insets.bottom, visible.maxY)
+                : min(height - insets.bottom, height - visible.minY)
+            guard let window = textView.window else {
+                anchor.update(caret: nil, visibleTop: visibleTop, visibleBottom: visibleBottom)
+                return
+            }
+            let selection = textView.selectedRange()
+            let screen = textView.firstRect(
+                forCharacterRange: NSRange(location: NSMaxRange(selection), length: 0),
+                actualRange: nil)
+            var rect = scrollView.convert(window.convertFromScreen(screen), from: nil)
+            if !scrollView.isFlipped { rect.origin.y = scrollView.bounds.height - rect.maxY }
+            anchor.update(caret: rect, visibleTop: visibleTop, visibleBottom: visibleBottom)
         }
 
         private func reportVisibleRange(in textView: NSTextView) {
@@ -1457,6 +1504,7 @@ struct MarkdownEditor: NSViewRepresentable {
 
         private func reportLinkSelection(in textView: NSTextView) {
             guard !textView.hasMarkedText(), let storage = textView.textStorage else { return }
+            reportCaret(in: textView)
             let text = MarkdownPresentation.syntaxCache(for: textView)
                 .textSnapshot(in: storage)
             let selection = textView.selectedRange()
@@ -2542,7 +2590,7 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     }
 
     func insertNoteLink(_ change: MarkdownEditingChange, expected: String) -> Bool {
-        guard isEditable, markedTextRange == nil, text == expected,
+        guard isEditable, markedTextRange == nil, text.literallyEquals(expected),
               NSMaxRange(change.range) <= (text as NSString).length else { return false }
         markdownState.isApplyingCommand = true
         defer { markdownState.isApplyingCommand = false }
@@ -2730,8 +2778,26 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         case UIKeyCommand.inputEscape: command = "dismiss"
         default: command = "accept"
         }
-        if markdownLinkNavigation?.completionCommand?(command) != true, command == "accept" {
-            super.insertText("\n")
+        guard markdownLinkNavigation?.completionCommand?(command) != true else { return }
+        switch sender.input {
+        case "\r": super.insertText("\n")
+        // A `](` list hides when nothing matches; the arrows still move the caret.
+        case UIKeyCommand.inputDownArrow: moveCaret(.down)
+        case UIKeyCommand.inputUpArrow: moveCaret(.up)
+        case UIKeyCommand.inputRightArrow: moveCaret(.right)
+        case UIKeyCommand.inputLeftArrow: moveCaret(.left)
+        default: break
+        }
+    }
+
+    private func moveCaret(_ direction: UITextLayoutDirection) {
+        guard let current = selectedTextRange else { return }
+        let backward = direction == .left || direction == .up
+        let start = backward ? current.start : current.end
+        if !current.isEmpty, direction == .left || direction == .right {
+            selectedTextRange = textRange(from: start, to: start)
+        } else if let target = position(from: start, in: direction, offset: 1) {
+            selectedTextRange = textRange(from: target, to: target)
         }
     }
 
@@ -3145,6 +3211,25 @@ struct MarkdownEditor: UIViewRepresentable {
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard let textView = scrollView as? UITextView else { return }
             reportVisibleRange(in: textView)
+            reportCaret(in: textView)
+        }
+
+        func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+            guard let textView = scrollView as? UITextView else { return }
+            reportCaret(in: textView)
+        }
+
+        private func reportCaret(in textView: UITextView) {
+            guard let anchor = parent.navigation?.caretAnchor else { return }
+            let insets = textView.adjustedContentInset
+            let visibleBottom = textView.bounds.height - insets.bottom
+            guard let end = textView.selectedTextRange?.end else {
+                anchor.update(caret: nil, visibleTop: insets.top, visibleBottom: visibleBottom)
+                return
+            }
+            let rect = textView.caretRect(for: end)
+                .offsetBy(dx: -textView.contentOffset.x, dy: -textView.contentOffset.y)
+            anchor.update(caret: rect, visibleTop: insets.top, visibleBottom: visibleBottom)
         }
 
         private func reportVisibleRange(in textView: UITextView) {
@@ -3543,6 +3628,7 @@ struct MarkdownEditor: UIViewRepresentable {
 
         private func reportLinkSelection(in textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
+            reportCaret(in: textView)
             let text = MarkdownPresentation.syntaxCache(for: textView)
                 .textSnapshot(in: textView.textStorage)
             let selection = textView.selectedRange

@@ -52,14 +52,30 @@ native row selection tracks the destination unless a batch selection is active.
 Tap an excerpt to open its actual occurrence. Unavailable note bodies are
 reported rather than counted as empty notes.
 
-Type `[[` for title/path/alias suggestions, then `#` for headings. Arrow keys,
-Return, and Escape work with a hardware keyboard. All four arrows move through
-suggestions and keep the selected result visible without moving the caret.
-Modified arrows retain native text selection. Selecting a suggestion
-inserts a Wikilink. The existing Insert Link command opens a note/URL picker
-and inserts a relative Markdown link. Both insertions use native editor Undo.
-Title/path suggestions are available from the catalog immediately; aliases,
-headings, and backlinks appear as note bodies finish loading.
+Type `[[` for title/path/alias suggestions, then `#` for headings. Markdown
+links get the same suggestions: after `[label](`, the list searches for the
+label until you type something after `(`, and picking a note writes its
+relative path and the closing `)`. A destination that starts like a web
+address (`http`, `www.`, or anything with `:`) closes the list. With no
+matching note the list stays hidden and offers no New Note, since the
+destination is then usually a web address. When a
+just-closed `[label]` names a note exactly, a small highlighter chip after
+it offers the link in one tap.
+
+Before anything is typed, the list shows recent notes in Recents order,
+then the rest A–Z. While typing, a better match always comes first: the
+title starts with the text, then a word in the title does, then the text
+appears in the title or an alias, then only in the folder path. Recency only
+orders notes within the same group, so the list doesn't reshuffle while
+typing.
+
+Arrow keys, Return, and Escape work with a hardware keyboard. All four
+arrows move through suggestions and keep the selected result visible without
+moving the caret. Modified arrows retain native text selection. The existing
+Insert Link command opens a note/URL picker and inserts a relative Markdown
+link. All insertions use native editor Undo. Title/path suggestions are
+available from the catalog immediately; aliases, headings, and backlinks
+appear as note bodies finish loading.
 Opening a missing note offers explicit creation; destination folders must
 already exist. An ambiguous filename opens a chooser with folder paths.
 
@@ -142,9 +158,13 @@ following capabilities and evidence remain separate:
   frontmatter scalar/flow/block lists, not arbitrary YAML.
 - Duplicate names trigger a chooser instead of reproducing undocumented
   Obsidian tie-breaking. No live Obsidian comparison has been performed.
-- Suggestions use one temporary glass surface with full-width choices and
-  native-sized touch targets. They remain below the editor on all platforms;
-  caret-adjacent Mac placement is separate polish.
+- Suggestions use one glass card that floats over the note right under the
+  caret's line, so the text around it stays visible. Near the keyboard it
+  opens above the line instead. It keeps its side and left edge while the
+  completion lasts, so it doesn't jump while typing; only a new line moves
+  it. iPhone uses the full width; iPad and Mac use a narrower card lined up
+  with the text being typed. On the Mac, Escape closes it instead of a
+  close button.
 - App-managed Markdown copies retain literal source text, including old paths.
   Use Export for portable links after renames and moves. Automatic backups also
   retain literal text by design.

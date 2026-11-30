@@ -153,7 +153,8 @@ struct NotebookDetail: View {
                                 NotebookTextRuleLoader.title(of: $0.item.name)
                             } ?? "",
                             isReading: scene.isReading,
-                            knownLinkNames: scene.knownLinkNames
+                            knownLinkNames: scene.knownLinkNames,
+                            completionOverlay: AnyView(linkCompletion(selectedID: selectedID))
                         )
                         }
                         if let placement = scene.selectedPlacement, placement.isInTrash,
@@ -193,45 +194,6 @@ struct NotebookDetail: View {
                                 },
                                 dismiss: { scene.dismissEditorCompletion() }
                             )
-                        }
-                        if let completion = scene.linkCompletion, scene.historyBrowser == nil {
-                            let completionText = scene.linkCompletionText
-                            NotebookLinkSuggestions(
-                                notes: completion.query.contains("#") ? []
-                                    : scene.links.suggestions(for: completion.query,
-                                                              excluding: selectedID),
-                                isLoading: scene.links.isLoading,
-                                selection: scene.linkCompletionSelection,
-                                headings: scene.completionHeadings,
-                                selectHeading: { heading in
-                                    if let target = scene.completionHeadingTarget {
-                                        scene.insertCompletedLink(to: target,
-                                            fragment: NotebookLinkDestination.wikiHeadingFragment(heading),
-                                            completionSnapshot: completion, textSnapshot: completionText,
-                                            sourceID: selectedID)
-                                    }
-                                },
-                                select: { scene.insertCompletedLink(to: $0,
-                                    completionSnapshot: completion, textSnapshot: completionText,
-                                    sourceID: selectedID) },
-                                newNoteTitle: completion.query.contains("#") ? nil
-                                    : scene.linkedNoteTitle(for: completion.query),
-                                isNewNoteSelected: scene.linkNewNoteChosen,
-                                createNote: {
-                                    if let title = scene.linkedNoteTitle(for: completion.query) {
-                                        scene.createLinkedNote(named: title,
-                                            completionSnapshot: completion,
-                                            textSnapshot: completionText, sourceID: selectedID)
-                                    }
-                                },
-                                dismiss: {
-                                    scene.dismissEditorCompletion()
-                                    scene.editorNavigation.hasLinkCompletion = false
-                                }
-                            )
-                            .task(id: scene.replica.searchRevision.catalogHeads) {
-                                await scene.links.refresh(replica: scene.replica)
-                            }
                         }
                     }
                     .overlay {
@@ -287,6 +249,68 @@ struct NotebookDetail: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MehStyle.paperColor.ignoresSafeArea())
+    }
+
+    /// `[[`, `](` and `[label]` suggestions, floating at the caret.
+    @ViewBuilder
+    private func linkCompletion(selectedID: UUID) -> some View {
+        let anchor = scene.editorNavigation.caretAnchor
+        if scene.linkCompletion != nil, scene.historyBrowser == nil {
+            // Load the notes even while a `](` list is hidden for lack of
+            // matches, so it can show once one matches.
+            Color.clear.frame(width: 0, height: 0)
+                .task(id: scene.replica.searchRevision.catalogHeads) {
+                    await scene.links.refresh(replica: scene.replica)
+                }
+        }
+        if let completion = scene.linkCompletion, scene.historyBrowser == nil,
+           !completion.isMarkdown || completion.query.contains("#")
+            || !scene.linkSuggestions(for: completion).isEmpty {
+            let completionText = scene.linkCompletionText
+            let isHeading = completion.query.contains("#")
+            NotebookCaretPlacement(anchor: anchor, style: .card, key: completion.range.location) {
+                NotebookLinkSuggestions(
+                    notes: isHeading ? [] : scene.linkSuggestions(for: completion),
+                    isLoading: scene.links.isLoading,
+                    selection: scene.linkCompletionSelection,
+                    headings: scene.completionHeadings,
+                    selectHeading: { heading in
+                        if let target = scene.completionHeadingTarget {
+                            scene.insertCompletedLink(to: target,
+                                fragment: scene.completionFragment(heading, completion: completion),
+                                completionSnapshot: completion, textSnapshot: completionText,
+                                sourceID: selectedID)
+                        }
+                    },
+                    select: { scene.insertCompletedLink(to: $0,
+                        completionSnapshot: completion, textSnapshot: completionText,
+                        sourceID: selectedID) },
+                    newNoteTitle: isHeading ? nil : scene.linkedNoteTitle(for: completion),
+                    isNewNoteSelected: scene.linkNewNoteChosen,
+                    createNote: {
+                        if let title = scene.linkedNoteTitle(for: completion) {
+                            scene.createLinkedNote(named: title,
+                                completionSnapshot: completion,
+                                textSnapshot: completionText, sourceID: selectedID)
+                        }
+                    },
+                    isRecent: !isHeading && completion.searchText.isEmpty,
+                    dismiss: {
+                        scene.dismissEditorCompletion()
+                        scene.editorNavigation.hasLinkCompletion = false
+                    }
+                )
+            }
+        } else if let label = scene.linkLabelCompletion, scene.historyBrowser == nil,
+                  let target = scene.labelLinkTarget(for: label) {
+            let completionText = scene.linkCompletionText
+            NotebookCaretPlacement(anchor: anchor, style: .chip, key: label.location) {
+                NotebookLinkLabelChip(title: NotebookNoteName.title(from: target.name)) {
+                    scene.insertLabelLink(label, to: target, textSnapshot: completionText,
+                                          sourceID: selectedID)
+                }
+            }
+        }
     }
 
     private func shareButton(session: NoteSession) -> some View {

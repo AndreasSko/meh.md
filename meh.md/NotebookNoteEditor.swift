@@ -21,6 +21,8 @@ struct NotebookNoteEditor: View {
     var noteTitle = ""
     var isReading = false
     var knownLinkNames: Set<String>? = nil
+    /// Floats over the text, in the editor's own coordinates.
+    var completionOverlay: AnyView? = nil
     @State private var editError: String?
     @State private var unrecordedText: String?
     @Environment(\.scenePhase) private var scenePhase
@@ -81,6 +83,7 @@ struct NotebookNoteEditor: View {
                             .allowsHitTesting(false)
                     }
                 }
+                .overlay(alignment: .topLeading) { completionOverlay }
             } else {
                 unavailableContent.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
