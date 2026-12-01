@@ -68,6 +68,48 @@ final class NotebookLinksUITests: XCTestCase {
     }
 
 #if os(iOS)
+    func testMarkdownLinkCompletionAfterLinkVisit() throws {
+        continueAfterFailure = false
+        let app = makeApp()
+        app.launch()
+
+        createNote(in: app, title: "Fictional Project", body: "# Next steps")
+        createNote(in: app, title: "Fictional Draft", body: "[One](fict")
+        let draft = app.textViews["markdown-editor"]
+        let suggestion = app.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                "link-suggestion-", "Fictional Project"
+            )
+        ).firstMatch
+        let link = "(./Fictional%20Project.md)"
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+        activate(suggestion)
+        XCTAssertTrue(waitForValue(of: draft, containing: "[One]\(link)"),
+                      "draft was: \(draft.value as? String ?? "<unavailable>")")
+        draft.typeText("\n\n[Two](fict")
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+        activate(suggestion)
+        XCTAssertTrue(waitForValue(of: draft, containing: "[Two]\(link)"),
+                      "draft was: \(draft.value as? String ?? "<unavailable>")")
+        draft.typeText("\n\n")
+        app.buttons["note-title"].coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1))
+            .withOffset(CGVector(dx: 12, dy: 26)).tap()
+        assertTitle("Fictional Project", in: app)
+        goBack(from: app, returningTo: "Fictional Draft")
+        assertTitle("Fictional Draft", in: app)
+
+        let editor = app.textViews["markdown-editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        editor.typeText("[Three](fict")
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+        activate(suggestion)
+        XCTAssertTrue(waitForValue(of: editor, containing: "[Three]\(link)"),
+                      "draft was: \(editor.value as? String ?? "<unavailable>")")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
     func testWikiNavigationAndBacklinks() throws {
         continueAfterFailure = false
         let app = makeApp()

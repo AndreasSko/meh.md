@@ -64,6 +64,7 @@ final class MarkdownEditorNavigation {
     var requestLink: ((String, NSRange) -> Void)?
     var selectionChanged: ((String, NSRange, Bool) -> Void)?
     var insertLink: ((MarkdownEditingChange, String) -> Bool)?
+    fileprivate var linkInsertionViews: [MarkdownLinkInsertionView] = []
     var hasLinkCompletion = false
     let caretAnchor = MarkdownCaretAnchor()
     var completionCommand: ((String) -> Bool)?
@@ -126,7 +127,36 @@ final class MarkdownEditorNavigation {
     }
 }
 
+fileprivate struct MarkdownLinkInsertionView {
+    weak var view: MarkdownTextView?
+}
+
+extension MarkdownEditorNavigation {
+    /// Going Back from a link briefly attaches the outgoing and the
+    /// returning editor to the same navigation, in either order. Links go
+    /// into the focused editor, or else the latest editable one on screen, so
+    /// the outgoing editor can't take them with it.
+    func addLinkInsertion(_ view: MarkdownTextView) {
+        linkInsertionViews.removeAll { $0.view == nil || $0.view === view }
+        linkInsertionViews.append(MarkdownLinkInsertionView(view: view))
+        insertLink = { [weak self] change, expected in
+            let views = (self?.linkInsertionViews ?? []).compactMap(\.view)
+                .filter { $0.window != nil && $0.isEditable }
+            guard let view = views.last(where: \.isEditingFocus) ?? views.last else { return false }
+            return view.insertNoteLink(change, expected: expected)
+        }
+    }
+}
+
 extension MarkdownTextView {
+    var isEditingFocus: Bool {
+        #if os(macOS)
+        window?.firstResponder === self
+        #else
+        isFirstResponder
+        #endif
+    }
+
     /// Capture before loading a snippet so an async result cannot edit a new
     /// note or a selection the user has moved in the meantime.
     func preparedSnippetInsertion() -> ((String) -> Bool)? {
@@ -1295,9 +1325,7 @@ struct MarkdownEditor: NSViewRepresentable {
                 self.schedulePositionRestore(position, in: textView, completion: completion)
             }
             textView.markdownLinkNavigation = navigation
-            navigation?.insertLink = { [weak textView] change, expected in
-                textView?.insertNoteLink(change, expected: expected) == true
-            }
+            navigation?.addLinkInsertion(textView)
             textView.markdownDidAttachToWindow = { [weak navigation] in
                 navigation?.didAttach()
             }
@@ -3423,9 +3451,7 @@ struct MarkdownEditor: UIViewRepresentable {
                 return textView.convert(textView.bounds, to: window).minY
             }
             textView.markdownLinkNavigation = navigation
-            navigation?.insertLink = { [weak textView] change, expected in
-                textView?.insertNoteLink(change, expected: expected) == true
-            }
+            navigation?.addLinkInsertion(textView)
             textView.markdownDidAttachToWindow = { [weak navigation] in
                 navigation?.didAttach()
             }
