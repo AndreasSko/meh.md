@@ -133,6 +133,11 @@ struct NotebookSidebar: View {
             }
             #endif
             .navigationTitle(sidebarTitle)
+            #if os(macOS)
+            // Leaves the toolbar's buttons floating over the sidebar, with
+            // no bar and separator line pressing on the Recents card.
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            #endif
             #if os(iOS)
             // The split sidebar has no title. A large mode there leaves an
             // empty title row once search ends, pushing the field down.
