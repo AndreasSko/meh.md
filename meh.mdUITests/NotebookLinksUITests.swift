@@ -51,7 +51,7 @@ final class NotebookLinksUITests: XCTestCase {
         XCTAssertTrue(waitForValue(of: draft, containing: "[fictional project]\(link)"),
                       "draft was: \(draft.value as? String ?? "<unavailable>")")
 
-        // `](` searches by the label until something is typed after it.
+        // `](` offers recent notes before anything is typed.
         draft.typeText(" and [plan](")
         let suggestion = app.buttons.matching(
             NSPredicate(
@@ -59,7 +59,7 @@ final class NotebookLinksUITests: XCTestCase {
                 "link-suggestion-", "Fictional Project"
             )
         ).firstMatch
-        XCTAssertFalse(suggestion.waitForExistence(timeout: 2))
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
         draft.typeText("fict")
         XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
         activate(suggestion)

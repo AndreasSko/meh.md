@@ -155,6 +155,15 @@ final class NotebookLinkStateTests: XCTestCase {
                        [winter, packing, parking])
         XCTAssertEqual(state.suggestions(for: "", excluding: source, recentIDs: recents).map(\.id),
                        [parking, winter, groceries, packing])
+        // Right after `](`, the label's matches lead and recent notes follow.
+        let markdown = NotebookLinkCompletion(range: NSRange(location: 6, length: 1), query: "",
+                                              kind: .markdown(label: "pa"))
+        XCTAssertEqual(state.suggestions(for: markdown, excluding: source, recentIDs: recents)
+            .map(\.id), [winter, packing, parking, groceries])
+        let unmatched = NotebookLinkCompletion(range: NSRange(location: 6, length: 1), query: "",
+                                               kind: .markdown(label: "zz"))
+        XCTAssertEqual(state.suggestions(for: unmatched, excluding: source, recentIDs: recents)
+            .map(\.id), [parking, winter, groceries, packing])
     }
 
     private func detectCompletion(in sourceWithCaret: String) -> NotebookLinkCompletion? {
