@@ -223,7 +223,7 @@ extension NotebookSceneState {
 
     /// Suggestions for a `[[` or `](` completion, recent notes first.
     func linkSuggestions(for completion: NotebookLinkCompletion) -> [NotebookLinkNote] {
-        links.suggestions(for: completion.searchText, excluding: selectedID,
+        links.suggestions(for: completion, excluding: selectedID,
                           recentIDs: navigationState.recentNoteIDs)
     }
 

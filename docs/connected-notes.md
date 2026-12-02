@@ -53,14 +53,14 @@ Tap an excerpt to open its actual occurrence. Unavailable note bodies are
 reported rather than counted as empty notes.
 
 Type `[[` for title/path/alias suggestions, then `#` for headings. Markdown
-links get the same suggestions: after `[label](`, the list searches for the
-label until you type something after `(`, and picking a note writes its
-relative path and the closing `)`. A destination that starts like a web
-address (`http`, `www.`, or anything with `:`) closes the list. With no
-matching note the list stays hidden and offers no New Note, since the
-destination is then usually a web address. When a
-just-closed `[label]` names a note exactly, a small highlighter chip after
-it offers the link in one tap.
+links get the same suggestions: right after `[label](`, the list shows the
+notes the label matches, then the recent notes. Once you type after `(`, it
+searches for what you typed. Picking a note writes its relative path and
+the closing `)`. A destination that starts like a web address (`http`,
+`www.`, or anything with `:`) closes the list. With no matching note the
+list stays hidden and offers no New Note, since the destination is then
+usually a web address. When a just-closed `[label]` names a note exactly, a
+small highlighter chip after it offers the link in one tap.
 
 Before anything is typed, the list shows recent notes in Recents order,
 then the rest A–Z. While typing, a better match always comes first: the

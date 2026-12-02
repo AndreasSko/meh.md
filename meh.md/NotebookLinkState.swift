@@ -256,20 +256,39 @@ final class NotebookLinkState {
     /// folder path. Recency only orders notes within the same group, so the
     /// list doesn't reshuffle under the caret. The note being edited is left
     /// out, since linking a note to itself only makes sense with a heading.
+    ///
+    /// With `thenRecent`, the recent notes follow the matches, as for an
+    /// empty query.
     func suggestions(for query: String, excluding excludedID: UUID? = nil,
-                     recentIDs: [UUID] = []) -> [NotebookLinkNote] {
+                     recentIDs: [UUID] = [], thenRecent: Bool = false) -> [NotebookLinkNote] {
         // Rendering and arrow keys ask for the same list on every keystroke.
-        let key = SuggestionKey(query: query, excludedID: excludedID, recentIDs: recentIDs)
+        let key = SuggestionKey(query: query, excludedID: excludedID, recentIDs: recentIDs,
+                                thenRecent: thenRecent)
         if let cached = suggestionCache, cached.key == key { return cached.notes }
-        let result = rankedSuggestions(for: query, excluding: excludedID, recentIDs: recentIDs)
+        var result = rankedSuggestions(for: query, excluding: excludedID, recentIDs: recentIDs)
+        if thenRecent, !query.isEmpty {
+            let matched = Set(result.map(\.id))
+            result += rankedSuggestions(for: "", excluding: excludedID, recentIDs: recentIDs)
+                .filter { !matched.contains($0.id) }
+        }
         suggestionCache = (key, result)
         return result
+    }
+
+    /// Notes for a `[[` or `](` completion. Right after `](`, the notes the
+    /// label names come first and the recent notes follow, so the list opens
+    /// before anything is typed.
+    func suggestions(for completion: NotebookLinkCompletion, excluding excludedID: UUID? = nil,
+                     recentIDs: [UUID] = []) -> [NotebookLinkNote] {
+        suggestions(for: completion.searchText, excluding: excludedID, recentIDs: recentIDs,
+                    thenRecent: completion.isMarkdown && completion.query.isEmpty)
     }
 
     private struct SuggestionKey: Equatable {
         let query: String
         let excludedID: UUID?
         let recentIDs: [UUID]
+        let thenRecent: Bool
     }
 
     private func rankedSuggestions(for query: String, excluding excludedID: UUID?,
