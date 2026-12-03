@@ -165,6 +165,7 @@ struct NotebookSidebar: View {
                                 openSettings: { scene.openSettings(.syncBackups) }
                             )
                         }
+                        .sharedBackgroundVisibility(.hidden)
                     }
                     if scene.showsSelectionControls && !search.isPresented {
                         ToolbarItem(placement: .cancellationAction) { selectAllButton }
