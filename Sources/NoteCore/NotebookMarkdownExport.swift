@@ -98,38 +98,16 @@ public enum NotebookMarkdownExport {
         var rewrittenTexts: [UUID: String] = [:]
         for source in exportedNotes {
             guard let text = exportedTexts[source.id] else { continue }
-            var edits: [(NSRange, String)] = []
-            for occurrence in NotebookLinkParser.parse(text) {
-                guard case .resolved(let targetID, let fragment) = originalLookup.resolve(
-                    occurrence, sourceID: source.id),
-                    let target = exportedByID[targetID] else { continue }
-                func resolves(_ destination: String) -> Bool {
-                    let candidate = NotebookLinkOccurrence(
-                        range: occurrence.range, destinationRange: occurrence.destinationRange,
-                        destination: destination, label: occurrence.label,
-                        kind: occurrence.kind, isEmbed: occurrence.isEmbed)
-                    return exportedLookup.resolve(
-                        candidate, sourceID: source.id)
-                        == .resolved(noteID: targetID, fragment: fragment)
-                }
-                guard !resolves(occurrence.destination) else { continue }
-                let parts = NotebookLinkParser.literalDestinationParts(occurrence.destination)
-                let includeExtension = !(NotebookLinkResolver.path(of: occurrence) as NSString)
-                    .pathExtension.isEmpty
-                var destination = NotebookLinkDestination.make(
-                    target: target, source: source, kind: occurrence.kind,
-                    fragment: parts.fragment, includeExtension: includeExtension)
-                if destination.map(resolves) != true, occurrence.kind == .wiki {
-                    // An explicit relative wiki path avoids suffix ambiguities.
-                    let relativeSource = NotebookLinkNote(
-                        id: source.id, name: source.name, path: source.path, rootID: source.id)
-                    destination = NotebookLinkDestination.make(
-                        target: target, source: relativeSource, kind: .wiki,
-                        fragment: parts.fragment, includeExtension: includeExtension)
-                }
-                guard let destination, resolves(destination) else { continue }
-                edits.append((occurrence.destinationRange, destination))
-            }
+            let edits = NotebookLinkRewriter.rewrites(
+                in: text, source: source,
+                meant: { occurrence in
+                    guard case .resolved(let id, let fragment) = originalLookup.resolve(
+                        occurrence, sourceID: source.id) else { return nil }
+                    return (id, fragment)
+                },
+                target: { exportedByID[$0] },
+                reaches: { exportedLookup.resolve($0, sourceID: source.id) == $1 }
+            ).map { ($0.range, $0.destination) }
             let rewritten = NSMutableString(string: text)
             for (range, destination) in edits.sorted(by: { $0.0.location > $1.0.location }) {
                 rewritten.replaceCharacters(in: range, with: destination)
