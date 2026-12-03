@@ -413,7 +413,7 @@ extension NotebookSceneState {
         for placement in replica.orderedChildren(
             parentID: parentID,
             inTrash: inTrash
-        ) {
+        ) where inTrash || !trashingIDs.contains(placement.item.id) {
             result.append(NotebookSidebarRow(
                 placement: placement,
                 depth: initialDepth
@@ -973,6 +973,13 @@ extension NotebookSceneState {
     ) {
         let isShowingNote = !isCompact || preferredCompactColumn == .detail
         let openNoteID = isShowingNote && containsOpenNote(ids) ? selectedID : nil
+        // A Trash refused while another change runs mustn't bring back the
+        // rows that change is still hiding.
+        guard !busy else {
+            onCompletion(false)
+            return
+        }
+        withAnimation { trashingIDs.formUnion(ids) }
         perform({ [self] in
             try await flushEditor()
             let receipt = try await replica.trashItems(ids)
@@ -984,7 +991,12 @@ extension NotebookSceneState {
                 offerUndo(for: NotebookTrashedNote(noteID: openNoteID, receipt: receipt))
                 closeSelectedNote()
             }
-        }, onCompletion: onCompletion)
+        }, onCompletion: { [self] succeeded in
+            // Once trashed the rows are gone anyway; if trashing failed they
+            // return.
+            withAnimation { trashingIDs.subtract(ids) }
+            onCompletion(succeeded)
+        })
     }
 
     /// VoiceOver users keep the Undo bar until they move on, since six
