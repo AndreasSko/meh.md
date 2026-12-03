@@ -26,8 +26,11 @@ struct NotebookFolderPage: View {
         scene.replica.placements.first { $0.item.id == folderID }
     }
 
+    /// Items on their way to Trash leave at once, in List and Cards alike.
     private var children: [NotebookPlacement] {
-        scene.replica.orderedChildren(parentID: folderID)
+        let children = scene.replica.orderedChildren(parentID: folderID)
+        let trashing = scene.trashingIDs
+        return trashing.isEmpty ? children : children.filter { !trashing.contains($0.item.id) }
     }
 
     private var view: NotebookFolderView { scene.navigationState.folderView(folderID) }
@@ -341,13 +344,10 @@ private struct NotebookFolderList<Header: View>: View {
     #if os(iOS)
     @State private var drop: NotebookPageListDrop
     #endif
-    /// Rows swiped to Trash leave at once, as the swipe expects, rather than
-    /// springing back until the move finishes.
-    @State private var trashing: Set<UUID> = []
     let scene: NotebookSceneState
     let folderID: UUID
     let isCompact: Bool
-    let allChildren: [NotebookPlacement]
+    let children: [NotebookPlacement]
     let header: Header
     @Binding var selection: NotebookBrowserSelection
     let isSelecting: Bool
@@ -368,7 +368,7 @@ private struct NotebookFolderList<Header: View>: View {
         self.scene = scene
         self.folderID = folderID
         self.isCompact = isCompact
-        self.allChildren = children
+        self.children = children
         self.header = header
         _selection = selection
         self.isSelecting = isSelecting
@@ -438,7 +438,7 @@ private struct NotebookFolderList<Header: View>: View {
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             if !isSelecting, scene.editingID == nil {
                                 Button(role: .destructive) {
-                                    trash(placement.item.id)
+                                    scene.trashItems([placement.item.id])
                                 } label: {
                                     Image(systemName: "trash")
                                 }
@@ -544,20 +544,8 @@ private struct NotebookFolderList<Header: View>: View {
         #endif
     }
 
-    private var children: [NotebookPlacement] {
-        trashing.isEmpty ? allChildren : allChildren.filter { !trashing.contains($0.item.id) }
-    }
-
     private var noteCount: Int {
         children.count { $0.item.kind == .note }
-    }
-
-    private func trash(_ id: UUID) {
-        withAnimation { _ = trashing.insert(id) }
-        // Once trashed the row is gone anyway; if trashing failed it returns.
-        scene.trashItems([id]) { _ in
-            withAnimation { _ = trashing.remove(id) }
-        }
     }
 
     /// Rows start where Cards do. On iPhone rows take the whole margin as

@@ -702,8 +702,11 @@ private struct NotebookLibraryBrowser: View {
         let target = scene.browserDrag.target
         let targetDepth = rows.first { $0.id == target?.rowID }?.depth ?? 0
         let afterEndID = scene.browserAfterEndID(in: rows)
+        let trashing = scene.trashingIDs
+        let placements = trashing.isEmpty ? scene.replica.placements
+            : scene.replica.placements.filter { !trashing.contains($0.item.id) }
         return ForEach(NotebookSidebarEntry.entries(
-            rows: rows, placements: scene.replica.placements, expandedIDs: scene.expandedIDs
+            rows: rows, placements: placements, expandedIDs: scene.expandedIDs
         )) { entry in
             switch entry {
             case .row(let row):

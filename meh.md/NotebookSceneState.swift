@@ -43,6 +43,9 @@ final class NotebookSceneState {
     /// The open note that just went to Trash, which the Undo bar can bring
     /// back for a few seconds.
     var trashedOpenNote: NotebookTrashedNote?
+    /// Items on their way to Trash. Their rows leave at once, as a swipe
+    /// expects, rather than springing back until the move finishes.
+    var trashingIDs = Set<UUID>()
     var recentActivityFailureIDs = Set<UUID>()
     var preferredCompactColumn = NavigationSplitViewColumn.sidebar
     /// Mirrors the window's size class for actions; views read their own.
