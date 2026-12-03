@@ -125,7 +125,7 @@ struct NotebookMenuCommands: Commands {
                 .disabled(menu?.isAvailable != true || menu?.canOpenWindow != true)
             #endif
             Divider()
-            Button("Import Markdown…") { menu?.importRequest += 1 }
+            Button("Import…") { menu?.importRequest += 1 }
                 .disabled(menu?.isAvailable != true)
             Button("Export All Notes…") { menu?.exportRequest += 1 }
                 .disabled(menu?.isAvailable != true || menu?.canExport != true)

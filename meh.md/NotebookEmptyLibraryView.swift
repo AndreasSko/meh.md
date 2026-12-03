@@ -14,7 +14,7 @@ struct NotebookEmptyLibraryView: View {
                 MehFace(mood: .neutral)
             }
         } description: {
-            Text("Start a note, or import your Markdown files.")
+            Text("Start a note, or import your notes and files.")
         } actions: {
             Button("Start Writing", action: onStartWriting)
                 .buttonStyle(.borderedProminent)
@@ -22,7 +22,7 @@ struct NotebookEmptyLibraryView: View {
                 .foregroundStyle(MehStyle.onHighlighterColor)
                 .accessibilityIdentifier("notebook-start-writing")
 
-            Button("Import Markdown", action: onImportMarkdown)
+            Button("Import", action: onImportMarkdown)
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("notebook-empty-import")
         }

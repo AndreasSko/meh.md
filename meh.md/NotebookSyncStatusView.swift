@@ -161,6 +161,7 @@ struct NotebookSyncDetailsView: View {
                     }
                     NotebookSyncFailureView(workspace: workspace, now: context.date)
                 }
+                NotebookFileSyncStatusView(workspace: workspace)
                 if let date = workspace.lastSuccessfulSync {
                     Text("Last synced \(date, format: .relative(presentation: .named))")
                         .font(.caption).foregroundStyle(.secondary)

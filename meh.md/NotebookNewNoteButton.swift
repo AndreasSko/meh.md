@@ -11,6 +11,7 @@ struct NotebookNewNoteButton: UIViewRepresentable {
     let onNewNote: () -> Void
     let onNewFromTemplate: () -> Void
     let onNewFolder: () -> Void
+    let onImport: (_ choosingFolder: Bool) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -31,7 +32,7 @@ struct NotebookNewNoteButton: UIViewRepresentable {
         button.preferredMenuElementOrder = .fixed
         button.accessibilityLabel = String(localized: "New Note")
         button.accessibilityHint = String(
-            localized: "Touch and hold for note and folder options."
+            localized: "Touch and hold for note, folder and import options."
         )
         button.accessibilityIdentifier = "notebook-new-item"
         button.addTarget(context.coordinator, action: #selector(Coordinator.createNote),
@@ -57,6 +58,7 @@ struct NotebookNewNoteButton: UIViewRepresentable {
         coordinator.onNewNote = onNewNote
         coordinator.onNewFromTemplate = onNewFromTemplate
         coordinator.onNewFolder = onNewFolder
+        coordinator.onImport = onImport
         // Stay enabled while busy: a disabled prominent glass turns gray,
         // which flickers every time a note opens. The coordinator ignores
         // taps until it's enabled again.
@@ -86,6 +88,26 @@ struct NotebookNewNoteButton: UIViewRepresentable {
                      attributes: attributes) { [weak coordinator] _ in
                 coordinator?.createFolder()
             },
+            // Its own section: it brings in what exists instead of making
+            // something new. A submenu, as in the app menu, because the iOS
+            // pickers need files or a folder chosen up front.
+            UIMenu(options: .displayInline, children: [
+                UIMenu(title: String(localized: "Import"),
+                       image: UIImage(systemName: "square.and.arrow.down"),
+                       identifier: UIMenu.Identifier("notebook-menu-import"),
+                       children: [
+                    UIAction(title: String(localized: "Import Files…"),
+                             identifier: UIAction.Identifier("notebook-menu-import-files"),
+                             attributes: attributes) { [weak coordinator] _ in
+                        coordinator?.importItems(choosingFolder: false)
+                    },
+                    UIAction(title: String(localized: "Import Folder…"),
+                             identifier: UIAction.Identifier("notebook-menu-import-folder"),
+                             attributes: attributes) { [weak coordinator] _ in
+                        coordinator?.importItems(choosingFolder: true)
+                    },
+                ]),
+            ]),
         ])
         button.accessibilityCustomActions = [
             UIAccessibilityCustomAction(
@@ -103,6 +125,18 @@ struct NotebookNewNoteButton: UIViewRepresentable {
             coordinator.createFolder()
             return true
         })
+        for (name, choosingFolder) in [
+            (String(localized: "Import Files…"), false),
+            (String(localized: "Import Folder…"), true),
+        ] {
+            button.accessibilityCustomActions?.append(UIAccessibilityCustomAction(
+                name: name
+            ) { [weak coordinator] _ in
+                guard let coordinator, coordinator.isEnabled else { return false }
+                coordinator.importItems(choosingFolder: choosingFolder)
+                return true
+            })
+        }
     }
 
     @MainActor
@@ -112,6 +146,7 @@ struct NotebookNewNoteButton: UIViewRepresentable {
         var onNewNote: (() -> Void)?
         var onNewFromTemplate: (() -> Void)?
         var onNewFolder: (() -> Void)?
+        var onImport: ((Bool) -> Void)?
         var feedback: UIImpactFeedbackGenerator?
 
         @objc func createNote() {
@@ -127,6 +162,11 @@ struct NotebookNewNoteButton: UIViewRepresentable {
         func createFolder() {
             guard isEnabled else { return }
             onNewFolder?()
+        }
+
+        func importItems(choosingFolder: Bool) {
+            guard isEnabled else { return }
+            onImport?(choosingFolder)
         }
 
         @objc func prepareFeedback() { feedback?.prepare() }

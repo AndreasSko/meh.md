@@ -334,6 +334,7 @@ private extension NotebookStorageCategory {
     var storageTitle: LocalizedStringResource {
         switch self {
         case .notesAndHistory: "Notes & History"
+        case .files: "Attachments"
         case .recoveryCopies: "Recovery Copies"
         case .markdownCopies: "Markdown Copies"
         case .backups: "Backups"
@@ -344,6 +345,7 @@ private extension NotebookStorageCategory {
     var storageColor: Color {
         switch self {
         case .notesAndHistory: .blue
+        case .files: .indigo
         case .recoveryCopies: .teal
         case .markdownCopies: .orange
         case .backups: .purple
@@ -354,6 +356,7 @@ private extension NotebookStorageCategory {
     var storageIdentifier: String {
         switch self {
         case .notesAndHistory: "notes-history"
+        case .files: "files"
         case .recoveryCopies: "recovery"
         case .markdownCopies: "markdown"
         case .backups: "backups"

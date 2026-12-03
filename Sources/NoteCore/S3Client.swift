@@ -104,7 +104,7 @@ public struct S3SyncConfiguration: Codable, Equatable, Sendable {
     }
 
     /// The host and, when it is not the scheme's default, the port.
-    static func hostHeader(_ url: URL) -> String? {
+    package static func hostHeader(_ url: URL) -> String? {
         guard let host = url.host(percentEncoded: false)?.lowercased() else { return nil }
         let bracketed = host.contains(":") ? "[\(host)]" : host
         guard let port = url.port,
@@ -173,6 +173,11 @@ public protocol S3Client: Sendable {
     ) async throws -> S3Listing
     /// Replies so far that asked for a retry, such as 503 SlowDown.
     var busyReplyCount: Int { get }
+    /// Sends a file of any size straight from disk. `sha256` is the file's
+    /// digest, which the service checks.
+    func putFile(_ key: String, from file: URL, sha256: String) async throws
+    /// Downloads an object to `destination`; false when there is none.
+    func getFile(_ key: String, to destination: URL) async throws -> Bool
 }
 
 public struct S3Listing: Sendable {
@@ -201,6 +206,17 @@ public enum S3PutResult: Equatable, Sendable {
 }
 
 extension S3Client {
+    /// Through memory, which suits test doubles and small files.
+    public func putFile(_ key: String, from file: URL, sha256: String) async throws {
+        _ = try await put(key, Data(contentsOf: file), ifNoneMatch: false)
+    }
+
+    public func getFile(_ key: String, to destination: URL) async throws -> Bool {
+        guard let data = try await get(key) else { return false }
+        try data.write(to: destination, options: .withoutOverwriting)
+        return true
+    }
+
     func put(_ key: String, _ data: Data) async throws -> S3PutResult {
         try await put(key, data, ifNoneMatch: false)
     }

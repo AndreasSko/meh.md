@@ -167,7 +167,10 @@ Sources: [conditional writes][conditional],
 
 ## How it is stored
 
-Everything lives under `<folder>/meh-notebook/` in the bucket. See
+Everything lives under `<folder>/meh-notebook/` in the bucket; the bytes
+of [attachments](attachments.md) under `attachments/<notebook>/<file>`.
+They use the same `GetObject`, `PutObject` and `DeleteObject` permissions.
+See
 `Sources/NoteCore/S3SyncTransport.swift` for the layout, and
 [sync backends](sync-backends.md) for how a backend plugs into sync.
 

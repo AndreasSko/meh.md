@@ -12,6 +12,7 @@ public actor InMemorySyncStore {
     }
 
     private var workspaces: [String: Workspace] = [:]
+    fileprivate var attachmentFiles: [String: Data] = [:]
     private var isOffline = false
     private var acknowledgementsToLose = 0
 
@@ -128,7 +129,7 @@ public actor InMemorySyncStore {
         try acknowledgeMutation()
     }
 
-    private func requireDelivery() throws {
+    fileprivate func requireDelivery() throws {
         if isOffline {
             throw SyncError.unavailable("The in-memory sync store is offline.")
         }
@@ -213,5 +214,64 @@ public struct InMemorySyncTransport: SyncTransport, Sendable {
         try await store.purgeDeletedNotes(
             scope: scope, noteIDs: noteIDs, notebookID: notebookID
         )
+    }
+}
+
+extension InMemorySyncStore {
+    fileprivate func putAttachment(_ data: Data, key: String) throws {
+        try requireDelivery()
+        attachmentFiles[key] = data
+    }
+
+    fileprivate func attachment(key: String) throws -> Data? {
+        try requireDelivery()
+        return attachmentFiles[key]
+    }
+
+    fileprivate func deleteAttachment(key: String) throws {
+        try requireDelivery()
+        attachmentFiles[key] = nil
+    }
+
+    /// Keys of the files the store holds, for tests.
+    public var attachmentKeys: Set<String> { Set(attachmentFiles.keys) }
+}
+
+extension InMemorySyncTransport: NotebookAttachmentSyncTransport {
+    public func attachmentTransport() async throws -> any NotebookAttachmentTransport {
+        InMemoryAttachmentTransport(scope: scope, store: store)
+    }
+}
+
+/// Keeps files in the shared test store's memory.
+public struct InMemoryAttachmentTransport: NotebookAttachmentTransport {
+    let scope: String
+    let store: InMemorySyncStore
+
+    private func key(_ id: UUID, _ notebookID: UUID) -> String {
+        "\(scope)/\(notebookID.uuidString)/\(id.uuidString)"
+    }
+
+    public func upload(
+        _ descriptor: NotebookAttachmentDescriptor, notebookID: UUID, from file: URL
+    ) async throws {
+        try await store.putAttachment(Data(contentsOf: file), key: key(descriptor.id, notebookID))
+    }
+
+    public func download(
+        _ descriptor: NotebookAttachmentDescriptor, notebookID: UUID,
+        into accept: @Sendable (URL) async throws -> Void
+    ) async throws {
+        guard let data = try await store.attachment(key: key(descriptor.id, notebookID)) else {
+            throw NotebookAttachmentTransferError.notUploaded
+        }
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await accept(url)
+    }
+
+    public func delete(_ ids: Set<UUID>, notebookID: UUID) async throws {
+        for id in ids { try await store.deleteAttachment(key: key(id, notebookID)) }
     }
 }

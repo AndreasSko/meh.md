@@ -6,6 +6,9 @@ public struct NotebookImportEntry: Codable, Equatable, Sendable {
     public let name: String
     public let parentID: UUID?
     public let text: String?
+    /// A file already copied into the notebook's attachment store. Absent
+    /// in journals written before attachments.
+    public let attachment: NotebookAttachmentDescriptor?
     public let createdAt: Date?
     public let modifiedAt: Date?
 
@@ -16,17 +19,28 @@ public struct NotebookImportEntry: Codable, Equatable, Sendable {
         parentID: UUID?,
         text: String?,
         createdAt: Date? = nil,
-        modifiedAt: Date? = nil
+        modifiedAt: Date? = nil,
+        attachment: NotebookAttachmentDescriptor? = nil
     ) {
         self.id = id
         self.kind = kind
         self.name = name
         self.parentID = parentID
         self.text = text
+        self.attachment = attachment
         // Keep invalid supplied values visible to plan validation instead of
         // silently turning malformed metadata into an unknown date.
         self.createdAt = createdAt.map { $0.noteTimestamp ?? $0 }
         self.modifiedAt = modifiedAt.map { $0.noteTimestamp ?? $0 }
+    }
+
+    /// Notes carry text, attachments their stored file, folders neither.
+    var isWellFormed: Bool {
+        switch kind {
+        case .note: text != nil && attachment == nil
+        case .folder: text == nil && attachment == nil
+        case .attachment: text == nil && attachment?.id == id
+        }
     }
 }
 
@@ -63,11 +77,36 @@ public enum NotebookImportScannerError: Error, Equatable, Sendable,
 }
 
 public actor NotebookImportScanner {
-    public init() {}
+    private let attachments: NotebookAttachmentStore?
+
+    /// With a store, other files are copied into it as attachments while
+    /// their source is readable. Without one, only Markdown is imported.
+    public init(attachments: NotebookAttachmentStore? = nil) {
+        self.attachments = attachments
+    }
+
+    /// Removes the copied files of a plan that won't be imported.
+    public func discard(_ plan: NotebookImportPlan) {
+        guard let attachments else { return }
+        for entry in plan.entries where entry.kind == .attachment {
+            try? attachments.remove(entry.id)
+        }
+    }
 
     public func scan(urls: [URL]) async throws -> NotebookImportPlan {
-        let selections = try selectedSources(from: urls)
         var entries: [NotebookImportEntry] = []
+        do {
+            return try scan(urls: urls, entries: &entries)
+        } catch {
+            discard(NotebookImportPlan(id: UUID(), entries: entries, skippedPaths: []))
+            throw error
+        }
+    }
+
+    private func scan(
+        urls: [URL], entries: inout [NotebookImportEntry]
+    ) throws -> NotebookImportPlan {
+        let selections = try selectedSources(from: urls)
         var skippedPaths: [String] = []
 
         for selection in selections {
@@ -114,6 +153,11 @@ public actor NotebookImportScanner {
                             parentID: nil,
                             relativePath: name,
                             entries: &entries
+                        )
+                    } else if selection.values.isRegularFile == true, attachments != nil {
+                        try appendAttachment(
+                            at: coordinatedURL, parentID: nil,
+                            relativePath: name, entries: &entries
                         )
                     } else {
                         skippedPaths.append(name)
@@ -233,6 +277,11 @@ public actor NotebookImportScanner {
                     relativePath: childPath,
                     entries: &entries
                 )
+            } else if values.isRegularFile == true, attachments != nil {
+                try appendAttachment(
+                    at: child, parentID: parentID,
+                    relativePath: childPath, entries: &entries
+                )
             } else {
                 skippedPaths.append(childPath)
             }
@@ -266,6 +315,29 @@ public actor NotebookImportScanner {
                 text: text,
                 createdAt: values.creationDate,
                 modifiedAt: values.contentModificationDate
+            )
+        )
+    }
+
+    private func appendAttachment(
+        at url: URL,
+        parentID: UUID?,
+        relativePath: String,
+        entries: inout [NotebookImportEntry]
+    ) throws {
+        guard let attachments else { return }
+        let name = url.lastPathComponent
+        try validate(name: name, path: relativePath)
+        let values = try url.resourceValues(
+            forKeys: [.creationDateKey, .contentModificationDateKey]
+        )
+        let id = UUID()
+        let descriptor = try attachments.store(url, id: id)
+        entries.append(
+            NotebookImportEntry(
+                id: id, kind: .attachment, name: name, parentID: parentID,
+                text: nil, createdAt: values.creationDate,
+                modifiedAt: values.contentModificationDate, attachment: descriptor
             )
         )
     }

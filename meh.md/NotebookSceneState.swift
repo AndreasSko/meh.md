@@ -70,6 +70,10 @@ final class NotebookSceneState {
     var showingImport = false
     var importingFolder = false
     var choosingImportSource = false
+    /// A file shown in Quick Look, as a copy named for display.
+    var quickLookURL: URL?
+    /// A file being downloaded or prepared before Quick Look shows it.
+    var openingFileID: UUID?
     var showingSettings = false
     /// Where Settings opens, such as Sync & Backups from the sync popover.
     var settingsRoute: NotebookSettingsRoute?
@@ -469,6 +473,9 @@ final class NotebookSceneState {
                 }) else { throw NotebookReplicaError.noteUnavailable(id) }
                 expandedIDs.insert(id)
                 showInFiles(id)
+            } else if placement.item.kind == .attachment {
+                // A window shows notes; a file dragged out is shown in Files.
+                showInFiles(id)
             } else {
                 reveal(id)
                 try await selectNote(id)
@@ -530,7 +537,12 @@ final class NotebookSceneState {
             try await replica.resumePendingImport()
         }
         workspace?.contentDidSave(trigger: "import completed")
-        if isCompact { preferredCompactColumn = .sidebar }
+        // Show where the import landed instead of confirming it.
+        if let first = plan?.entries.first(where: { $0.parentID == nil }) {
+            showInFiles(first.id)
+        } else if isCompact {
+            preferredCompactColumn = .sidebar
+        }
     }
 
     func requestImport() {

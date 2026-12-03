@@ -1,7 +1,7 @@
 import Foundation
 
 public enum NotebookStorageCategory: String, CaseIterable, Sendable {
-    case notesAndHistory, recoveryCopies, markdownCopies, backups, other
+    case notesAndHistory, files, recoveryCopies, markdownCopies, backups, other
 }
 
 public enum NotebookStorageReportError: Error, Sendable {
@@ -171,6 +171,10 @@ public struct NotebookStorageReport: Sendable {
                     category = .recoveryCopies
                 }
                 let parts = relative.split(separator: "/")
+                if parts.count == 2, parts[0] == "attachments",
+                   UUID(uuidString: String(parts[1])) != nil {
+                    category = .files
+                }
                 if parts.count == 3, parts[0] == "notes",
                    let id = UUID(uuidString: String(parts[1])), knownIDs.contains(id) {
                     if parts[2] == "note.automerge" {
@@ -204,7 +208,10 @@ public struct NotebookStorageReport: Sendable {
         }
         return NotebookStorageReport(
             totalBytes: totals.values.reduce(0, +),
-            categories: NotebookStorageCategory.allCases.map {
+            // Files show only in notebooks that have some.
+            categories: NotebookStorageCategory.allCases.filter {
+                $0 != .files || totals[.files, default: 0] > 0
+            }.map {
                 NotebookStorageCategoryTotal(category: $0, byteCount: totals[$0, default: 0])
             },
             documents: usages,

@@ -119,6 +119,16 @@ public final class NotebookSyncCoordinator {
         return replica.catalogSnapshot?.notebookID == notebookID
     }
 
+    /// Whether the storage holds exactly this device's catalog. Files of
+    /// items deleted in it may then be removed: every device that syncs
+    /// sees the deletion before it could miss the bytes.
+    public func isCatalogAcknowledged() -> Bool {
+        guard let snapshot = replica.catalogSnapshot,
+              let state = try? loadState() else { return false }
+        return state.acknowledgedHeads["catalog:\(snapshot.notebookID.uuidString)"]
+            == snapshot.heads
+    }
+
     /// Reads an existing local binding without account discovery or network work.
     /// A provisional state without an accepted notebook has no bound scope.
     /// `likeScope` picks the backend whose binding to read; iCloud by default.

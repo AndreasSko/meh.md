@@ -47,6 +47,29 @@ def wait_for_service(server: subprocess.Popen, log: Path) -> str:
     raise RuntimeError("Fixture server did not start within 15 seconds")
 
 
+def fictional_pdf() -> bytes:
+    """A one-page PDF with a line of fictional text."""
+    stream = b"BT /F1 24 Tf 40 120 Td (Fictional tram ticket) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 240] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+    ]
+    pdf = b"%PDF-1.4\n"
+    offsets = []
+    for index, body in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf += b"%d 0 obj\n" % index + body + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += b"xref\n0 6\n0000000000 65535 f \n"
+    pdf += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    pdf += b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref
+    return pdf
+
+
 def run() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--products-dir", type=Path, required=True)
@@ -104,6 +127,7 @@ def run() -> None:
         (fixture / "First.md").write_text("# First\n\nFictional first note.\n")
         (fixture / "Second.md").write_text("# Second\n\nFictional second note.\n")
         (fixture / "Invalid.md").write_bytes(b"# Invalid\n\n\xff\xfe\x80\n")
+        (fixture / "Ticket.pdf").write_bytes(fictional_pdf())
         (fixture / "Folder").mkdir()
         (fixture / "Folder" / "Child.md").write_text("# Child\n\nFictional child note.\n")
 
@@ -138,8 +162,8 @@ def run() -> None:
                     "xcrun", "xcresulttool", "get", "test-results", "summary",
                     "--path", str(result),
                 ))
-                if summary.get("passedTests") != 3 or summary.get("skippedTests") != 0:
-                    raise RuntimeError("Expected three passing import tests with no skips")
+                if summary.get("passedTests") != 4 or summary.get("skippedTests") != 0:
+                    raise RuntimeError("Expected four passing import tests with no skips")
                 command(
                     "xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
                     "--output-path", str(output / "screenshots"),
@@ -148,7 +172,8 @@ def run() -> None:
                     "simulator": args.simulator,
                     "workspace": workspace,
                     "fixture": fixture_name,
-                    "checks": ["multiple-files", "cancel-after-import", "invalid-utf8", "folder"],
+                    "checks": ["multiple-files", "cancel-after-import", "invalid-utf8", "folder",
+                               "attachment"],
                 }, indent=2) + "\n")
                 print("Passed all native import checks; screenshots exported.", flush=True)
             server.terminate()

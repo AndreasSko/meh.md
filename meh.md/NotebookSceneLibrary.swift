@@ -202,6 +202,10 @@ extension NotebookSceneState {
         replica.placements.count { !$0.isInTrash && $0.item.kind == .note }
     }
 
+    var activeFileCount: Int {
+        replica.placements.count { !$0.isInTrash && $0.item.kind == .attachment }
+    }
+
     var recentPlacements: [NotebookPlacement] {
         navigationState.recentNoteIDs.compactMap { id in
             replica.placements.first { $0.item.id == id }
@@ -524,6 +528,15 @@ extension NotebookSceneState {
         let id = placement.item.id
         if placement.item.kind == .folder, editingID == nil {
             openFolderPage(id)
+            return
+        }
+        if placement.item.kind == .attachment {
+            // The open note stays; the file shows in Quick Look over it.
+            perform { [self] in
+                try await commitInlineNameIfNeeded()
+            } onSuccess: { [self] in
+                openAttachment(id)
+            }
             return
         }
         perform { [self] in
@@ -853,6 +866,9 @@ extension NotebookSceneState {
                 createdFolderID = try await replica.createFolder(
                     name: "Untitled Folder", parentID: parentID,
                     position: position)
+            case .attachment:
+                // Files arrive by import; there is no empty one to create.
+                break
             }
         } onSuccess: { [self] in
             if startsWriting {
@@ -1065,6 +1081,9 @@ extension NotebookSceneState {
     }
 
     func openNoteFromTrash(_ id: UUID) {
+        // Trash offers no open action for files.
+        guard replica.placements.first(where: { $0.item.id == id })?.item.kind == .note
+        else { return }
         if !showsTrashInSidebar { showingTrash = false }
         perform { [self] in try await selectNote(id) }
     }
@@ -1077,12 +1096,7 @@ extension NotebookSceneState {
     }
 
     func deletionMessage(_ selection: NotebookDeletionSelection) -> String {
-        let notes = selection.items.filter { $0.kind == .note }.count
-        let folders = selection.items.count - notes
-        let counts = [
-            notes > 0 ? "\(notes) \(notes == 1 ? "note" : "notes")" : nil,
-            folders > 0 ? "\(folders) \(folders == 1 ? "folder" : "folders")" : nil,
-        ].compactMap { $0 }.joined(separator: " and ")
+        let counts = NotebookFiles.deletionCounts(selection.items.map(\.kind))
         let names = selection.items.prefix(5).map(\.name).joined(separator: ", ")
         let remainder = selection.items.count > 5 ? ", …" : ""
         return "Delete \(counts): \(names)\(remainder)? "

@@ -24,6 +24,7 @@ public final class FakeS3Server: @unchecked Sendable {
     private var _offline = false
     private var _conditionalWrites = ConditionalWrites.supported
     private var _requests: [String] = []
+    private var _headers: [String: [String: String]] = [:]
     private var _putFailures: [PutFailure] = []
     private var _putFailurePrefix = ""
     private var _putFailureMethod = "PUT"
@@ -72,6 +73,10 @@ public final class FakeS3Server: @unchecked Sendable {
 
     /// Method and path of every request, for request-count checks.
     public var requests: [String] { lock.withLock { _requests } }
+    /// The headers of the latest request for each "METHOD path".
+    public func headers(of request: String) -> [String: String]? {
+        lock.withLock { _headers[request] }
+    }
 
     /// Fails the next PUT requests to keys under `prefix`, with a 503
     /// SlowDown unless told otherwise.
@@ -135,6 +140,7 @@ public final class FakeS3Server: @unchecked Sendable {
             let method = request.httpMethod ?? "GET"
             let path = url.path(percentEncoded: false)
             _requests.append(method + " " + path)
+            _headers[method + " " + path] = request.allHTTPHeaderFields ?? [:]
             let parts = path.dropFirst().split(separator: "/", maxSplits: 1)
             guard let bucket = parts.first.map(String.init) else {
                 return (400, [:], Self.error("InvalidRequest"))

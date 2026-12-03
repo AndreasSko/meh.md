@@ -1,4 +1,7 @@
+import CoreGraphics
+import CoreText
 import Foundation
+import ImageIO
 import NoteCore
 
 #if DEBUG
@@ -26,6 +29,7 @@ enum NotebookUITestFixture: String, CaseIterable {
     case conflicts
     case trees
     case textRules = "text-rules"
+    case attachments
 
     static let historyOriginalSource = "Morning light over the ridge."
     static let historyCurrentSource = "Morning light over the ridge.\nClear."
@@ -96,6 +100,16 @@ enum NotebookUITestFixture: String, CaseIterable {
     static func requested(
         environment: [String: String], isPreview: Bool, directory: URL
     ) -> Self? {
+        // A loopback test workspace is as disposable as a preview run, so
+        // a two-device check can start one device with sample content.
+        if !isPreview, environment["MEH_SYNC_TEST_TRANSPORT"] == "loopback",
+           let url = environment["MEH_SYNC_URL"].flatMap(URL.init(string:)),
+           url.scheme == "http", ["127.0.0.1", "localhost", "::1"].contains(url.host ?? ""),
+           directory.deletingLastPathComponent().deletingLastPathComponent()
+               .lastPathComponent == "SyncWorkspaces",
+           let name = environment["MEH_NOTEBOOK_TEST_FIXTURE"] {
+            return Self(rawValue: name)
+        }
         guard isPreview, environment["MEH_NOTEBOOK_PREVIEW"] == "1",
               environment["MEH_SYNC_TEST_TRANSPORT"] == nil,
               environment["MEH_SYNC_URL"] == nil,
@@ -153,6 +167,8 @@ enum NotebookUITestFixture: String, CaseIterable {
 
     private func seed(_ replica: NotebookReplica) async throws {
         switch self {
+        case .attachments:
+            try await seedAttachments(replica)
         case .storageLarge:
             #if !NOTEBOOK_PERFORMANCE_HOST
             try await seedStorageLarge(replica)
@@ -361,6 +377,86 @@ enum NotebookUITestFixture: String, CaseIterable {
     /// A study note with Bible references and a travel note with times,
     /// for Text Rules recordings. The rules themselves are added in the
     /// recording, in Settings.
+    /// A trip folder with a note and the files that belong to it, all
+    /// drawn here, so the fixture holds no real documents.
+    private func seedAttachments(_ replica: NotebookReplica) async throws {
+        let trip = try await replica.createFolder(name: "Lisbon in May")
+        _ = try await replica.createNote(
+            name: "Packing list.md",
+            text: "# Packing list\n\n- [ ] Boarding pass\n- [x] Tram map\n- [ ] Sun hat\n",
+            parentID: trip)
+        let source = FileManager.default.temporaryDirectory
+            .appending(path: "meh-fixture-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let files = [
+            ("Boarding pass.pdf", Self.fixturePDF(lines: [
+                "MEH AIR  ·  Flight MH 205", "Porto → Lisbon", "Seat 14A  ·  Gate 7",
+                "Passenger: A. Example"])),
+            ("Tram 28.png", Self.fixtureImage()),
+            ("Budget.csv", Data("Item,Euro\nTram pass,22\nPastéis,9\nFado,35\n".utf8)),
+        ]
+        var urls: [URL] = []
+        for (name, data) in files {
+            let url = source.appending(path: name)
+            try data.write(to: url)
+            urls.append(url)
+        }
+        let plan = try await NotebookImportScanner(attachments: replica.attachments)
+            .scan(urls: urls)
+        try await replica.importMarkdown(plan, parentID: trip)
+    }
+
+    private static func fixturePDF(lines: [String]) -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 420, height: 260)
+        guard let consumer = CGDataConsumer(data: data),
+              let context = CGContext(consumer: consumer, mediaBox: &box, nil)
+        else { return Data() }
+        context.beginPDFPage(nil)
+        context.setFillColor(CGColor(red: 1, green: 0.85, blue: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 200, width: 420, height: 60))
+        for (index, line) in lines.enumerated() {
+            let font = CTFontCreateWithName(
+                "Helvetica-Bold" as CFString, index == 0 ? 20 : 16, nil)
+            let text = NSAttributedString(string: line, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+            ])
+            context.textPosition = CGPoint(x: 24, y: 218 - CGFloat(index) * 44)
+            CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        }
+        context.endPDFPage()
+        context.closePDF()
+        return data as Data
+    }
+
+    private static func fixtureImage() -> Data {
+        let size = (width: 480, height: 320)
+        guard let context = CGContext(
+            data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return Data() }
+        context.setFillColor(CGColor(red: 0.55, green: 0.8, blue: 0.95, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 480, height: 320))
+        context.setFillColor(CGColor(red: 0.98, green: 0.78, blue: 0.1, alpha: 1))
+        context.fill(CGRect(x: 110, y: 90, width: 260, height: 120))
+        context.setFillColor(CGColor(red: 0.2, green: 0.2, blue: 0.25, alpha: 1))
+        context.fill(CGRect(x: 0, y: 70, width: 480, height: 8))
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.9))
+        for index in 0..<4 {
+            context.fill(CGRect(x: 130 + index * 58, y: 150, width: 40, height: 40))
+        }
+        let output = NSMutableData()
+        guard let image = context.makeImage(),
+              let destination = CGImageDestinationCreateWithData(
+                output, "public.png" as CFString, 1, nil)
+        else { return Data() }
+        CGImageDestinationAddImage(destination, image, nil)
+        CGImageDestinationFinalize(destination)
+        return output as Data
+    }
+
     private func seedTextRules(_ replica: NotebookReplica) async throws {
         _ = try await replica.createNote(
             name: "Bible study.md",

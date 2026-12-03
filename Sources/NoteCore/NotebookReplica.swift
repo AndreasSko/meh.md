@@ -100,6 +100,8 @@ public final class NotebookReplica {
     }
 
     public let directory: URL
+    /// The bytes of the notebook's files. See `NotebookAttachmentStore`.
+    public let attachments: NotebookAttachmentStore
     public private(set) var catalogSnapshot: NotebookCatalogSnapshot?
     public private(set) var placements: [NotebookPlacement] = []
     /// The active destination for global New Note actions. `nil` means Root.
@@ -209,6 +211,7 @@ public final class NotebookReplica {
 
     public init(directory: URL) {
         self.directory = directory
+        attachments = NotebookAttachmentStore(directory: directory.appending(path: "attachments"))
         storage = NotebookCatalogStorage(directory: directory)
         importStorage = NotebookImportStorage(directory: directory)
         deletionStorage = NotebookDeletionStorage(directory: directory)
@@ -234,6 +237,9 @@ public final class NotebookReplica {
             writeWaiters.removeAll()
             for waiter in waiters { waiter.resume() }
         }
+        // Before the catalog is visible, so no download writes into the
+        // staging folder this removes.
+        await removeAttachmentLeftovers()
         // A journalled first connection must finish before exposing the
         // catalog or loading its identity-bound deletion/import metadata.
         if let transition = try offlineJoinStorage.load()?.transition {
@@ -270,6 +276,104 @@ public final class NotebookReplica {
         hasPendingImport = importStorage.hasPendingImport
         loaded = true
         tryBestEffortDeletionCleanup()
+    }
+
+    /// Half-done copies and the clones made for Quick Look and uploads.
+    /// Stored files stay; see `NotebookAttachmentStore.removeStaging`.
+    private func removeAttachmentLeftovers() async {
+        let store = attachments
+        let leftovers = [attachmentPreviewDirectory, attachmentTransferDirectory]
+        await Self.runBlocking {
+            store.removeStaging()
+            for folder in leftovers { try? FileManager.default.removeItem(at: folder) }
+        }
+    }
+
+    @concurrent nonisolated static func runBlocking<T: Sendable>(
+        _ work: @Sendable () throws -> T
+    ) async rethrows -> T {
+        try work()
+    }
+
+    // MARK: Attachments
+
+    /// Copies of files named for display, which Quick Look and sharing
+    /// need. Cleared at launch.
+    var attachmentPreviewDirectory: URL { directory.appending(path: "attachment-previews") }
+    /// Clones of files being uploaded. Cleared at launch.
+    var attachmentTransferDirectory: URL { directory.appending(path: "attachment-transfers") }
+
+    public func attachmentDescriptor(for id: UUID) -> NotebookAttachmentDescriptor? {
+        guard let placement = placements.first(where: { $0.item.id == id }),
+              let content = placement.item.attachment else { return nil }
+        return NotebookAttachmentDescriptor(id: id, content: content)
+    }
+
+    /// Every attachment not permanently deleted, including those in Trash.
+    public var attachmentDescriptors: [NotebookAttachmentDescriptor] {
+        placements.compactMap { placement in
+            placement.item.attachment.map {
+                NotebookAttachmentDescriptor(id: placement.item.id, content: $0)
+            }
+        }
+    }
+
+    /// Attachments marked permanently deleted, whose bytes may still be
+    /// in the sync storage.
+    public var deletedAttachmentIDs: Set<UUID> {
+        Set(((try? catalog?.items()) ?? []).filter {
+            $0.kind == .attachment && $0.isPermanentlyDeleted
+        }.map(\.id))
+    }
+
+    public func isAttachmentStored(_ id: UUID) -> Bool {
+        attachmentDescriptor(for: id).map(attachments.contains) ?? false
+    }
+
+    /// Stores a downloaded file after checking it holds the expected bytes.
+    /// A file whose item went away meanwhile is removed again.
+    public func acceptAttachment(
+        at url: URL, descriptor: NotebookAttachmentDescriptor
+    ) async throws {
+        try await acceptAttachment(at: url, descriptor: descriptor, afterCopy: nil)
+    }
+
+    /// `afterCopy` lets tests delete the item while the bytes are copied.
+    func acceptAttachment(
+        at url: URL, descriptor: NotebookAttachmentDescriptor,
+        afterCopy: (@MainActor () async throws -> Void)?
+    ) async throws {
+        guard !localEditsSuspended else { throw localEditSuspensionError }
+        guard attachmentDescriptor(for: descriptor.id) == descriptor else {
+            throw NotebookReplicaError.noteUnavailable(descriptor.id)
+        }
+        let store = attachments
+        try await Self.runBlocking {
+            try store.store(url, id: descriptor.id, expected: descriptor.content)
+        }
+        try await afterCopy?()
+        if attachmentDescriptor(for: descriptor.id) != descriptor {
+            try? store.remove(descriptor.id)
+            throw NotebookReplicaError.noteUnavailable(descriptor.id)
+        }
+    }
+
+    /// A copy named like the item, as Quick Look and Share need. It is a
+    /// clone, so it takes no extra space, and made anew each time, so
+    /// markup saved in Quick Look never stands in for the file.
+    public func attachmentPreviewURL(for id: UUID) async throws -> URL {
+        guard let descriptor = attachmentDescriptor(for: id),
+              let placement = placements.first(where: { $0.item.id == id })
+        else { throw NotebookReplicaError.noteUnavailable(id) }
+        let folder = attachmentPreviewDirectory.appending(path: id.uuidString)
+        let url = folder.appending(path: placement.displayName)
+        let store = attachments
+        try await Self.runBlocking {
+            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try store.clone(descriptor, to: url)
+        }
+        return url
     }
 
     /// Decode a fresh, immutable snapshot off the main actor. The `sending`
@@ -1072,6 +1176,16 @@ public final class NotebookReplica {
         }
     }
 
+    /// Removes the copied files of an import that failed before it was
+    /// saved. A saved import keeps them, so it can resume.
+    public func discardUnsavedImport(_ plan: NotebookImportPlan) {
+        if (try? importStorage.load())?.plan.id == plan.id { return }
+        for entry in plan.entries where entry.kind == .attachment
+            && !placements.contains(where: { $0.item.id == entry.id }) {
+            try? attachments.remove(entry.id)
+        }
+    }
+
     public func resumePendingImport() async throws {
         guard catalog != nil else { throw NotebookReplicaError.notJoined }
         try await withCatalogWrite {
@@ -1280,10 +1394,11 @@ public final class NotebookReplica {
                 }
             }
             let sorted = children.sorted { left, right in
-                if left.item.kind != right.item.kind {
+                // Folders first. Notes and files mix; files have no dates.
+                if (left.item.kind == .folder) != (right.item.kind == .folder) {
                     return left.item.kind == .folder
                 }
-                if left.item.kind == .note {
+                if left.item.kind != .folder {
                     let leftDate: Date?
                     let rightDate: Date?
                     switch order {
@@ -2166,14 +2281,7 @@ public final class NotebookReplica {
             do { try NotebookName.validate(entry.name) } catch {
                 throw NotebookImportError.invalidPlan
             }
-            switch entry.kind {
-            case .folder where entry.text != nil:
-                throw NotebookImportError.invalidPlan
-            case .note where entry.text == nil:
-                throw NotebookImportError.invalidPlan
-            default:
-                break
-            }
+            guard entry.isWellFormed else { throw NotebookImportError.invalidPlan }
             if let parentID = entry.parentID {
                 guard let parent = entries[parentID], parent.kind == .folder else {
                     throw NotebookImportError.invalidPlan
@@ -2288,6 +2396,12 @@ public final class NotebookReplica {
             }
         }
 
+        // Files were copied in when the import was chosen.
+        for entry in journal.plan.entries where entry.kind == .attachment {
+            guard let descriptor = entry.attachment, attachments.contains(descriptor) else {
+                throw NotebookImportError.corruptJournal
+            }
+        }
         let next = try latest.forkAddingImportEntries(
             journal.plan.entries, destinationParentID: journal.destinationParentID
         )
@@ -2553,6 +2667,28 @@ public final class NotebookReplica {
             rememberedDeletions,
             afterStage: { try deletionFaultInjector?($0) }
         )
+        // One listing instead of a call per deleted item, most of which are
+        // notes. A file that can't be removed doesn't stop the rest; its
+        // error is reported once the other steps ran.
+        var attachmentFailure: (any Error)?
+        var names: [String] = []
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: attachments.directory.path)
+        } catch CocoaError.fileReadNoSuchFile {
+            // No file was ever stored.
+        } catch {
+            attachmentFailure = error
+        }
+        let stored = Set(names.compactMap(UUID.init(uuidString:)))
+        for id in stored.intersection(rememberedDeletions) {
+            do { try attachments.remove(id) } catch { attachmentFailure = attachmentFailure ?? error }
+        }
+        let previews = Set(((try? FileManager.default.contentsOfDirectory(
+            atPath: attachmentPreviewDirectory.path)) ?? []).compactMap(UUID.init(uuidString:)))
+        for id in previews.intersection(rememberedDeletions) {
+            try? FileManager.default.removeItem(
+                at: attachmentPreviewDirectory.appending(path: id.uuidString))
+        }
         for id in rememberedDeletions {
             sessions[id] = nil
             sessionLoads[id] = nil
@@ -2565,6 +2701,7 @@ public final class NotebookReplica {
         hasPendingImport = importStorage.hasPendingImport
         try NotebookSyncCoordinator.removeLegacyProposalBody(in: directory)
         try deletionFaultInjector?(.importJournalsScrubbed)
+        if let attachmentFailure { throw attachmentFailure }
     }
 
     private func reconcileDeletionLedgerIntoCatalog() async throws {

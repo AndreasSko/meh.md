@@ -16,7 +16,8 @@ when the app next runs. No network or successful CloudKit exchange is needed.
 
 Each completed backup is a dated, browsable folder. It contains the active
 Markdown note bodies and folder hierarchy, including empty folders. Trash is
-excluded. Before taking a backup, the app flushes open note sessions and
+excluded, and so are [attachments](attachments.md) for now. Before taking
+a backup, the app flushes open note sessions and
 reads locally persisted snapshots. Back Up Now also asks the visible editor
 to flush its buffer. Any failed local save stops the backup. The writer
 stages a complete tree, compares every written file with the expected bytes,

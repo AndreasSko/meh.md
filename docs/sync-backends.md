@@ -47,6 +47,10 @@ A transport adopts these protocols only when they apply:
   and Sync Now.
 - `recoveryEvents()` lists repairs made while opening saved state, for the
   sync event log.
+- `NotebookAttachmentSyncTransport` hands out a
+  `NotebookAttachmentTransport`, which stores the bytes of
+  [attachments](attachments.md): one object per file, uploaded and
+  downloaded through files on disk, never whole in memory.
 
 ## Errors
 

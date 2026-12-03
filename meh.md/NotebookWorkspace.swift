@@ -128,6 +128,13 @@ final class NotebookWorkspace {
 
     private(set) var replica: NotebookReplica?
     private(set) var sync: NotebookSyncCoordinator?
+    /// Moves the bytes of files; nil until a storage that can is ready.
+    private(set) var attachmentSync: NotebookAttachmentSync?
+    /// Why file sync couldn't start, such as the storage refusing access.
+    private(set) var attachmentSyncError: String?
+    @ObservationIgnored private var attachmentSyncGeneration: UUID?
+    @ObservationIgnored private var attachmentSyncPreparation:
+        Task<NotebookAttachmentSync, any Error>?
     /// Progress while saved sync state opens, before a coordinator exists.
     private(set) var preparationProgress: NotebookSyncProgress?
     private var preparationID: UUID?
@@ -1558,6 +1565,7 @@ final class NotebookWorkspace {
                 syncFailure = nil
                 syncWaitStartedAt = nil
                 syncUpdateRequiredVersion = nil
+                if hasBinding { synchronizeAttachments() }
                 retryPolicy.reset()
                 plannedRetryDate = nil
                 plannedRetryUptime = nil
@@ -2239,6 +2247,10 @@ final class NotebookWorkspace {
         }
         notebookTransport = nil
         sync = nil
+        attachmentSync?.stop()
+        attachmentSync = nil
+        attachmentSyncPreparation = nil
+        attachmentSyncError = nil
         syncHalt = nil
         syncFailure = nil
         syncWaitStartedAt = nil
@@ -2280,6 +2292,80 @@ final class NotebookWorkspace {
             self.storagePollTask = nil
             self.requestAutomaticRefresh(trigger: "S3 change check")
         }
+    }
+
+    // MARK: Files
+
+    /// The coordinator for the current storage, made again when the
+    /// storage changes. Nil without sync, before the notebook is bound,
+    /// or while sync is halted, such as after an account change.
+    private func currentAttachmentSync() async throws -> NotebookAttachmentSync? {
+        let generation = transportGeneration
+        if attachmentSyncGeneration != generation || syncHalt != nil {
+            attachmentSync?.stop()
+            attachmentSync = nil
+            attachmentSyncPreparation = nil
+        }
+        if let attachmentSync { return attachmentSync }
+        guard !isResetPending, !isSyncUpdateRequired, syncHalt == nil, let replica,
+              let transport = notebookTransport as? any NotebookAttachmentSyncTransport,
+              try sync?.hasDurableBinding() == true
+        else { return nil }
+        // One coordinator per storage, even for callers that ask at once.
+        let preparation = attachmentSyncPreparation ?? Task { @MainActor in
+            try NotebookAttachmentSync(
+                replica: replica, transport: try await transport.attachmentTransport(),
+                scope: transport.scope)
+        }
+        attachmentSyncPreparation = preparation
+        let coordinator: NotebookAttachmentSync
+        do {
+            coordinator = try await preparation.value
+        } catch {
+            // The next pass tries again instead of reusing the failure.
+            if attachmentSyncPreparation == preparation { attachmentSyncPreparation = nil }
+            throw error
+        }
+        guard generation == transportGeneration, syncHalt == nil else {
+            coordinator.stop()
+            return nil
+        }
+        if attachmentSync == nil {
+            attachmentSync = coordinator
+            attachmentSyncGeneration = generation
+        }
+        return attachmentSync
+    }
+
+    /// Runs beside note sync: a large upload never holds up the next
+    /// exchange. Passes coalesce in the coordinator.
+    private func synchronizeAttachments() {
+        guard let replica, !replica.attachmentDescriptors.isEmpty
+            || !replica.deletedAttachmentIDs.isEmpty else { return }
+        Task { @MainActor in
+            let files: NotebookAttachmentSync?
+            do {
+                files = try await currentAttachmentSync()
+                attachmentSyncError = nil
+            } catch {
+                attachmentSyncError = error.localizedDescription
+                return
+            }
+            guard let files else { return }
+            // Bytes go only once every device can learn of the deletion.
+            await files.synchronize(deletes: sync?.isCatalogAcknowledged() == true)
+        }
+    }
+
+    /// Makes a file available on this device, downloading it if needed.
+    func downloadAttachment(_ id: UUID) async throws {
+        guard let replica else { throw NotebookReplicaError.notJoined }
+        if replica.isAttachmentStored(id) { return }
+        guard let files = try await currentAttachmentSync() else {
+            throw SyncError.unavailable(String(localized:
+                "This file isn’t on this device yet. It downloads once sync is connected."))
+        }
+        try await files.download(id)
     }
 
     private func publishCopies() async {

@@ -4,6 +4,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import socket
 from pathlib import Path
 import tempfile
 import threading
@@ -485,3 +486,59 @@ class HTTPServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AttachmentHTTPTests(HTTPServiceTests):
+    def _url(self, scope: str, attachment_id: str) -> str:
+        return f"{self.base_url}/v2/attachments?scope={scope}&id={attachment_id}"
+
+    def test_files_round_trip_replace_and_delete(self) -> None:
+        attachment_id = str(uuid.uuid4())
+        body = bytes(range(256)) * 9_000
+        for _ in range(2):
+            with urlopen(Request(self._url("w", attachment_id), data=body, method="PUT")):
+                pass
+        with urlopen(self._url("w", attachment_id)) as response:
+            self.assertEqual(response.read(), body)
+        with self.assertRaises(HTTPError) as other_scope:
+            urlopen(self._url("other", attachment_id))
+        self.assertEqual(other_scope.exception.code, 404)
+        with urlopen(Request(self._url("w", attachment_id), method="DELETE")):
+            pass
+        with urlopen(Request(self._url("w", attachment_id), method="DELETE")):
+            pass
+        with self.assertRaises(HTTPError) as missing:
+            urlopen(self._url("w", attachment_id))
+        self.assertEqual(missing.exception.code, 404)
+
+    def test_file_names_cannot_select_paths(self) -> None:
+        for bad in ("../../etc", "not-a-uuid", ""):
+            with self.assertRaises(HTTPError) as failure:
+                urlopen(Request(self._url("w", bad), data=b"x", method="PUT"))
+            self.assertEqual(failure.exception.code, 400)
+        root = Path(self.temporary.name)
+        self.assertFalse((root / "attachments").exists())
+
+    def test_cut_off_upload_keeps_the_stored_file(self) -> None:
+        attachment_id = str(uuid.uuid4())
+        with urlopen(Request(self._url("w", attachment_id), data=b"stored", method="PUT")):
+            pass
+        with socket.create_connection(("127.0.0.1", self.server.server_port)) as raw:
+            raw.sendall(
+                f"PUT /v2/attachments?scope=w&id={attachment_id} HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\nContent-Length: 100\r\n\r\npartial".encode()
+            )
+            raw.shutdown(socket.SHUT_WR)
+            raw.recv(4096)
+        with urlopen(self._url("w", attachment_id)) as response:
+            self.assertEqual(response.read(), b"stored")
+
+    def test_oversized_upload_is_refused(self) -> None:
+        attachment_id = str(uuid.uuid4())
+        with socket.create_connection(("127.0.0.1", self.server.server_port)) as raw:
+            raw.sendall(
+                f"PUT /v2/attachments?scope=w&id={attachment_id} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1\r\nContent-Length: {5 * 1024 ** 3}\r\n\r\n".encode()
+            )
+            reply = raw.recv(4096).decode()
+        self.assertIn(" 413 ", reply.splitlines()[0])

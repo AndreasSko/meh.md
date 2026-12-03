@@ -32,7 +32,7 @@ private struct NotebookMarkdownImporter: ViewModifier {
     @State private var picking = false
     #endif
     @State private var errorMessage: String?
-    @State private var completionMessage: String?
+    @State private var skippedCount: Int?
 
     func body(content: Content) -> some View {
         content
@@ -40,7 +40,7 @@ private struct NotebookMarkdownImporter: ViewModifier {
             .interactiveDismissDisabled(working)
             .overlay {
                 if working {
-                    ProgressView("Importing Markdown…")
+                    ProgressView("Importing…")
                         .padding(24)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                         .accessibilityIdentifier("notebook-import-progress")
@@ -77,7 +77,7 @@ private struct NotebookMarkdownImporter: ViewModifier {
             } message: {
                 Text("Resume the saved copy without selecting the source again. You can also set it aside for recovery and choose new files. Notes already imported keep their edits and placement. Importing the same files again may create duplicates.")
             }
-            .alert("Couldn’t Import Markdown", isPresented: Binding(
+            .alert("Couldn’t Import", isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }
             )) {
@@ -85,31 +85,29 @@ private struct NotebookMarkdownImporter: ViewModifier {
             } message: {
                 Text(errorMessage ?? "")
             }
-            .alert("Import Complete", isPresented: Binding(
-                get: { completionMessage != nil },
-                set: { if !$0 { completionMessage = nil } }
+            // A finished import needs no alert: Files shows where it landed.
+            // Only what was left out is worth stopping for.
+            .alert("Some Items Weren’t Imported", isPresented: Binding(
+                get: { skippedCount != nil },
+                set: { if !$0 { skippedCount = nil } }
             )) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(completionMessage ?? "")
+                Text("\(skippedCount ?? 0) items were skipped. Hidden items, links and packages aren’t imported.")
             }
-    }
-
-    private var markdownType: UTType {
-        UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)
     }
 
     #if os(macOS)
     private func chooseOnMac() {
         let panel = NSOpenPanel()
-        panel.title = String(localized: "Import Markdown")
+        panel.title = String(localized: "Import")
         panel.prompt = String(localized: "Import")
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.canCreateDirectories = false
         panel.resolvesAliases = false
-        panel.allowedContentTypes = [markdownType, .folder]
+        panel.allowedContentTypes = [.item]
         let completion: (NSApplication.ModalResponse) -> Void = { response in
             if response == .OK { importSelection(.success(panel.urls)) }
         }
@@ -139,17 +137,19 @@ private struct NotebookMarkdownImporter: ViewModifier {
                     working = false
                 }
                 do {
-                    let plan = try await NotebookImportScanner().scan(urls: urls)
+                    let plan = try await NotebookImportScanner(attachments: replica.attachments)
+                        .scan(urls: urls)
                     guard !plan.entries.isEmpty else {
-                        errorMessage = String(localized: "No Markdown files or ordinary folders were found. Hidden items, links, packages, and other file types are skipped.")
+                        errorMessage = String(localized: "Nothing could be imported. Hidden items, links and packages are skipped.")
                         return
                     }
-                    try await onImport(plan)
-                    if plan.skippedPaths.isEmpty {
-                        completionMessage = String(localized: "The selected files and folders were added at the top level of your notebook.")
-                    } else {
-                        completionMessage = String(localized: "The selected files and folders were added at the top level of your notebook. \(plan.skippedPaths.count) items were skipped. Only visible Markdown files and ordinary folders are imported; hidden items, links, packages, and other file types are skipped.")
+                    do {
+                        try await onImport(plan)
+                    } catch {
+                        replica.discardUnsavedImport(plan)
+                        throw error
                     }
+                    if !plan.skippedPaths.isEmpty { skippedCount = plan.skippedPaths.count }
                 } catch {
                     errorMessage = error.localizedDescription
                 }
@@ -164,7 +164,6 @@ private struct NotebookMarkdownImporter: ViewModifier {
             defer { working = false }
             do {
                 try await onImport(nil)
-                completionMessage = String(localized: "The interrupted import is complete.")
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -194,11 +193,8 @@ private struct NotebookMarkdownDocumentPicker: UIViewControllerRepresentable {
     let onCancel: () -> Void
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let markdown = UTType(
-            importedAs: "net.daringfireball.markdown", conformingTo: .plainText
-        )
         let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: choosingFolders ? [.folder] : [markdown],
+            forOpeningContentTypes: choosingFolders ? [.folder] : [.item],
             asCopy: false
         )
         picker.allowsMultipleSelection = !choosingFolders

@@ -27,10 +27,11 @@ struct NotebookSharedImportView: View {
         List {
             Section("Importing") {
                 ForEach(roots) { entry in
-                    Label(entry.name, systemImage: entry.kind == .folder ? "folder" : "doc.text")
+                    Label(entry.name, systemImage: entry.kind == .folder ? "folder"
+                        : entry.kind == .attachment ? NotebookFiles.symbol(for: entry.name) : "doc.text")
                 }
                 if !plan.skippedPaths.isEmpty {
-                    Text("\(plan.skippedPaths.count) items will be skipped. Only visible Markdown files and ordinary folders are imported.")
+                    Text("\(plan.skippedPaths.count) items will be skipped: hidden items, links and packages aren’t imported.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

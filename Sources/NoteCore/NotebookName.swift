@@ -59,20 +59,28 @@ enum NotebookName {
             .precomposedStringWithCanonicalMapping
     }
 
+    /// `keepsExtension` keeps any extension, for files such as `Plan.pdf`.
+    /// Notes keep only `.md` and `.markdown`, as older versions do, so
+    /// every device shows a note under the same name.
     static func collisionName(
         _ name: String,
         id: UUID,
-        attempt: Int = 1
+        attempt: Int = 1,
+        keepsExtension: Bool = false
     ) -> String {
         let lowercased = name.lowercased(with: Locale(identifier: "en_US_POSIX"))
-        let extensionLength: Int
+        var extensionLength: Int
         if lowercased.hasSuffix(".markdown") {
             extensionLength = 9
         } else if lowercased.hasSuffix(".md") {
             extensionLength = 3
+        } else if keepsExtension, let dot = name.lastIndex(of: "."), dot != name.startIndex {
+            extensionLength = name.distance(from: dot, to: name.endIndex)
         } else {
             extensionLength = 0
         }
+        // The suffix must fit beside an extension; a huge one is just text.
+        if name.suffix(extensionLength).utf8.count > 200 { extensionLength = 0 }
 
         let markdownExtension = String(name.suffix(extensionLength))
         var stem = String(name.dropLast(extensionLength))

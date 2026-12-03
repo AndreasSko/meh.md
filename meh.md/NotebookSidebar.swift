@@ -296,11 +296,11 @@ struct NotebookSidebar: View {
             Button("Import Files…") { scene.showImport(choosingFolder: false) }
             Button("Import Folder…") { scene.showImport(choosingFolder: true) }
         } label: {
-            Label("Import Markdown", systemImage: "square.and.arrow.down")
+            Label("Import", systemImage: "square.and.arrow.down")
         }
         #else
         Button { scene.requestImport() } label: {
-            Label("Import Markdown…", systemImage: "square.and.arrow.down")
+            Label("Import…", systemImage: "square.and.arrow.down")
         }
         #endif
     }
@@ -790,7 +790,9 @@ private struct NotebookLibraryBrowser: View {
                     activeTree
                         .opacity(hidesCompactRows ? 0 : 1)
                         .accessibilityHidden(hidesCompactRows)
-                    NotebookLibraryFooter(noteCount: scene.activeNoteCount) {
+                    NotebookLibraryFooter(
+                        noteCount: scene.activeNoteCount, fileCount: scene.activeFileCount
+                    ) {
                         scene.browserDrag.faceFrame = $0
                     }
                         .opacity(hidesCompactRows ? 0 : 1)
@@ -1211,7 +1213,9 @@ private struct NotebookFileRow: View {
     private func nameField(_ placement: NotebookPlacement) -> some View {
         Group {
             #if os(macOS)
-            NotebookInlineNameField(text: Bindable(scene).proposedName, isEnabled: !scene.busy)
+            NotebookInlineNameField(
+                text: Bindable(scene).proposedName, isEnabled: !scene.busy,
+                keepsExtension: placement.item.kind == .attachment)
             #else
             TextField("Name", text: Bindable(scene).proposedName)
                 .focused(focusedNameID, equals: row.id)
@@ -1261,14 +1265,21 @@ private struct NotebookFileRow: View {
                         .disabled(scene.busy)
                         .onSubmit { scene.submitInlineName() }
                         .notebookEscapeAction { scene.cancelInlineName() }
-                        .notebookSelectNameOnFocus()
+                        .notebookSelectNameOnFocus(
+                            keepsExtension: placement.item.kind == .attachment)
                 } else {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(placement.item.kind == .note
-                                ? NotebookNoteName.title(from: placement.displayName)
-                                : placement.displayName)
-                                .accessibilityIdentifier("notebook-sidebar-title-" + row.id.uuidString)
+                            Group {
+                                if placement.item.kind == .attachment {
+                                    NotebookFileName(name: placement.displayName)
+                                } else {
+                                    Text(placement.item.kind == .note
+                                        ? NotebookNoteName.title(from: placement.displayName)
+                                        : placement.displayName)
+                                }
+                            }
+                            .accessibilityIdentifier("notebook-sidebar-title-" + row.id.uuidString)
                             if showsPreview, placement.item.kind == .note {
                                 // A blank line keeps the row's height while it loads.
                                 Text(scene.filePreview(for: row.id) ?? " ")
@@ -1284,6 +1295,8 @@ private struct NotebookFileRow: View {
                                 systemName: scene.replica.defaultNewNoteParentID == row.id
                                     ? "tray" : "folder"
                             )
+                        } else if placement.item.kind == .attachment {
+                            NotebookFileIcon(name: placement.displayName)
                         } else {
                             Image(systemName: "doc.text")
                         }
@@ -1294,6 +1307,9 @@ private struct NotebookFileRow: View {
                         .accessibilityAddTraits(
                             scene.browserSelection.contains(row.id) ? .isSelected : []
                         )
+                    if placement.item.kind == .attachment {
+                        NotebookFileState(scene: scene, id: row.id)
+                    }
                     if let notice = NotebookPlacementNotice(placement) {
                         // Keeps the room; the mark itself lies over the row.
                         NotebookNoticeMarkLabel(notice: notice).hidden()
@@ -1361,8 +1377,9 @@ private struct NotebookFileRow: View {
                     .compactMap { $0 }.joined(separator: ", ")
             )
             .accessibilityIdentifier(
-                (placement.item.kind == .note
-                    ? "notebook-sidebar-note-" : "notebook-sidebar-folder-") + row.id.uuidString)
+                (placement.item.kind == .note ? "notebook-sidebar-note-"
+                    : placement.item.kind == .attachment ? "notebook-sidebar-file-"
+                    : "notebook-sidebar-folder-") + row.id.uuidString)
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 if !scene.selectingItems, scene.editingID == nil {
                     Button(role: .destructive) {
@@ -1409,6 +1426,7 @@ struct NotebookItemActions: View {
         let replica = scene.replica
         let busy = scene.busy
         let isFolder = placement.item.kind == .folder
+        let isFile = placement.item.kind == .attachment
         if placement.isInTrash {
             if allowsRename { renameButton }
             moveButton
@@ -1430,7 +1448,15 @@ struct NotebookItemActions: View {
                 creationButtons
                 Divider()
             }
-            if !isFolder, supportsMultipleWindows {
+            if isFile {
+                if let reason = scene.uploadFailure(placement.item.id) {
+                    Section("Couldn’t upload: \(reason)") { fileButtons }
+                } else {
+                    fileButtons
+                }
+                Divider()
+            }
+            if !isFolder, !isFile, supportsMultipleWindows {
                 Button("Open in New Window", systemImage: "macwindow.badge.plus") {
                     openWindow(
                         id: "notebook",
@@ -1439,7 +1465,7 @@ struct NotebookItemActions: View {
                 }
                 Divider()
             }
-            if !isFolder, !replica.isHiddenFromRecents(placement.item.id) {
+            if !isFolder, !isFile, !replica.isHiddenFromRecents(placement.item.id) {
                 NotebookRecentPinButton(scene: scene, id: placement.item.id)
             }
             if allowsRename { renameButton }
@@ -1463,8 +1489,8 @@ struct NotebookItemActions: View {
                 }
                 .disabled(busy)
             }
-            templatesAndSnippetsMenu
-            if !isFolder {
+            if !isFile { templatesAndSnippetsMenu }
+            if !isFolder, !isFile {
                 let hidden = replica.isHiddenFromRecents(placement.item.id)
                 let visibilityTitle: LocalizedStringKey = hidden
                     ? "Show in Recents" : "Hide from Recents"
@@ -1505,6 +1531,19 @@ struct NotebookItemActions: View {
             scene.createItem(kind: .folder, parentID: parentID, position: position)
         }
         .disabled(scene.busy)
+    }
+
+    @ViewBuilder private var fileButtons: some View {
+        Button("Quick Look", systemImage: "eye") {
+            scene.openAttachment(placement.item.id)
+        }
+        .accessibilityIdentifier("notebook-file-quick-look")
+        #if os(iOS)
+        Button("Share…", systemImage: "square.and.arrow.up") {
+            scene.shareAttachment(placement.item.id)
+        }
+        .accessibilityIdentifier("notebook-file-share")
+        #endif
     }
 
     private var renameButton: some View {
@@ -1694,7 +1733,8 @@ struct NotebookLibraryNewNote: View {
             hasTemplates: !scene.replica.templates.isEmpty,
             onNewNote: scene.createDefaultNote,
             onNewFromTemplate: scene.showTemplates,
-            onNewFolder: { scene.createItem(kind: .folder, parentID: scene.pageFolderID) }
+            onNewFolder: { scene.createItem(kind: .folder, parentID: scene.pageFolderID) },
+            onImport: { scene.showImport(choosingFolder: $0) }
         )
         .frame(width: 44, height: 44)
         #else
@@ -1706,6 +1746,8 @@ struct NotebookLibraryNewNote: View {
             } label: {
                 Label("New Folder", systemImage: "folder.badge.plus")
             }
+            Divider()
+            Button("Import…", systemImage: "square.and.arrow.down") { scene.requestImport() }
         } label: {
             Label("New Note", systemImage: "plus")
         } primaryAction: {
@@ -1782,6 +1824,8 @@ final class NotebookBrowserScrollProbe: UIView {
 private struct NotebookInlineNameField: View {
     @Binding var text: String
     let isEnabled: Bool
+    /// A file's extension stays out of the selection, as in Finder.
+    var keepsExtension = false
     @FocusState private var isFocused: Bool
     @State private var selection: TextSelection?
     @State private var isReady = false
@@ -1803,7 +1847,8 @@ private struct NotebookInlineNameField: View {
             .task(id: Readiness(isReady: isReady, isEnabled: isEnabled)) {
                 guard isReady, isEnabled, !hasFocused else { return }
                 isFocused = true
-                selection = TextSelection(range: text.startIndex..<text.endIndex)
+                selection = TextSelection(range: keepsExtension
+                    ? NotebookFiles.baseNameRange(in: text) : text.startIndex..<text.endIndex)
             }
             .onChange(of: isFocused) { _, focused in
                 if focused { hasFocused = true }
@@ -1883,7 +1928,7 @@ extension View {
     }
 
     @ViewBuilder
-    fileprivate func notebookSelectNameOnFocus() -> some View {
+    fileprivate func notebookSelectNameOnFocus(keepsExtension: Bool = false) -> some View {
         #if os(iOS)
             onReceive(
                 NotificationCenter.default.publisher(
@@ -1891,7 +1936,16 @@ extension View {
                 )
             ) { notification in
                 guard let field = notification.object as? UITextField else { return }
-                Task { @MainActor in field.selectAll(nil) }
+                Task { @MainActor in
+                    let text = field.text ?? ""
+                    let base = NotebookFiles.baseNameRange(in: text)
+                    guard keepsExtension, base.upperBound != text.endIndex,
+                          let end = field.position(
+                              from: field.beginningOfDocument,
+                              offset: text.utf16.distance(from: text.startIndex, to: base.upperBound))
+                    else { return field.selectAll(nil) }
+                    field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: end)
+                }
             }
         #else
             self

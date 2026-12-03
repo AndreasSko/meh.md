@@ -107,6 +107,14 @@ struct NotebookFolderPage: View {
             scene.openFolderPage(id, fromPage: true)
             return
         }
+        if placement.item.kind == .attachment {
+            scene.perform { [scene] in
+                try await scene.commitInlineNameIfNeeded()
+            } onSuccess: { [scene] in
+                scene.openAttachment(id)
+            }
+            return
+        }
         // As in Files, a pending name is saved first; if that fails, its
         // field stays.
         scene.perform { [scene] in
@@ -466,7 +474,9 @@ private struct NotebookFolderList<Header: View>: View {
                         }
                         #endif
                 }
-                NotebookLibraryFooter(noteCount: noteCount) { _ in }
+                NotebookLibraryFooter(
+                    noteCount: noteCount,
+                    fileCount: children.count { $0.item.kind == .attachment }) { _ in }
                     .listRowInsets(.horizontal, rowInset)
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -611,6 +621,8 @@ private struct NotebookFolderRow: View {
                 if isFolder {
                     NotebookFolderIcon(
                         systemName: scene.replica.defaultNewNoteParentID == id ? "tray" : "folder")
+                } else if placement.item.kind == .attachment {
+                    NotebookFileIcon(name: placement.displayName).foregroundStyle(.secondary)
                 } else {
                     Image(systemName: "doc.text").foregroundStyle(.secondary)
                 }
@@ -618,7 +630,12 @@ private struct NotebookFolderRow: View {
             .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 NotebookFolderItemName(scene: scene, placement: placement, isCompact: isCompact)
-                if !isFolder {
+                if let file = placement.item.attachment {
+                    Text(NotebookFiles.summary(name: placement.displayName, content: file))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else if !isFolder {
                     Text(scene.filePreview(for: id) ?? " ")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -632,18 +649,21 @@ private struct NotebookFolderRow: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
+            } else if placement.item.kind == .attachment {
+                NotebookFileState(scene: scene, id: id)
             }
         }
         .padding(.vertical, isFolder ? 6 : 4)
         .frame(minHeight: 44)
         .foregroundStyle(isPicked ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
         .contentShape(Rectangle())
-        .onAppear { if !isFolder { scene.pageRowAppeared(id) } }
+        .onAppear { if placement.item.kind == .note { scene.pageRowAppeared(id) } }
         .onDisappear { scene.pageRowDisappeared(id) }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(
-            (isFolder ? "notebook-folder-page-folder-" : "notebook-folder-page-note-")
-                + id.uuidString)
+            (isFolder ? "notebook-folder-page-folder-"
+                : placement.item.kind == .attachment ? "notebook-folder-page-file-"
+                : "notebook-folder-page-note-") + id.uuidString)
     }
 }
 
@@ -666,10 +686,17 @@ private struct NotebookFolderItemName: View {
                 .autocorrectionDisabled(placement.item.kind == .folder)
                 .accessibilityIdentifier("notebook-folder-page-name")
         } else {
-            Text(placement.item.kind == .note
-                ? NotebookNoteName.title(from: placement.displayName) : placement.displayName)
-                .font(font)
-                .lineLimit(1)
+            Group {
+                if placement.item.kind == .attachment {
+                    NotebookFileName(name: placement.displayName)
+                } else {
+                    Text(placement.item.kind == .note
+                        ? NotebookNoteName.title(from: placement.displayName)
+                        : placement.displayName)
+                        .lineLimit(1)
+                }
+            }
+            .font(font)
         }
     }
 }
@@ -692,14 +719,17 @@ private struct NotebookFolderCards<Header: View>: View {
 
     private var displayOrder: [UUID] { Self.displayOrder(children) }
 
-    /// Folders show above notes, whatever their order in the folder.
+    /// Folders show above notes, and files below them, whatever their
+    /// order in the folder.
     static func displayOrder(_ children: [NotebookPlacement]) -> [UUID] {
-        (children.filter { $0.item.kind == .folder } + children.filter { $0.item.kind == .note })
-            .map(\.item.id)
+        [NotebookItemKind.folder, .note, .attachment].flatMap { kind in
+            children.filter { $0.item.kind == kind }.map(\.item.id)
+        }
     }
 
     var body: some View {
         let folders = children.filter { $0.item.kind == .folder }
+        let files = children.filter { $0.item.kind == .attachment }
         let notes = children.filter { $0.item.kind == .note }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -741,8 +771,22 @@ private struct NotebookFolderCards<Header: View>: View {
                         .contextMenu { menu(for: note) }
                     }
                 }
-                if !notes.isEmpty {
-                    NotebookLibraryFooter(noteCount: notes.count) { _ in }
+                if !files.isEmpty {
+                    NotebookFlowLayout(spacing: 8) {
+                        ForEach(files, id: \.item.id) { file in
+                            NotebookFolderTile(
+                                scene: scene, placement: file, isCompact: isCompact,
+                                isSelected: selection.contains(file.item.id),
+                                isSelecting: isSelecting
+                            ) { tap(file) }
+                            .contextMenu { menu(for: file) }
+                            .notebookCardDragSource(file.item.id, enabled: scene.editingID == nil)
+                            .notebookCardFrame(file.item.id, in: frames)
+                        }
+                    }
+                }
+                if !notes.isEmpty || !files.isEmpty {
+                    NotebookLibraryFooter(noteCount: notes.count, fileCount: files.count) { _ in }
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -835,15 +879,31 @@ private struct NotebookFolderTile: View {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                 }
-                NotebookFolderIcon(
-                    systemName: scene.replica.defaultNewNoteParentID == id ? "tray" : "folder")
+                if placement.item.kind == .attachment {
+                    NotebookFileIcon(name: placement.displayName).foregroundStyle(.secondary)
+                } else {
+                    NotebookFolderIcon(
+                        systemName: scene.replica.defaultNewNoteParentID == id ? "tray" : "folder")
+                }
                 NotebookFolderItemName(
                     scene: scene, placement: placement, isCompact: isCompact, font: .body)
                     .foregroundStyle(.primary)
+                if placement.item.kind == .attachment {
+                    NotebookFileState(scene: scene, id: id)
+                }
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
-            .background(.background.secondary, in: .rect(cornerRadius: 12))
+            .background {
+                // Files sit on the same paper as note cards; folders keep
+                // their own tile.
+                if placement.item.kind == .attachment {
+                    RoundedRectangle(cornerRadius: 12).fill(NotebookSidebarPalette.recents)
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08))
+                } else {
+                    RoundedRectangle(cornerRadius: 12).fill(.background.secondary)
+                }
+            }
             .overlay {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(Color.accentColor, lineWidth: isSelected ? 2 : 0)
@@ -852,7 +912,8 @@ private struct NotebookFolderTile: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         // Off while renamed; it would replace the name field's own.
         .accessibilityIdentifier(
-            "notebook-folder-page-folder-" + id.uuidString,
+            (placement.item.kind == .attachment
+                ? "notebook-folder-page-file-" : "notebook-folder-page-folder-") + id.uuidString,
             isEnabled: !(isCompact && scene.editingID == id))
     }
 }

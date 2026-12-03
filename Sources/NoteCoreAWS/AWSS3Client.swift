@@ -1,9 +1,11 @@
 import AWSS3
+import AWSSDKHTTPAuth
 import ClientRuntime
 import Foundation
 import NoteCore
 import Smithy
 import SmithyHTTPAPI
+import SmithyHTTPAuthAPI
 import SmithyIdentity
 import SmithyRetries
 import SmithyRetriesAPI
@@ -43,6 +45,9 @@ public struct AWSS3Client: NoteCore.S3Client {
     public static let maxAttempts = 5
 
     let bucket: String
+    private let configuration: S3SyncConfiguration
+    private let credentials: S3Credentials
+    private let session: URLSession
     private let busyReplies = S3BusyReplies()
     private let sdk: Result<AWSS3.S3Client, any Error>
 
@@ -64,6 +69,9 @@ public struct AWSS3Client: NoteCore.S3Client {
         retryBackoff: any RetryBackoffStrategy
     ) {
         bucket = configuration.bucket
+        self.configuration = configuration
+        self.credentials = credentials
+        self.session = session
         let busyReplies = busyReplies
         sdk = Result {
             try configuration.validate()
@@ -158,6 +166,113 @@ public struct AWSS3Client: NoteCore.S3Client {
             nextContinuationToken: output.nextContinuationToken,
             isTruncated: output.isTruncated ?? false
         )
+    }
+
+    /// Files go through URLSession straight from and to disk; the SDK's
+    /// requests hold their whole body in memory. Each request is signed in
+    /// its headers, like the SDK's own, with the file's SHA-256 as the
+    /// payload hash, so the service rejects bytes that changed on the way.
+    /// No address that works without the key ever exists.
+    public func putFile(_ key: String, from file: URL, sha256: String) async throws {
+        let request = try await signedRequest(.put, key: key, payloadSHA256: sha256)
+        let (data, response) = try await session.upload(for: request, fromFile: file)
+        try check(response, data: data)
+    }
+
+    public func getFile(_ key: String, to destination: URL) async throws -> Bool {
+        let request = try await signedRequest(.get, key: key, payloadSHA256: Self.emptySHA256)
+        let (file, response) = try await session.download(for: request)
+        defer { try? FileManager.default.removeItem(at: file) }
+        if (response as? HTTPURLResponse)?.statusCode == 404 { return false }
+        try check(response)
+        try FileManager.default.moveItem(at: file, to: destination)
+        return true
+    }
+
+    private static let emptySHA256 =
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    /// Between packets, not for the whole transfer.
+    private static let transferTimeout: TimeInterval = 120
+
+    /// Where the SDK itself sends a request for this object: its endpoint
+    /// rules pick virtual-hosted or path-style addressing, as for notes.
+    /// Only the address is used; the request is signed below, in headers.
+    private func destination(
+        _ method: HTTPMethodType, key: String
+    ) async throws -> Smithy.URI {
+        let config = try sdk.get().config
+        let resolved = method == .put
+            ? try await PutObjectInput(bucket: bucket, key: key)
+                .presign(config: config, expiration: 60)
+            : try await GetObjectInput(bucket: bucket, key: key)
+                .presign(config: config, expiration: 60)
+        guard let resolved else { throw S3SyncTransportError.invalidResponse }
+        return resolved.destination
+    }
+
+    private func signedRequest(
+        _ method: HTTPMethodType, key: String, payloadSHA256: String
+    ) async throws -> URLRequest {
+        let destination = try await destination(method, key: key)
+        var components = URLComponents()
+        components.scheme = destination.scheme.rawValue
+        components.host = destination.host
+        if let port = destination.port,
+           !(destination.scheme == .https && port == 443),
+           !(destination.scheme == .http && port == 80) {
+            components.port = Int(port)
+        }
+        components.percentEncodedPath = destination.path
+        guard let url = components.url,
+              let hostHeader = S3SyncConfiguration.hostHeader(url) else {
+            throw S3SyncTransportError.invalidResponse
+        }
+        let builder = HTTPRequestBuilder()
+            .withMethod(method)
+            .withProtocol(destination.scheme)
+            .withHost(destination.host)
+            .withPath(destination.path)
+            .withHeader(name: "Host", value: hostHeader)
+        if let port = destination.port { builder.withPort(port) }
+        var properties = Attributes()
+        properties.set(key: SigningPropertyKeys.bidirectionalStreaming, value: false)
+        properties.set(key: SigningPropertyKeys.unsignedBody, value: false)
+        properties.set(key: SigningPropertyKeys.signingName, value: "s3")
+        properties.set(key: SigningPropertyKeys.signingRegion, value: configuration.region)
+        properties.set(key: SigningPropertyKeys.signingAlgorithm, value: .sigv4)
+        properties.set(key: SigningPropertyKeys.signedBodyHeader, value: .contentSha256)
+        // S3 signs paths as sent, without the double encoding other
+        // services use.
+        properties.set(key: SigningPropertyKeys.useDoubleURIEncode, value: false)
+        properties.set(key: SigningPropertyKeys.shouldNormalizeURIPath, value: false)
+        properties.set(key: AttributeKey<String>(name: "SignedBodyValue"), value: payloadSHA256)
+        let signed = try await AWSSigV4Signer().signRequest(
+            requestBuilder: builder,
+            identity: AWSCredentialIdentity(
+                accessKey: credentials.accessKeyID, secret: credentials.secretAccessKey),
+            signingProperties: properties
+        ).build()
+        var request = URLRequest(
+            url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+            timeoutInterval: Self.transferTimeout)
+        request.httpMethod = method.rawValue
+        for header in signed.headers.headers where header.name.lowercased() != "host" {
+            for value in header.value { request.addValue(value, forHTTPHeaderField: header.name) }
+        }
+        return request
+    }
+
+    private func check(_ response: URLResponse, data: Data = Data()) throws {
+        guard let http = response as? HTTPURLResponse else {
+            throw S3SyncTransportError.invalidResponse
+        }
+        if http.statusCode >= 500 || http.statusCode == 429 { busyReplies.increment() }
+        guard (200..<300).contains(http.statusCode) else {
+            let code = String(decoding: data, as: UTF8.self)
+                .components(separatedBy: "<Code>").dropFirst().first?
+                .components(separatedBy: "</Code>").first ?? "HTTP\(http.statusCode)"
+            throw S3SyncTransportError.requestFailed(status: http.statusCode, code: code)
+        }
     }
 
     private func perform<Output>(

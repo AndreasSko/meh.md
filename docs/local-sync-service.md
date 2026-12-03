@@ -69,6 +69,10 @@ The service accepts JSON at these endpoints:
 
 The record and page shapes use Swift's synthesized `Codable` representation.
 Snapshot `data` is Base64, `noteID` is a UUID string, and `heads` is an array.
+- `PUT`, `GET` and `DELETE /v2/attachments?scope=...&id=...` store, read
+  and remove the bytes of one [attachment](attachments.md). The body
+  streams to disk and is renamed into place, up to 4 GiB.
+
 No endpoint accepts a filesystem path or credentials.
 
 ## Verification

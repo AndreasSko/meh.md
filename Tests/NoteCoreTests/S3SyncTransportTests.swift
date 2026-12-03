@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SmithyRetriesAPI
 import TestSupport
@@ -475,6 +476,97 @@ final class S3SyncTransportTests: XCTestCase {
         server.setObject(nil, bucket: "notes", key: format)
         _ = try await transport(server, device: "second").bootstrap(proposing: fixture.catalog)
         XCTAssertNotNil(server.object(bucket: "notes", key: format))
+    }
+
+    /// Older devices stop at the folder's format record before they can
+    /// write beside a catalog that holds files.
+    func testCatalogWithFilesRaisesTheFormatRecordFirst() async throws {
+        let server = FakeS3Server()
+        let document = try NotebookCatalogDocument()
+        let transport = transport(server)
+        _ = try await transport.bootstrap(proposing: SyncRecord(catalog: document.snapshot()))
+        let key = "meh/meh-notebook/format.json"
+        func formatVersion() throws -> Int? {
+            let data = try XCTUnwrap(server.object(bucket: "notes", key: key))
+            return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?[
+                "minimumReaderVersion"] as? Int
+        }
+        XCTAssertEqual(try formatVersion(), 1)
+        try document.add(
+            kind: .attachment, name: "Plan.pdf",
+            attachment: try NotebookAttachmentContent(
+                sha256: String(repeating: "a", count: 64), byteCount: 1))
+        let before = server.requests.count
+        try await transport.publish(SyncRecord(catalog: document.snapshot()))
+        // Version 1 apps answer this record with Update Required.
+        XCTAssertEqual(try formatVersion(), 2)
+        let requests = Array(server.requests.dropFirst(before))
+        let format = try XCTUnwrap(requests.firstIndex {
+            $0.hasPrefix("PUT") && $0.hasSuffix("/meh/meh-notebook/format.json")
+        })
+        let log = try XCTUnwrap(requests.firstIndex {
+            $0.hasPrefix("PUT") && $0.contains("/meh/meh-notebook/log/")
+        })
+        XCTAssertLessThan(format, log, "\(requests)")
+
+        // A notebook that already holds files when it first syncs, too.
+        let other = FakeS3Server()
+        let seeded = self.transport(other)
+        _ = try await seeded.bootstrap(proposing: SyncRecord(catalog: document.snapshot()))
+        let seedRequests = other.requests
+        let seedFormat = try XCTUnwrap(seedRequests.firstIndex {
+            $0.hasPrefix("PUT") && $0.hasSuffix("/meh/meh-notebook/format.json")
+        })
+        let seed = try XCTUnwrap(seedRequests.firstIndex {
+            $0.hasPrefix("PUT") && $0.hasSuffix("/meh/meh-notebook/seed.json")
+        })
+        XCTAssertLessThan(seedFormat, seed, "\(seedRequests)")
+    }
+
+    /// Files stream outside the SDK but go where it would send them: here
+    /// AWS's virtual-hosted bucket address.
+    func testFilesUseTheSDKAddressAndSignedDigest() async throws {
+        // A host of its own: the fake server registers servers by host.
+        let server = FakeS3Server(host: "files.s3.eu-central-1.amazonaws.com")
+        let configuration = S3SyncConfiguration(
+            endpoint: "https://s3.eu-central-1.amazonaws.com", region: "eu-central-1",
+            bucket: "files", prefix: "meh")
+        let client = AWSS3Client(
+            configuration: configuration, credentials: credentials,
+            session: server.session, timeout: 30,
+            maxAttempts: AWSS3Client.maxAttempts, retryBackoff: NoBackoff())
+        let files = try await S3SyncTransport(
+            configuration: configuration, client: client,
+            stateDirectory: temporaryDirectory()
+        ).attachmentTransport()
+        let bytes = Data("fictional ticket".utf8)
+        let source = temporaryDirectory().appending(path: "ticket.pdf")
+        try FileManager.default.createDirectory(
+            at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try bytes.write(to: source)
+        let descriptor = NotebookAttachmentDescriptor(
+            id: UUID(), content: try NotebookAttachmentContent(
+                sha256: SHA256.hash(data: bytes).lowercaseHex, byteCount: Int64(bytes.count)))
+        let notebookID = UUID()
+        try await files.upload(descriptor, notebookID: notebookID, from: source)
+        let put = try XCTUnwrap(server.requests.first {
+            $0.hasPrefix("PUT /meh/meh-notebook/attachments/")
+        }, "\(server.requests)")
+        // The file's digest is the signed payload hash, so the service
+        // rejects changed bytes. It reaches the SDK through an internal
+        // signing property; an SDK update that drops it fails here.
+        let headers = try XCTUnwrap(server.headers(of: put))
+        let header = { (name: String) in
+            headers.first { $0.key.lowercased() == name }?.value
+        }
+        XCTAssertEqual(header("x-amz-content-sha256"), descriptor.content.sha256)
+        XCTAssertTrue(header("authorization")?.contains("x-amz-content-sha256") == true)
+        let received = Recorder<Data>()
+        try await files.download(descriptor, notebookID: notebookID) { url in
+            await received.append(try Data(contentsOf: url))
+        }
+        let items = await received.items
+        XCTAssertEqual(items, [bytes])
     }
 
     func testPlainHTTPIsOnlyAcceptedForLocalAddresses() {
