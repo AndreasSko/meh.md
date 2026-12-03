@@ -1,4 +1,5 @@
 import Automerge
+import CryptoKit
 import Foundation
 
 enum NoteDocumentError: Error, Equatable {
@@ -831,6 +832,146 @@ final class NoteDocument {
         try document.updateText(obj: textObject, value: text)
         try setModifiedAt(modifiedAt)
         document.commitWith(message: changeMessage, timestamp: modificationDate)
+    }
+
+    /// Replaces link destinations in one change. The ranges refer to
+    /// `expectedText`; nothing changes if the note no longer has that text.
+    /// The modification date stays, as the writer didn't edit the note.
+    /// With `recording`, each new destination is also kept as a
+    /// `NotebookLinkRewriteRecord`, for `mergedLinkRewriteRepairs`. Records
+    /// of characters this deletes go: deleted characters stay deleted on
+    /// every device, so they can't take part in a merge again.
+    func applyLinkRewrites(
+        _ rewrites: [NotebookLinkRewrite], expectedText: String,
+        recording: Bool = false, at date: Date = Date()
+    ) throws -> Bool {
+        let current = try text
+        guard !rewrites.isEmpty, current.literallyEquals(expectedText) else { return false }
+        var records = Dictionary(linkRewriteRecords.map { ($0.insertion, $0) }) { first, _ in first }
+        func remove(_ record: NotebookLinkRewriteRecord) throws {
+            guard records.removeValue(forKey: record.insertion) != nil else { return }
+            try document.delete(obj: .ROOT, key: Self.linkRewritePrefix + record.id)
+        }
+        // Back to front, so the ranges before each splice stay valid.
+        for rewrite in rewrites.sorted(by: { $0.range.location > $1.range.location }) {
+            let range = try AutomergeTextIndex.unicodeScalarRange(
+                forUTF16Range: rewrite.range, in: current)
+            if !records.isEmpty {
+                for id in try cursorIDs(from: range.start, count: range.length) {
+                    if let record = records[id] { try remove(record) }
+                }
+            }
+            try document.spliceText(
+                obj: textObject, start: range.start,
+                delete: Int64(range.length), value: rewrite.destination)
+            if recording, !rewrite.destination.isEmpty,
+               let linkStart = try rewrite.linkLocation.map({
+                   try AutomergeTextIndex.unicodeScalarRange(
+                       forUTF16Range: NSRange(location: $0, length: 0), in: current).start
+               }), linkStart < range.start {
+                let anchor = try cursorIDs(from: linkStart, count: 1)[0]
+                // Every record of this link known here came before this
+                // rewrite; only records from other devices' rewrites made at
+                // the same time may join it later.
+                for record in records.values where record.anchor == anchor { try remove(record) }
+                let written = try cursorIDs(
+                    from: range.start, count: UInt64(rewrite.destination.unicodeScalars.count))
+                try putLinkRewriteRecord(NotebookLinkRewriteRecord(
+                    id: UUID().uuidString, target: rewrite.targetID,
+                    to: rewrite.destination, at: date, insertion: written[0],
+                    fingerprint: Self.fingerprint(written),
+                    anchor: anchor))
+            }
+        }
+        document.commitWith(timestamp: date)
+        return true
+    }
+
+    /// One root key per record, so records from two devices never conflict.
+    private static let linkRewritePrefix = "linkRewrite."
+
+    var linkRewriteRecords: [NotebookLinkRewriteRecord] {
+        document.keys(obj: .ROOT).filter { $0.hasPrefix(Self.linkRewritePrefix) }
+            .compactMap { key in
+                guard case .Scalar(.String(let json))? = try? document.get(obj: .ROOT, key: key)
+                else { return nil }
+                return try? JSONDecoder().decode(
+                    NotebookLinkRewriteRecord.self, from: Data(json.utf8))
+            }
+    }
+
+    /// Two devices that rewrite the same link while offline both replace its
+    /// old destination, so after merging, their new destinations sit side by
+    /// side, as in `[[FirstSecond]]`, sometimes with a space one of them
+    /// typed in between. Rewriting a link again deletes its earlier record,
+    /// so two records of the same link mean rewrites from different devices.
+    /// Their texts, still intact and next to each other, are such a merge,
+    /// whether or not the result still reads as a link. Every device keeps
+    /// the highest-ranked rewrite and deletes the others. A device that
+    /// hasn't seen every rewrite yet may keep a lower one for now, but none
+    /// deletes the highest, so all end up with it. Text that upkeep didn't
+    /// write, or that the user changed, is never touched. Returns the UTF-16
+    /// ranges to delete.
+    func mergedLinkRewriteRepairs(in text: String) throws -> [NSRange] {
+        let groups = Dictionary(grouping: linkRewriteRecords, by: \.anchor)
+            .values.filter { $0.count >= 2 }
+        guard !groups.isEmpty else { return [] }
+        let source = text as NSString
+        var repairs: [NSRange] = []
+        for group in groups {
+            var pieces: [(record: NotebookLinkRewriteRecord, range: NSRange)] = []
+            for record in group where !record.to.isEmpty {
+                if let range = try writtenRange(of: record, in: text) { pieces.append((record, range)) }
+            }
+            pieces.sort { $0.range.location < $1.range.location }
+            let adjacent = zip(pieces, pieces.dropFirst()).allSatisfy { before, after in
+                let gap = NSRange(location: NSMaxRange(before.range),
+                                  length: after.range.location - NSMaxRange(before.range))
+                return gap.length >= 0 && source.substring(with: gap)
+                    .allSatisfy { $0 == " " || $0 == "\t" }
+            }
+            guard pieces.count >= 2, adjacent,
+                  Set(pieces.map(\.record.target)).count == 1,
+                  let winner = pieces.max(by: { NotebookLinkRewriteRecord.precedes($0.record, $1.record) })
+            else { continue }
+            repairs += pieces.filter { $0.record.id != winner.record.id }.map(\.range)
+        }
+        return repairs
+    }
+
+    /// Where the record's characters are, if they are all still there.
+    private func writtenRange(of record: NotebookLinkRewriteRecord, in text: String) throws -> NSRange? {
+        let source = text as NSString
+        var searched = NSRange(location: 0, length: source.length)
+        while true {
+            let found = source.range(of: record.to, options: .literal, range: searched)
+            guard found.location != NSNotFound else { return nil }
+            // A match inside a character, such as half of an emoji, isn't one.
+            if let scalars = try? AutomergeTextIndex.unicodeScalarRange(forUTF16Range: found, in: text),
+               try cursorIDs(from: scalars.start, count: 1).first == record.insertion {
+                let ids = try cursorIDs(from: scalars.start, count: scalars.length)
+                return Self.fingerprint(ids) == record.fingerprint ? found : nil
+            }
+            searched = NSRange(location: found.location + 1,
+                               length: source.length - found.location - 1)
+        }
+    }
+
+    private func cursorIDs(from start: UInt64, count: UInt64) throws -> [String] {
+        try (start ..< start + count).map {
+            try document.cursor(obj: textObject, position: $0).description
+        }
+    }
+
+    private static func fingerprint(_ cursorIDs: [String]) -> String {
+        SHA256.hash(data: Data(cursorIDs.joined(separator: ",").utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func putLinkRewriteRecord(_ record: NotebookLinkRewriteRecord) throws {
+        let json = String(decoding: try JSONEncoder().encode(record), as: UTF8.self)
+        try document.put(
+            obj: .ROOT, key: Self.linkRewritePrefix + record.id, value: .String(json))
     }
 
     func snapshot() -> NoteSnapshot {

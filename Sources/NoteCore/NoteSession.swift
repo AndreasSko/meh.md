@@ -267,6 +267,16 @@ public final class NoteSession {
         queueSave()
     }
 
+    /// Link upkeep in an open note. The editor takes it like a remote edit.
+    func updateLinks(_ change: (NoteDocument) throws -> Bool) throws -> Bool {
+        guard isEditingEnabled, let document else { return false }
+        let heads = document.heads
+        guard try change(document), document.heads != heads else { return false }
+        text = try document.text
+        queueSave()
+        return true
+    }
+
     /// The last state of each edit session; a reader loads the states inside
     /// a session on request. Read-only history queries never enter the save
     /// loop or record activity.

@@ -130,6 +130,38 @@ public final class NotebookReplica {
     private var searchBodyGeneration: UInt64 = 0
     @ObservationIgnored private var catalog: NotebookCatalogDocument?
     @ObservationIgnored private var linkLocationHistory: [UUID: [NotebookLinkLocation]] = [:]
+    /// The last round of link upkeep that changed notes or finished a
+    /// request. `linkUpdate(for:)` has the result of each request.
+    public private(set) var linkUpdate: NotebookLinkUpdate?
+    /// Names a move or rename made while it's set, so its caller can find
+    /// the links it updated with `linkUpdate(for:)`.
+    @TaskLocal public static var linkUpdateRequest: UUID?
+    @ObservationIgnored private let linkUpdateStorage: NotebookLinkUpdateStorage
+    @ObservationIgnored private var linkJournal: NotebookLinkUpdateJournal?
+    @ObservationIgnored private var linkUpdateQueue: Set<UUID> = []
+    /// The latest request that moved each note; a rewritten link counts
+    /// for the request that moved its target, or else its source.
+    @ObservationIgnored private var linkMoveRequests: [UUID: UUID] = [:]
+    @ObservationIgnored private var linkUpdateRun: Task<Void, Never>?
+    /// Local moves recorded in the journal, and how many of them the
+    /// catalog has installed. A check marks a note done only if it ran
+    /// against a catalog with every recorded move, and no move came since.
+    @ObservationIgnored private var linkMovesRecorded = 0
+    @ObservationIgnored private var linkMovesInstalled = 0
+    @ObservationIgnored private var linkRetries = 0
+    /// Notes that failed and wait for another try, across rounds.
+    @ObservationIgnored private var linkRetrying: Set<UUID> = []
+    /// What the running round changed so far, per request.
+    @ObservationIgnored private var linkUpdateResults: [UUID: (links: Int, notes: Set<UUID>)] = [:]
+    @ObservationIgnored private var linkUpdateChanged = false
+    /// Links rewritten in an open note that isn't saved yet, with the
+    /// request each counts for, so they still count once a later try
+    /// saves it.
+    @ObservationIgnored private var linkUnsavedRequests: [UUID: [UUID?]] = [:]
+    @ObservationIgnored private var finishedLinkUpdates: [NotebookLinkUpdate] = []
+    /// Built on first use after each catalog change.
+    @ObservationIgnored private var linkLookup:
+        (notes: [UUID: NotebookLinkNote], lookup: NotebookLinkResolver.Lookup)?
     @ObservationIgnored private var latestRecentActivityID: UUID?
     @ObservationIgnored private let storage: NotebookCatalogStorage
     @ObservationIgnored private let importStorage: NotebookImportStorage
@@ -216,6 +248,7 @@ public final class NotebookReplica {
         importStorage = NotebookImportStorage(directory: directory)
         deletionStorage = NotebookDeletionStorage(directory: directory)
         offlineJoinStorage = NotebookOfflineJoinStorage(directory: directory)
+        linkUpdateStorage = NotebookLinkUpdateStorage(directory: directory)
         hasPendingImport = importStorage.hasPendingImport
     }
 
@@ -276,6 +309,9 @@ public final class NotebookReplica {
         hasPendingImport = importStorage.hasPendingImport
         loaded = true
         tryBestEffortDeletionCleanup()
+        if let pending = linkJournal?.pending, !pending.isEmpty {
+            checkLinks(in: pending)
+        }
     }
 
     /// Half-done copies and the clones made for Quick Look and uploads.
@@ -1217,7 +1253,7 @@ public final class NotebookReplica {
     }
 
     public func rename(_ id: UUID, to name: String) async throws {
-        try await withCatalogWrite {
+        let moved = try await withCatalogWrite {
             try self.ensureAlive(id)
             let next = try self.catalog!.fork()
             try next.rename(id, to: name)
@@ -1226,8 +1262,9 @@ public final class NotebookReplica {
             }) {
                 try next.recordRecentActivity(for: id)
             }
-            try await self.persistCatalog(next)
+            return try await self.persistCatalog(next, local: true)
         }
+        updateLinks(after: moved)
     }
 
     public var canPinInRecents: Bool { pinnedRecentCount < 5 }
@@ -1321,12 +1358,13 @@ public final class NotebookReplica {
     }
 
     public func move(_ id: UUID, to parentID: UUID?) async throws {
-        try await withCatalogWrite {
+        let moved = try await withCatalogWrite {
             try self.ensureAlive(id)
             let next = try self.catalog!.fork()
             try next.move(id, to: parentID)
-            try await self.persistCatalog(next)
+            return try await self.persistCatalog(next, local: true)
         }
+        updateLinks(after: moved)
     }
 
     /// Read the durable sibling order without opening editor sessions.
@@ -1470,7 +1508,7 @@ public final class NotebookReplica {
         expecting expectations: [NotebookBrowserPlacementExpectation]? = nil,
         notebookID: UUID? = nil
     ) async throws -> NotebookBrowserUndo? {
-        return try await withCatalogWrite {
+        let (undo, moved) = try await withCatalogWrite {
             guard let catalog = self.catalog else {
                 throw NotebookReplicaError.notJoined
             }
@@ -1479,11 +1517,10 @@ public final class NotebookReplica {
                 ids, to: parentID, before: before,
                 expecting: expectations, notebookID: notebookID)
             let changed = next.heads != catalog.heads
-            if changed {
-                try await self.persistCatalog(next)
-            }
-            return undo
+            return (undo, changed ? try await self.persistCatalog(next, local: true) : [])
         }
+        updateLinks(after: moved)
+        return undo
     }
 
     public func trashItems(_ ids: [UUID]) async throws -> NotebookBrowserUndo {
@@ -1551,7 +1588,7 @@ public final class NotebookReplica {
     public func undoBrowserChange(
         _ receipt: NotebookBrowserUndo
     ) async throws -> NotebookBrowserUndo {
-        let redo = try await withCatalogWrite {
+        let (redo, moved) = try await withCatalogWrite {
             guard let catalog = self.catalog else {
                 throw NotebookReplicaError.notJoined
             }
@@ -1564,9 +1601,9 @@ public final class NotebookReplica {
                 !$0.isInTrash && $0.item.kind == .note
             }.map { $0.item.id })
             try next.clearRecents(for: former.subtracting(now))
-            try await self.persistCatalog(next)
-            return redo
+            return (redo, try await self.persistCatalog(next, local: true))
         }
+        updateLinks(after: moved)
         return redo
     }
 
@@ -1967,7 +2004,23 @@ public final class NotebookReplica {
                             && !$0.item.isPermanentlyDeleted
                     }.map { $0.item.id })
                     try next.clearRecents(for: former.subtracting(now))
-                    try await self.persistCatalog(next)
+                    let history = Dictionary(uniqueKeysWithValues:
+                        self.linkNotes.map { ($0.id, $0.formerLocations) })
+                    let moved = try await self.persistCatalog(next)
+                    // A note whose text arrived first may hold merged
+                    // rewrites, and a note another device moved may hold
+                    // relative links to notes this device moved.
+                    var check = now.subtracting(former)
+                    let inCharge = Set(self.linkJournal.map { Array($0.inCharge.keys) } ?? [])
+                    if !inCharge.isEmpty { check.formUnion(moved) }
+                    // A name another device gave a note this device moved
+                    // may already be in other notes' links.
+                    if self.linkNotes.contains(where: {
+                        inCharge.contains($0.id) && history[$0.id] != $0.formerLocations
+                    }) {
+                        check.formUnion(self.linkNotes.map(\.id))
+                    }
+                    self.checkLinks(in: check)
                 } else {
                     try await self.persistCatalog(incoming)
                 }
@@ -2065,6 +2118,7 @@ public final class NotebookReplica {
                     try session.mergeRemote(record.snapshot)
                     try await session.flush()
                 }
+                checkLinks(in: [id])
                 return
             }
         }
@@ -2077,6 +2131,7 @@ public final class NotebookReplica {
             }
         }
         searchBodyGeneration &+= 1
+        checkLinks(in: [id])
     }
 
     /// Flush editing sessions without starting a network exchange.
@@ -2496,7 +2551,305 @@ public final class NotebookReplica {
         }
     }
 
-    private func persistCatalog(_ next: NotebookCatalogDocument) async throws {
+    // MARK: Link upkeep
+
+    /// After a local move or rename, rewrites the links that reach the moved
+    /// notes only through their former place, in every note, and the links
+    /// inside the moved notes. It runs in the background; `linkUpdate`
+    /// reports the result.
+    private func updateLinks(after moved: Set<UUID>) {
+        guard !moved.isEmpty, let pending = linkJournal?.pending else { return }
+        if let request = Self.linkUpdateRequest {
+            for id in moved { linkMoveRequests[id] = request }
+            if linkUpdateResults[request] == nil { linkUpdateResults[request] = (0, []) }
+        }
+        checkLinks(in: pending)
+    }
+
+    /// The links a move or rename made under `request` updated, once its
+    /// round of upkeep finished.
+    public func linkUpdate(for request: UUID) -> NotebookLinkUpdate? {
+        finishedLinkUpdates.last { $0.request == request }
+    }
+
+    /// Whether a move or rename made under `request` started link upkeep.
+    public func isUpdatingLinks(for request: UUID) -> Bool {
+        linkUpdateResults[request] != nil || linkUpdate(for: request) != nil
+    }
+
+    /// Records a local move before the catalog saves it, so a relaunch
+    /// finishes the upkeep. If the save fails, the recorded places don't
+    /// match the catalog and the entries are dropped.
+    private func recordLocalMoves(
+        _ moved: [(from: NotebookLinkLocation, to: NotebookLinkNote)],
+        checking ids: some Sequence<UUID>, notebookID: UUID
+    ) {
+        var journal = linkJournal?.notebookID == notebookID ? linkJournal!
+            : linkUpdateStorage.load(notebookID: notebookID)
+        for (from, note) in moved {
+            let to = note.location
+            var charge = NotebookLinkCharge(
+                location: to, renamed: from.name != to.name,
+                moved: from.path != to.path || from.rootID != to.rootID
+                    || from.rootPath != to.rootPath)
+            // Changing again what this device changed before adds to it.
+            if let earlier = journal.inCharge[note.id], earlier.location == from {
+                charge.renamed = charge.renamed || earlier.renamed
+                charge.moved = charge.moved || earlier.moved
+            }
+            journal.moving[note.id] = charge
+        }
+        journal.pending.formUnion(ids)
+        linkMovesRecorded += 1
+        linkJournal = journal
+        try? linkUpdateStorage.save(journal)
+    }
+
+    /// The move didn't reach the catalog: this device isn't in charge of
+    /// it, and checks no longer wait for it.
+    private func dropFailedLocalMoves() {
+        linkMovesInstalled = linkMovesRecorded
+        guard linkJournal?.moving.isEmpty == false else { return }
+        linkJournal?.moving = [:]
+        if let linkJournal { try? linkUpdateStorage.save(linkJournal) }
+    }
+
+    /// A note this device moved stops being its job once another device
+    /// moves it, or it leaves the notebook.
+    private func releaseLinksMovedElsewhere(notebookID: UUID) {
+        // Installs hold the catalog write, so every recorded move has been
+        // installed or has failed by now.
+        linkMovesInstalled = linkMovesRecorded
+        if linkJournal?.notebookID != notebookID {
+            linkJournal = linkUpdateStorage.load(notebookID: notebookID)
+        }
+        guard var journal = linkJournal,
+              !journal.inCharge.isEmpty || !journal.moving.isEmpty else { return }
+        let locations = Dictionary(uniqueKeysWithValues: linkNotes.map { ($0.id, $0.location) })
+        var inCharge: [UUID: NotebookLinkCharge] = [:]
+        for id in Set(journal.inCharge.keys).union(journal.moving.keys) {
+            guard let current = locations[id] else { continue }
+            inCharge[id] = journal.moving[id]?.kept(at: current)
+                ?? journal.inCharge[id]?.kept(at: current)
+        }
+        journal.moving = [:]
+        journal.inCharge = inCharge
+        guard journal != linkJournal else { return }
+        linkJournal = journal
+        try? linkUpdateStorage.save(journal)
+    }
+
+    /// Queues notes for link upkeep. Notes received from other devices are
+    /// checked too: for links this device is in charge of, and for the
+    /// leftovers of two devices rewriting the same link.
+    private func checkLinks(in ids: Set<UUID>) {
+        linkUpdateQueue.formUnion(ids)
+        guard linkUpdateRun == nil else { return }
+        // Called inside a catalog write, the upkeep must not inherit it, or
+        // its own writes would fail as nested.
+        linkUpdateRun = Self.$holdsCatalogWrite.withValue(false) {
+            Task { [weak self] in await self?.drainLinkUpdates() }
+        }
+    }
+
+    /// Waits until queued link upkeep has finished.
+    func linkUpdatesFinished() async {
+        while let run = linkUpdateRun { await run.value }
+    }
+
+    private func drainLinkUpdates() async {
+        var processed = 0
+        var failed: Set<UUID> = []
+        while let id = linkUpdateQueue.popFirst() {
+            guard !localEditsSuspended, catalog != nil else {
+                linkUpdateQueue.removeAll()
+                break
+            }
+            do {
+                let (changed, requests) = try await updateLinks(in: id)
+                linkRetrying.remove(id)
+                linkUpdateChanged = linkUpdateChanged || changed
+                for request in requests.compactMap({ $0 }) where linkUpdateResults[request] != nil {
+                    linkUpdateResults[request]!.links += 1
+                    linkUpdateResults[request]!.notes.insert(id)
+                }
+            } catch {
+                // Stays pending, and is tried again below.
+                failed.insert(id)
+                linkRetrying.insert(id)
+                continue
+            }
+            processed += 1
+            if processed.isMultiple(of: 100), let linkJournal {
+                try? linkUpdateStorage.save(linkJournal)
+            }
+        }
+        if let linkJournal { try? linkUpdateStorage.save(linkJournal) }
+        linkUpdateRun = nil
+        // While notes wait for another try, their links may still count,
+        // also when a round for other notes ends meanwhile.
+        if linkRetries >= 5 { linkRetrying.removeAll() }
+        guard linkRetrying.isEmpty else {
+            // Notes rewritten meanwhile sync now; the counts wait.
+            if linkUpdateChanged {
+                linkUpdateChanged = false
+                linkUpdate = NotebookLinkUpdate(request: nil, links: 0, noteIDs: [])
+            }
+            if !linkUpdateQueue.isEmpty { checkLinks(in: []) }
+            // Without new failures, a retry is already on its way.
+            if !failed.isEmpty { retryLinkUpdates(failed) }
+            return
+        }
+        let results = linkUpdateResults.map {
+            NotebookLinkUpdate(request: $0.key, links: $0.value.links, noteIDs: $0.value.notes)
+        }
+        linkUpdateResults.removeAll()
+        finishedLinkUpdates = Array((finishedLinkUpdates + results).suffix(20))
+        if linkUpdateChanged || !results.isEmpty {
+            linkUpdate = results.last ?? NotebookLinkUpdate(request: nil, links: 0, noteIDs: [])
+        }
+        linkUpdateChanged = false
+        if !linkUpdateQueue.isEmpty { checkLinks(in: []) }
+        retryLinkUpdates(failed)
+    }
+
+    /// A note that couldn't be checked, for example while a sync download
+    /// held its file, is tried a few more times, then on the next launch.
+    private func retryLinkUpdates(_ failed: Set<UUID>) {
+        guard !failed.isEmpty else {
+            if linkRetrying.isEmpty { linkRetries = 0 }
+            return
+        }
+        guard linkRetries < 5 else {
+            // Given up until the next launch, which starts with `pending`.
+            linkRetries = 0
+            return
+        }
+        linkRetries += 1
+        let delay = Duration.seconds(1 << linkRetries)
+        Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            self?.checkLinks(in: failed)
+        }
+    }
+
+    private var currentLinkLookup: (notes: [UUID: NotebookLinkNote],
+                                    lookup: NotebookLinkResolver.Lookup) {
+        if let linkLookup { return linkLookup }
+        let notes = linkNotes
+        let result = (Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) }),
+                      NotebookLinkResolver.Lookup(notes: notes))
+        linkLookup = result
+        return result
+    }
+
+    /// The request a link rewritten in `source` to reach `target` counts
+    /// for: the one that moved its target, or else its source, while that
+    /// request's round is still open.
+    private func linkRequest(target: UUID, source: UUID) -> UUID? {
+        [linkMoveRequests[target], linkMoveRequests[source]]
+            .compactMap { $0 }.first { linkUpdateResults[$0] != nil }
+    }
+
+    /// Link upkeep for one note. An open note changes through its session,
+    /// so the editor shows it; any other note changes in its file. A note
+    /// whose text isn't here yet stays pending until it arrives. Returns
+    /// the request each rewritten link counts for.
+    private func updateLinks(in id: UUID) async throws -> (changed: Bool, requests: [UUID?]) {
+        let generation = linkMovesRecorded
+        let settled = linkMovesInstalled == generation
+        func done() {
+            if settled, linkMovesInstalled == generation, linkMovesRecorded == generation {
+                linkJournal?.pending.remove(id)
+            }
+        }
+        guard currentLinkLookup.notes[id] != nil else {
+            done()
+            return (false, [])
+        }
+        if let session = sessions[id] {
+            if let load = sessionLoads[id] { await load.value }
+            guard sessions[id] === session, session.isEditingEnabled else { return (false, []) }
+            // The catalog may have changed while the session loaded.
+            let (notes, lookup) = currentLinkLookup
+            let inCharge = Set(linkJournal.map { Array($0.inCharge.keys) } ?? [])
+            guard notes[id] != nil else {
+                done()
+                return (false, [])
+            }
+            let changed = try session.updateLinks { document in
+                let result = try document.updateLinks(
+                    noteID: id, notes: notes, lookup: lookup, inCharge: inCharge)
+                linkUnsavedRequests[id, default: []] += result.targets.map {
+                    linkRequest(target: $0, source: id)
+                }
+                return result.changed
+            }
+            // Done only once it's saved, also when an earlier try changed
+            // the session but couldn't save it.
+            try await session.flush()
+            let requests = linkUnsavedRequests.removeValue(forKey: id) ?? []
+            done()
+            return (changed || !requests.isEmpty, requests)
+        }
+        let (notes, lookup) = currentLinkLookup
+        let inCharge = Set(linkJournal.map { Array($0.inCharge.keys) } ?? [])
+        // A first look without the write lock; most notes need nothing.
+        guard case .current(let snapshot) = await noteStorage(id).load(),
+              snapshot.noteID == id else { return (false, []) }
+        guard try await Self.updatedLinks(
+            in: snapshot, id: id, notes: notes, lookup: lookup, inCharge: inCharge) != nil
+        else {
+            done()
+            return (false, [])
+        }
+        enum Locked { case opened, checked(changed: Bool, requests: [UUID?]) }
+        let locked: Locked = try await withCatalogWrite {
+            // The note may have opened, changed or gone meanwhile.
+            guard self.sessions[id] == nil else { return .opened }
+            let (notes, lookup) = self.currentLinkLookup
+            let inCharge = Set(self.linkJournal.map { Array($0.inCharge.keys) } ?? [])
+            guard notes[id] != nil else { return .checked(changed: false, requests: []) }
+            // It was readable a moment ago; a failure now is tried again.
+            guard case .current(let snapshot) = await self.noteStorage(id).load(),
+                  snapshot.noteID == id else { throw NotebookReplicaError.noteUnavailable(id) }
+            guard let updated = try await Self.updatedLinks(
+                in: snapshot, id: id, notes: notes, lookup: lookup, inCharge: inCharge)
+            else { return .checked(changed: false, requests: []) }
+            guard try await self.noteStorage(id).merge(updated.snapshot) else {
+                throw NotebookReplicaError.noteUnavailable(id)
+            }
+            self.searchBodyGeneration &+= 1
+            return .checked(changed: true, requests: updated.targets.map {
+                self.linkRequest(target: $0, source: id)
+            })
+        }
+        switch locked {
+        case .opened:
+            // Go through its session instead.
+            linkUpdateQueue.insert(id)
+            return (false, [])
+        case .checked(let changed, let requests):
+            done()
+            return (changed, requests)
+        }
+    }
+
+    @concurrent nonisolated private static func updatedLinks(
+        in snapshot: NoteSnapshot, id: UUID, notes: [UUID: NotebookLinkNote],
+        lookup: NotebookLinkResolver.Lookup, inCharge: Set<UUID>
+    ) async throws -> (snapshot: NoteSnapshot, targets: [UUID])? {
+        let document = try NoteDocument(snapshot: snapshot)
+        let result = try document.updateLinks(
+            noteID: id, notes: notes, lookup: lookup, inCharge: inCharge)
+        return result.changed ? (document.snapshot(), result.targets) : nil
+    }
+
+    /// Returns the notes whose place changed.
+    @discardableResult
+    private func persistCatalog(
+        _ next: NotebookCatalogDocument, local: Bool = false
+    ) async throws -> Set<UUID> {
         try await catalogWriteSuspension?()
         guard !localEditsSuspended else { throw NotebookReplicaError.resetPending }
         let represented = Set(try next.items().map(\.id))
@@ -2516,15 +2869,28 @@ public final class NotebookReplica {
             return previous.location != current.location
         }
         // Keep old locations beside the structural change in the same CRDT
-        // document and durable save. Updating independent body documents here
-        // can duplicate text when two devices rename/move offline.
+        // document and durable save, so old links keep working. Link upkeep
+        // rewrites them in note bodies afterwards.
         try next.recordLinkLocations(changedLocations)
-        try linkLocationFaultInjector?(.beforeCatalogSave)
-        let snapshot = next.snapshot()
-        try await storage.save(snapshot)
-        guard !localEditsSuspended else { throw NotebookReplicaError.resetPending }
-        try install(snapshot, using: next)
+        let recorded = local && !changedLocations.isEmpty
+        if recorded {
+            // Any note may link to a moved one.
+            recordLocalMoves(changedLocations.compactMap { previous in
+                nextLinkNotes[previous.id].map { (previous.location, $0) }
+            }, checking: nextLinkNotes.keys, notebookID: next.notebookID)
+        }
+        do {
+            try linkLocationFaultInjector?(.beforeCatalogSave)
+            let snapshot = next.snapshot()
+            try await storage.save(snapshot)
+            guard !localEditsSuspended else { throw NotebookReplicaError.resetPending }
+            try install(snapshot, using: next)
+        } catch {
+            if recorded { dropFailedLocalMoves() }
+            throw error
+        }
         try linkLocationFaultInjector?(.catalogSaved)
+        return Set(changedLocations.map(\.id))
     }
 
     private func install(_ snapshot: NotebookCatalogSnapshot) throws {
@@ -2548,6 +2914,7 @@ public final class NotebookReplica {
         catalog = document
         catalogSnapshot = snapshot
         linkLocationHistory = try document.historicalLinkLocations()
+        linkLookup = nil
         placements = nextPlacements
         let templateMetadata = try document.templateMetadata()
         let templateProjection = templateMetadata.projection(nextPlacements)
@@ -2571,6 +2938,7 @@ public final class NotebookReplica {
         try updateRecentProjection(from: document, placements: nextPlacements)
         searchBodyGeneration &+= 1
         for id in try deletedIDs { sessions[id]?.markPermanentlyDeleted() }
+        releaseLinksMovedElsewhere(notebookID: document.notebookID)
     }
 
     private var localEditSuspensionError: any Error {
