@@ -46,6 +46,12 @@ final class NotebookSceneState {
     /// Items on their way to Trash. Their rows leave at once, as a swipe
     /// expects, rather than springing back until the move finishes.
     var trashingIDs = Set<UUID>()
+    /// The links a move or rename in this window just updated, shown for a
+    /// few seconds.
+    var linkUpdateNotice: NotebookLinkUpdateNotice?
+    /// The link upkeep this window's moves and renames started, with each
+    /// move's undo, if it was one.
+    @ObservationIgnored var awaitedLinkUpdates: [(request: UUID, receipt: NotebookBrowserUndo?)] = []
     var recentActivityFailureIDs = Set<UUID>()
     var preferredCompactColumn = NavigationSplitViewColumn.sidebar
     /// Mirrors the window's size class for actions; views read their own.
@@ -778,8 +784,11 @@ final class NotebookSceneState {
         browserSelection.noteOpened(id)
     }
 
+    /// `reportsLinkUpdates` shows the links a move or rename in `operation`
+    /// updated; Undo changes them back quietly.
     func perform(
         _ operation: @escaping @MainActor () async throws -> Void,
+        reportsLinkUpdates: Bool = true,
         onSuccess: @escaping @MainActor () -> Void = {},
         onCompletion: @escaping (Bool) -> Void = { _ in }
     ) {
@@ -788,11 +797,16 @@ final class NotebookSceneState {
             return
         }
         busy = true
+        let linkRequest = UUID()
+        let undo = browserUndo
         Task { @MainActor in
             var succeeded = false
             do {
-                try await operation()
+                try await NotebookReplica.$linkUpdateRequest.withValue(linkRequest) {
+                    try await operation()
+                }
                 succeeded = true
+                if reportsLinkUpdates { awaitLinkUpdate(linkRequest, undoBefore: undo) }
             } catch {
                 errorMessage = error.localizedDescription
                 if let editingID {

@@ -433,6 +433,126 @@ final class NotebookLinksUITests: XCTestCase {
         XCTAssertTrue(fileRow("Fictional Unrelated", in: app).exists)
     }
 
+    /// Moving and renaming a note rewrites the links to it, so the
+    /// Markdown works in other apps too. Set TEST_RUNNER_MEH_DEMO_PAUSE=1
+    /// to slow it down for a screen recording.
+    func testMovingAndRenamingANoteUpdatesLinks() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = makeApp(mode: "source")
+        app.launch()
+
+        createNote(in: app, title: "Fictional Project", body: "# Plan")
+        createNote(
+            in: app, title: "Fictional Meeting",
+            body: "See [the project](./Fictional%20Project.md) and [[Fictional Project]].")
+        let editor = app.textViews["markdown-editor"]
+        demoPause()
+        activate(app.buttons["notebook-note-actions"])
+        activate(app.buttons["notebook-show-in-files"])
+
+        let menu = app.buttons["notebook-app-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        activate(menu)
+        activate(app.buttons["New Folder"])
+        let folderName = app.textFields["Name"]
+        XCTAssertTrue(folderName.waitForExistence(timeout: 5))
+        demoType("Archive\n", into: folderName)
+        XCTAssertTrue(fileRow("Archive", in: app).waitForExistence(timeout: 5))
+
+        // A move rewrites the path; the wiki link finds the note by name.
+        moveFileRow("Fictional Project", toFolderNamed: "Archive", in: app)
+        let bar = app.descendants(matching: .any)["notebook-link-update-bar"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Updated 1 link"].exists)
+        XCTAssertTrue(app.buttons["notebook-link-update-bar-action"].exists)
+        demoPause()
+        activate(fileRow("Fictional Meeting", in: app))
+        XCTAssertTrue(waitForValue(of: editor, containing:
+            "[the project](./Archive/Fictional%20Project.md) and [[Fictional Project]]."),
+            "note was: \(editor.value as? String ?? "<unavailable>")")
+        demoPause()
+
+        // A rename rewrites both. Labels stay as written.
+        activate(app.buttons["notebook-note-actions"])
+        activate(app.buttons["notebook-show-in-files"])
+        let project = fileRow("Fictional Project", in: app)
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        app.chooseRowAction("Rename…", on: project)
+        let name = app.textFields["notebook-inline-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,
+                             count: (name.value as? String ?? "").count + 4))
+        demoType("Fictional Plan\n", into: name)
+        XCTAssertTrue(app.staticTexts["Updated 2 links"].waitForExistence(timeout: 10))
+        demoPause()
+        activate(fileRow("Fictional Meeting", in: app))
+        XCTAssertTrue(waitForValue(of: editor, containing:
+            "[the project](./Archive/Fictional%20Plan.md) and [[Fictional Plan]]."),
+            "note was: \(editor.value as? String ?? "<unavailable>")")
+        demoPause()
+
+        // Undo puts the note back, and its links with it.
+        activate(app.buttons["notebook-note-actions"])
+        activate(app.buttons["notebook-show-in-files"])
+        moveFileRow("Fictional Plan", toFolderNamed: nil, in: app)
+        XCTAssertTrue(app.staticTexts["Updated 1 link"].waitForExistence(timeout: 10))
+        demoPause()
+        activate(app.buttons["notebook-link-update-bar-action"])
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        activate(fileRow("Fictional Meeting", in: app))
+        XCTAssertTrue(waitForValue(of: editor, containing:
+            "[the project](./Archive/Fictional%20Plan.md)"),
+            "note was: \(editor.value as? String ?? "<unavailable>")")
+        demoPause()
+    }
+
+    /// Moves a note with the Move sheet: into a folder found by search, or
+    /// one level up for `nil`.
+    private func moveFileRow(
+        _ title: String, toFolderNamed folder: String?, in app: XCUIApplication
+    ) {
+        let row = fileRow(title, in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        app.chooseRowAction("Move…", on: row)
+        let confirm = app.buttons["notebook-confirm-move"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        if let folder {
+            let search = app.searchFields.matching(NSPredicate(
+                format: "placeholderValue == %@ OR label == %@", "Find a folder", "Find a folder"
+            )).firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            activate(search)
+            demoType(folder, into: search)
+            let result = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@", "notebook-move-search-result-"
+            )).firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 5))
+            activate(result)
+        } else {
+            activate(app.buttons["notebook-move-up"])
+        }
+        demoPause(0.6)
+        activate(confirm)
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
+    }
+
+    /// Types slowly for a recording, so the change is easy to follow.
+    private func demoType(_ text: String, into element: XCUIElement) {
+        guard ProcessInfo.processInfo.environment["MEH_DEMO_PAUSE"] == "1" else {
+            return element.typeText(text)
+        }
+        for character in text {
+            element.typeText(String(character))
+            Thread.sleep(forTimeInterval: 0.08)
+        }
+    }
+
+    private func demoPause(_ seconds: Double = 1.5) {
+        guard ProcessInfo.processInfo.environment["MEH_DEMO_PAUSE"] == "1" else { return }
+        Thread.sleep(forTimeInterval: seconds)
+    }
+
     func testCompactInlineRenameResetsLinkedNoteBackRoute() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         continueAfterFailure = false
@@ -489,13 +609,13 @@ final class NotebookLinksUITests: XCTestCase {
     }
 #endif
 
-    private func makeApp() -> XCUIApplication {
+    private func makeApp(mode: String = "livePreview") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW"] = "1"
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW_RUN"] =
             "links-\(UUID().uuidString)"
         app.launchEnvironment["MEH_SYNC_AUTOMATIC"] = "0"
-        app.launchArguments += ["-editor.mode", "livePreview"]
+        app.launchArguments += ["-editor.mode", mode]
         return app
     }
 
