@@ -6,10 +6,26 @@ import AppKit
 import UIKit
 #endif
 
+/// Uses the system glass button, whose glass fills the button's frame at
+/// rest, so the progress ring can trace it. The toolbar's shared glass sizes
+/// itself around the label and can't be read. Hide it with
+/// `.sharedBackgroundVisibility(.hidden)` where this is placed.
 struct NotebookSyncButton: View {
     let workspace: NotebookWorkspace
     @Binding var showingDetails: Bool
     var openSettings: (() -> Void)? = nil
+
+    /// With the glass style's own padding, the capsule comes out the size
+    /// the toolbar used to give this button: 53 × 44 pt on iOS, 45 × 36 pt
+    /// on Mac. Measured, as the style's padding isn't exposed; on Mac it is
+    /// wider than the icon, which still draws in full.
+    static let labelSize: CGSize = {
+        #if os(macOS)
+        CGSize(width: 9, height: 16)
+        #else
+        CGSize(width: 28, height: 30)
+        #endif
+    }()
 
     var body: some View {
         // The native presenter belongs to the button. Its label and progress
@@ -21,7 +37,8 @@ struct NotebookSyncButton: View {
         } label: {
             NotebookSyncButtonLabel(workspace: workspace)
         }
-        .buttonBorderShape(.circle)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
         .overlay {
             NotebookSyncButtonProgress(workspace: workspace)
         }
@@ -56,9 +73,11 @@ private struct NotebookSyncButtonLabel: View {
             Image(systemName: presentation.activity.fraction != nil
                   ? (usesS3 ? "externaldrive" : "icloud")
                   : presentation.indicator.symbol(usesS3: usesS3))
+                // The size toolbar items give their symbols.
+                .imageScale(.large)
                 .foregroundStyle(presentation.indicatorColor)
-                .frame(width: 32, height: 32)
-                .contentShape(Rectangle())
+                .frame(width: NotebookSyncButton.labelSize.width,
+                       height: NotebookSyncButton.labelSize.height)
                 .help(String(localized: presentation.title))
                 .accessibilityValue(presentation.accessibilityValue)
                 .accessibilityHint(presentation.showsActivity ? "Show current sync activity" : "Sync now and show status")
@@ -509,18 +528,46 @@ private struct NotebookSyncRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Circle()
+        // Inset just inside the glass rim, which draws its own highlight.
+        NotebookSyncRingShape()
+            .inset(by: 2.5)
             .trim(from: 0, to: max(0.01, fraction))
             .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
-            .rotationEffect(.degrees(-90))
-            #if os(iOS)
-            .padding(-4)
-            #else
-            .padding(1)
-            #endif
             .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: fraction)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+/// The button's capsule, traced clockwise from the top centre so a trimmed
+/// ring starts at twelve o'clock. `Capsule` starts elsewhere, and rotating a
+/// capsule that isn't round would tilt it.
+private nonisolated struct NotebookSyncRingShape: InsettableShape {
+    var insetAmount: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let rect = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        let radius = min(rect.width, rect.height) / 2
+        // Centres of the rounded corners, clockwise from the top right.
+        let minX = rect.minX + radius, maxX = rect.maxX - radius
+        let minY = rect.minY + radius, maxY = rect.maxY - radius
+        let corners = [CGPoint(x: maxX, y: minY), CGPoint(x: maxX, y: maxY),
+                       CGPoint(x: minX, y: maxY), CGPoint(x: minX, y: minY)]
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        for (index, centre) in corners.enumerated() {
+            let start = Double(index) * 90 - 90
+            path.addArc(center: centre, radius: radius, startAngle: .degrees(start),
+                        endAngle: .degrees(start + 90), clockwise: false)
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    func inset(by amount: CGFloat) -> Self {
+        var shape = self
+        shape.insetAmount += amount
+        return shape
     }
 }
 
