@@ -50,8 +50,10 @@ native row selection tracks the destination unless a batch selection is active.
 
 Moving or renaming a note updates the links to it in other notes, and the
 relative links inside the moved notes, so the Markdown works in other apps
-too. Link labels stay as written. A wiki link by name, like `[[Project]]`,
-already finds a note wherever it is, so only a rename changes it. A message
+too. Moving or renaming a file updates the links and embeds that reach it
+the same way. Link labels stay as written. A wiki link by name, like
+`[[Project]]`, already finds a note wherever it is, so only a rename
+changes it. A message
 says how many links changed; for a move it offers Undo, which puts the
 notes and their links back.
 
@@ -104,9 +106,13 @@ and bypasses CloudKit. Normal iCloud Dev launches keep their usual cloud mode.
   styled during typing, but are excluded from semantic resolution.
 - `NotebookLinkResolver` combines source location with catalog paths and
   stable note IDs. It reports resolved, ambiguous, missing, external, and
-  unsupported destinations. Unknown attachment types and embeds cannot create
-  a Markdown note accidentally. Backlink indexing and export reuse normalized
-  path/suffix lookups rather than scanning all notes for every occurrence.
+  unsupported destinations. Links also reach the notebook's files: a
+  Markdown path with another extension reaches only files, a path without
+  one prefers a note, and embeds reach only files. See
+  [attachments](attachments.md#files-in-notes). Unknown types and embeds
+  cannot create a Markdown note accidentally. Backlink indexing and export
+  reuse normalized path/suffix lookups rather than scanning all notes for
+  every occurrence.
   Wikilinks resolve colon-containing note names before considering supported
   external URLs; explicit Markdown URLs retain their external meaning.
 - `NotebookLinkIndex` derives incoming links from locally readable text.
