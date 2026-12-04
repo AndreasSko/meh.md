@@ -154,6 +154,7 @@ struct EditorWritingControls: View {
             commandButton("Bold", systemImage: "bold", command: .bold)
             commandButton("Italic", systemImage: "italic", command: .italic)
             commandButton("Link", systemImage: "link", command: .link)
+            commandButton("Include File", systemImage: "paperclip", command: .includeFile)
             Button("Heading") { headingPickerPresented = true }
                 .disabled(!navigation.headingCommands.isEnabled)
                 .accessibilityIdentifier("editor-command-heading")
@@ -506,6 +507,7 @@ private extension MarkdownEditingCommand {
         case .heading5: "editor-command-heading-5"
         case .heading6: "editor-command-heading-6"
         case .link: "editor-command-link"
+        case .includeFile: "editor-command-include-file"
         case .inlineCode: "editor-command-inline-code"
         case .codeBlock: "editor-command-code-block"
         case .taskList: "editor-command-task-list"
@@ -1009,6 +1011,8 @@ private struct KeyboardCommandDefinition: Identifiable {
         .init(id: "strikethrough", title: "Strikethrough",
               image: "strikethrough", command: .strikethrough),
         .init(id: "link", title: "Link", image: "link", command: .link),
+        .init(id: "includeFile", title: "Include File", image: "paperclip",
+              command: .includeFile),
         .init(id: "inlineCode", title: "Inline Code",
               image: "chevron.left.forwardslash.chevron.right",
               command: .inlineCode),
@@ -1651,7 +1655,14 @@ private struct KeyboardToolbarCollection: UIViewRepresentable {
             for id in saved where ids.contains(id) && !retained.contains(id) {
                 retained.append(id)
             }
-            let order = retained + ids.filter { !retained.contains($0) }
+            // A command added in an update goes next to its neighbor in
+            // the default order, not to the end.
+            var order = retained
+            for (index, id) in ids.enumerated() where !order.contains(id) {
+                let previous = ids[..<index].last { order.contains($0) }
+                let position = previous.flatMap { order.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+                order.insert(id, at: position)
+            }
             return order.compactMap { id in
                 KeyboardCommandDefinition.all.first { $0.id == id }
             }

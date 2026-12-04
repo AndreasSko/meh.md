@@ -295,6 +295,7 @@ struct NotebookDetail: View {
                         }
                     },
                     isRecent: !isHeading && completion.searchText.isEmpty,
+                    isEmbed: completion.isEmbed,
                     dismiss: {
                         scene.dismissEditorCompletion()
                         scene.editorNavigation.hasLinkCompletion = false

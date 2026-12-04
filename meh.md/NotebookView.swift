@@ -538,7 +538,12 @@ private struct NotebookScenePresentation: ViewModifier {
                 select: { scene.insertPickedLink(to: $0, request: request) },
                 insertURL: { scene.insertPickedURL($0, request: request) })
         }
-        .confirmationDialog("Choose linked note", isPresented: Binding(
+        .sheet(item: $scene.fileInsertion, onDismiss: scene.linkInsertionDismissed) { request in
+            NotebookFilePicker(state: scene.links, replica: scene.replica,
+                select: { scene.insertPickedFile($0, request: request) })
+        }
+        .confirmationDialog(scene.linkChoices.allSatisfy(\.isFile)
+                            ? "Choose linked file" : "Choose linked note", isPresented: Binding(
             get: { !scene.linkChoices.isEmpty },
             set: { if !$0 { scene.linkChoices = [] } }
         ), titleVisibility: .visible) {
