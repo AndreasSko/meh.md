@@ -9,7 +9,8 @@ public enum NotebookMarkdownExport {
     public static func makeWrapper(
         placements: [NotebookPlacement], notes: [NoteSnapshot],
         selectedIDs: Set<UUID>, originalLinkNotes: [NotebookLinkNote]? = nil,
-        preserveSource: Bool = false
+        preserveSource: Bool = false,
+        sealedNotes: [UUID: Data] = [:]
     ) throws -> FileWrapper {
         let active = placements.filter { !$0.isInTrash }
         var children = Dictionary(grouping: active, by: \.parentID)
@@ -53,6 +54,15 @@ public enum NotebookMarkdownExport {
                 if placement.item.kind == .folder {
                     wrapper = try build(id, inherited: selected)
                     guard selected || !(wrapper.fileWrappers ?? [:]).isEmpty else { continue }
+                } else if let sealed = sealedNotes[id] {
+                    // An encrypted note stays encrypted: one file a later
+                    // import opens with its password.
+                    guard selected else { continue }
+                    wrapper = FileWrapper(regularFileWithContents: sealed)
+                    for suffix in [".md", ".markdown"] where name.lowercased().hasSuffix(suffix) {
+                        name.removeLast(suffix.count)
+                    }
+                    name += "." + NotebookEncryptedBackup.fileExtension
                 } else {
                     guard selected else { continue }
                     guard let matches = snapshots[id], matches.count == 1 else {

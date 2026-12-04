@@ -8,6 +8,7 @@ struct NotebookSearchResults: View {
     let query: String
     let isPreparing: Bool
     let unavailableCount: Int
+    var lockedCount = 0
     let error: String?
     @Binding var selection: UUID?
     let open: (NotebookSearchResult) -> Void
@@ -64,6 +65,10 @@ struct NotebookSearchResults: View {
         .safeAreaInset(edge: .bottom) {
             if unavailableCount > 0 {
                 Text("Some notes aren’t available locally. Results may be incomplete.")
+                    .font(.footnote).foregroundStyle(.secondary).padding()
+            } else if lockedCount > 0, !query.isEmpty {
+                Label("Locked notes are searched by name only. Unlock them to search their text too.",
+                      systemImage: "lock")
                     .font(.footnote).foregroundStyle(.secondary).padding()
             }
         }

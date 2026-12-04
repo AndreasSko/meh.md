@@ -149,6 +149,8 @@ private struct NotebookNavigationContainer: View {
                 if !isCompact { NotebookTrashUndoBar(scene: scene) }
                 // A title rename on iPhone happens on the note's page.
                 if !showsFilesColumn { NotebookLinkUpdateBar(scene: scene) }
+                // Encrypting happens with the note open, also on iPhone.
+                NotebookEncryptionUndoBar(scene: scene)
             }
         }
         // Over the whole window, sidebar and bars included, so the island can
@@ -202,7 +204,10 @@ private struct NotebookLinkScreen: View {
         // Without a selection the root shows the empty detail instead.
         let showsLiveEditor = (isRoot && scene.selectedID == nil)
             || (scene.activeLinkRouteID == route?.id && route?.noteID == scene.selectedID)
-        let showsHistory = showsLiveEditor && scene.historyBrowser != nil
+        // History and a locked note use SwiftUI headings, which must stay
+        // below the status and navigation bars.
+        let showsHistory = showsLiveEditor
+            && (scene.historyBrowser != nil || scene.session?.isLocked == true)
         let showsBottomBar = showsLiveEditor
             && (scene.visibleSnippetReturn != nil || scene.selectedPlacement?.isInTrash == true)
         let isRestoring = scene.session?.isEditingEnabled == true
@@ -399,7 +404,11 @@ private struct NotebookMenuNavigation: ViewModifier {
         }
         #endif
         .focusedSceneValue(\.notebookMenu, menu)
-        .onChange(of: scene.menuAvailable, initial: true) { _, available in
+        // Behind the app lock, the notebook's commands are off too.
+        .onChange(
+            of: scene.menuAvailable && scene.workspace?.encryption.isAppLocked != true,
+            initial: true
+        ) { _, available in
             menu.isAvailable = available
         }
         #if os(macOS)
@@ -425,12 +434,17 @@ private struct NotebookMenuNavigation: ViewModifier {
             openWindow(id: "notebook", value: NotebookWindowValue())
         }
         #endif
+        .onChange(of: scene.replica.unlockedPasswordIDs.isEmpty, initial: true) { _, empty in
+            menu.canLock = !empty
+        }
+        .onChange(of: menu.lockRequest) { _, _ in scene.lockNow() }
         .onChange(of: menu.importRequest) { _, _ in
             guard scene.menuAvailable else { return }
             scene.requestImport()
         }
         .onChange(of: menu.exportRequest) { _, _ in
-            guard scene.menuAvailable, !scene.isLibraryEmpty else { return }
+            guard scene.menuAvailable, !scene.isLibraryEmpty,
+                  scene.workspace?.encryption.isAppLocked != true else { return }
             scene.showingExport = true
         }
         #if os(macOS)
@@ -522,6 +536,10 @@ private struct NotebookScenePresentation: ViewModifier {
             ),
             onDismiss: scene.presentSharedImport
         ) { moveSheet }
+        .sheet(item: $scene.encryptRequest) { request in
+            NotebookEncryptSheet(scene: scene, request: request)
+        }
+        .notebookPasswordPrompts(scene.passwords)
         .sheet(isPresented: $scene.showingBacklinks, onDismiss: {
             scene.backlinkDeparture = nil
         }) {

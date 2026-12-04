@@ -478,6 +478,70 @@ final class S3SyncTransportTests: XCTestCase {
         XCTAssertNotNil(server.object(bucket: "notes", key: format))
     }
 
+    /// An older app skips a whole log entry it can't decode. A catalog never
+    /// shares one with sealed notes, so its format still reaches that app.
+    func testSealedNotesGetTheirOwnLogEntry() async throws {
+        let server = FakeS3Server()
+        let fixture = try Fixture()
+        let transport = transport(server)
+        _ = try await transport.bootstrap(proposing: fixture.catalog)
+        let body = try NoteDocument(text: "fictional sealed text\n")
+        let sealed = try SealedNote.seal(
+            body.snapshot(), generation: UUID(), key: SymmetricKey(size: .bits256))
+        let notebookID = try XCTUnwrap(fixture.catalog.notebookID)
+        let result = try await transport.publishBatch([
+            SyncRecord(sealed: sealed, notebookID: notebookID), fixture.notes[0],
+        ])
+        XCTAssertNil(result.error)
+        var kinds: [Set<String>] = []
+        for key in server.keys(bucket: "notes", prefix: "meh/meh-notebook/log/") {
+            let data = try XCTUnwrap(server.object(bucket: "notes", key: key))
+            let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let records = try XCTUnwrap(manifest["records"] as? [[String: Any]])
+            kinds.append(Set(records.compactMap { $0["kind"] as? String }))
+        }
+        XCTAssertTrue(kinds.contains(["encryptedNote"]), "\(kinds)")
+        XCTAssertFalse(
+            kinds.contains { $0.contains("encryptedNote") && $0.count > 1 }, "\(kinds)")
+    }
+
+    /// Another device raising the record less at the same moment can lower
+    /// it; the next publish that needs more writes it again.
+    func testAFormatRecordLoweredByAnotherDeviceIsRaisedAgain() async throws {
+        let server = FakeS3Server()
+        let document = try NotebookCatalogDocument()
+        let transport = transport(server)
+        _ = try await transport.bootstrap(proposing: SyncRecord(catalog: document.snapshot()))
+        try document.add(
+            kind: .attachment, name: "Plan.pdf",
+            attachment: try NotebookAttachmentContent(
+                sha256: String(repeating: "a", count: 64), byteCount: 1))
+        try await transport.publish(SyncRecord(catalog: document.snapshot()))
+        let key = "meh/meh-notebook/format.json"
+        server.setObject(
+            Data(#"{"minimumReaderVersion":1,"minimumWriterVersion":1}"#.utf8),
+            bucket: "notes", key: key)
+        try document.add(kind: .note, name: "Later.md")
+        try await transport.publish(SyncRecord(catalog: document.snapshot()))
+        let data = try XCTUnwrap(server.object(bucket: "notes", key: key))
+        let stored = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?[
+            "minimumReaderVersion"] as? Int
+        XCTAssertEqual(stored, 2)
+
+        // An older device writes its lower format while the log entry is
+        // stored, after the check before it.
+        server.storeOnNextPut(
+            under: "meh/meh-notebook/log/",
+            Data(#"{"minimumReaderVersion":1,"minimumWriterVersion":1}"#.utf8),
+            bucket: "notes", key: key)
+        try document.add(kind: .note, name: "Later still.md")
+        try await transport.publish(SyncRecord(catalog: document.snapshot()))
+        let raced = try XCTUnwrap(server.object(bucket: "notes", key: key))
+        XCTAssertEqual(
+            (try JSONSerialization.jsonObject(with: raced) as? [String: Any])?[
+                "minimumReaderVersion"] as? Int, 2)
+    }
+
     /// Older devices stop at the folder's format record before they can
     /// write beside a catalog that holds files.
     func testCatalogWithFilesRaisesTheFormatRecordFirst() async throws {

@@ -246,9 +246,11 @@ final class NotebookCatalogDocument {
     private static func validatedRoot(
         of document: Document
     ) throws -> (notebookID: UUID, items: ObjId) {
+        // Two devices can raise the version at once; every value counts.
         let versions = try document.getAll(obj: .ROOT, key: "schemaVersion")
-        guard !versions.isEmpty, versions.allSatisfy({
-            $0 == .Scalar(.Uint(1)) || $0 == .Scalar(.Uint(2))
+        guard !versions.isEmpty, versions.allSatisfy({ value in
+            guard case .Scalar(.Uint(let version)) = value else { return false }
+            return (1...NotebookSyncFormat.supportedVersion).contains(version)
         }) else {
             throw NotebookCatalogError.unsupportedSchemaVersion
         }
@@ -273,6 +275,7 @@ final class NotebookCatalogDocument {
         _ = try templateMetadata()
         _ = try snippetMetadata()
         _ = try timeCalculatorNoteIDs()
+        _ = try encryptionMetadata()
     }
 
     /// A fork owns a distinct Automerge document but initially has the same
@@ -493,6 +496,198 @@ final class NotebookCatalogDocument {
         }) else { throw NotebookCatalogError.itemNotFound }
         try document.put(obj: .ROOT, key: "textRuleNote.\(ruleID.uuidString).\(noteID.uuidString)",
                          value: .Boolean(enabled))
+    }
+
+    /// Passwords, note keys, generations and encrypted folders, each in
+    /// flat registers holding JSON. Passwords and key records are written
+    /// once and never edited. A note's current generation can hold several
+    /// values when two devices changed it at once; all of them stay readable.
+    func encryptionMetadata() throws -> NotebookEncryptionMetadata {
+        var result = NotebookEncryptionMetadata()
+        let decoder = JSONDecoder()
+        func values<T: Decodable>(_ type: T.Type, _ key: String) throws -> (winner: T, all: [T]) {
+            let all = try document.getAll(obj: .ROOT, key: key).map { value -> T in
+                guard case .Scalar(.String(let json)) = value,
+                      let decoded = try? decoder.decode(T.self, from: Data(json.utf8))
+                else { throw NotebookCatalogError.invalidDocument }
+                return decoded
+            }
+            guard case .Scalar(.String(let json)) = try document.get(obj: .ROOT, key: key),
+                  let winner = try? decoder.decode(T.self, from: Data(json.utf8)) else {
+                throw NotebookCatalogError.invalidDocument
+            }
+            return (winner, all)
+        }
+        func uuid(_ part: Substring) throws -> UUID {
+            guard let id = UUID(uuidString: String(part)), id.uuidString == part else {
+                throw NotebookCatalogError.invalidDocument
+            }
+            return id
+        }
+        for key in document.keys(obj: .ROOT) where key.hasPrefix("encryption.") {
+            let parts = key.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count >= 3, !parts.contains(where: \.isEmpty) else {
+                throw NotebookCatalogError.invalidDocument
+            }
+            switch (parts.count, parts[1]) {
+            case (3, "password"):
+                let id = try uuid(parts[2])
+                let (winner, all) = try values(NotePassword.self, key)
+                guard winner.id == id, all.allSatisfy({ $0 == winner }) else {
+                    throw NotebookCatalogError.invalidDocument
+                }
+                result.passwords[id] = winner
+            case (3, "note"):
+                let id = try uuid(parts[2])
+                let (winner, all) = try values(NoteGenerationIntent.self, key)
+                var generations = [winner.generation]
+                for intent in all where !generations.contains(intent.generation) {
+                    generations.append(intent.generation)
+                }
+                result.currentGenerations[id] = generations
+            case (5, "key"):
+                let id = try uuid(parts[2])
+                let generation = try uuid(parts[3])
+                let (winner, all) = try values(NoteKeyRecord.self, key)
+                guard all.allSatisfy({ $0 == winner }), winner.generation == generation,
+                      (parts[4] == "open") == winner.isOpen,
+                      winner.passwordID.map({ $0.uuidString == parts[4] }) ?? true else {
+                    throw NotebookCatalogError.invalidDocument
+                }
+                result.keys[id, default: [:]][generation, default: []].append(winner)
+            case (4, "retired"):
+                let id = try uuid(parts[2])
+                guard try document.getAll(obj: .ROOT, key: key)
+                    .allSatisfy({ $0 == .Scalar(.Boolean(true)) }) else {
+                    throw NotebookCatalogError.invalidDocument
+                }
+                result.retired[id, default: []].insert(
+                    parts[3] == "plain" ? nil : try uuid(parts[3]))
+            case (3, "folder"):
+                let id = try uuid(parts[2])
+                let (winner, _) = try values(EncryptedFolder.self, key)
+                result.folders[id] = winner.passwordID
+            default:
+                throw NotebookCatalogError.invalidDocument
+            }
+        }
+        if let value = try document.get(obj: .ROOT, key: Self.encryptionLabsKey) {
+            guard case .Scalar(.Boolean(let enabled)) = value else {
+                throw NotebookCatalogError.invalidDocument
+            }
+            result.labsEnabled = enabled
+        }
+        // Every current generation needs a key record, and a protected one
+        // its password.
+        for (id, generations) in result.currentGenerations {
+            for generation in generations {
+                guard let records = result.keys[id]?[generation], !records.isEmpty,
+                      records.allSatisfy({ $0.passwordID.map { result.passwords[$0] != nil } ?? true })
+                else { throw NotebookCatalogError.invalidDocument }
+            }
+        }
+        guard result.folders.values.allSatisfy({ result.passwords[$0] != nil }) else {
+            throw NotebookCatalogError.invalidDocument
+        }
+        return result
+    }
+
+    #if DEBUG
+    /// Writes a raw root register, for tests of damaged catalogs.
+    func putRootForTesting(_ key: String, _ value: ScalarValue) throws {
+        try document.put(obj: .ROOT, key: key, value: value)
+    }
+    #endif
+
+    static let encryptionLabsKey = "labs.encryption"
+
+    func setEncryptionLabs(_ enabled: Bool) throws {
+        try document.put(obj: .ROOT, key: Self.encryptionLabsKey, value: .Boolean(enabled))
+    }
+
+    func addPassword(_ password: NotePassword) throws {
+        let key = "encryption.password.\(password.id.uuidString)"
+        guard try document.get(obj: .ROOT, key: key) == nil else { return }
+        try raiseSchemaForEncryption()
+        try document.put(obj: .ROOT, key: key, value: .String(Self.json(password)))
+    }
+
+    /// Adds a key record. Records are never edited, so an existing one is
+    /// left as it is.
+    func addKey(_ record: NoteKeyRecord, for id: UUID) throws {
+        let key = "encryption.key.\(id.uuidString).\(record.generation.uuidString)."
+            + (record.passwordID?.uuidString ?? "open")
+        guard try document.get(obj: .ROOT, key: key) == nil else { return }
+        if let password = record.passwordID,
+           try encryptionMetadata().passwords[password] == nil {
+            throw NotebookCatalogError.invalidDocument
+        }
+        try raiseSchemaForEncryption()
+        try document.put(obj: .ROOT, key: key, value: .String(Self.json(record)))
+    }
+
+    /// Makes a generation the note's current one. Its key record must exist.
+    func setCurrentGeneration(_ generation: UUID, for id: UUID) throws {
+        guard try placements().contains(where: {
+            $0.item.id == id && $0.item.kind == .note && !$0.item.isPermanentlyDeleted
+        }) else { throw NotebookCatalogError.itemNotFound }
+        guard try encryptionMetadata().keys[id]?[generation]?.isEmpty == false else {
+            throw NotebookCatalogError.invalidDocument
+        }
+        try raiseSchemaForEncryption()
+        try document.put(
+            obj: .ROOT, key: "encryption.note.\(id.uuidString)",
+            value: .String(Self.json(NoteGenerationIntent(version: 1, generation: generation))))
+    }
+
+    /// Marks a generation, or the plain body (`nil`), for removal from sync.
+    func retire(_ generation: UUID?, of id: UUID) throws {
+        try raiseSchemaForEncryption()
+        try document.put(
+            obj: .ROOT,
+            key: "encryption.retired.\(id.uuidString).\(generation?.uuidString ?? "plain")",
+            value: .Boolean(true))
+    }
+
+    func setFolderPassword(_ passwordID: UUID?, for id: UUID) throws {
+        let key = "encryption.folder.\(id.uuidString)"
+        guard let passwordID else {
+            if try document.get(obj: .ROOT, key: key) != nil {
+                try document.delete(obj: .ROOT, key: key)
+            }
+            return
+        }
+        guard try placements().contains(where: {
+            $0.item.id == id && $0.item.kind == .folder && !$0.item.isPermanentlyDeleted
+        }) else { throw NotebookCatalogError.itemNotFound }
+        guard try encryptionMetadata().passwords[passwordID] != nil else {
+            throw NotebookCatalogError.invalidDocument
+        }
+        try raiseSchemaForEncryption()
+        try document.put(
+            obj: .ROOT, key: key,
+            value: .String(Self.json(EncryptedFolder(version: 1, passwordID: passwordID))))
+    }
+
+    /// The first encryption record makes this a format 3 catalog. Apps that
+    /// only know older formats then pause sync instead of skipping sealed notes
+    /// while they keep editing a plain copy. The version never goes down.
+    private func raiseSchemaForEncryption() throws {
+        if try Self.schemaVersion(of: document) < 3 {
+            try document.put(obj: .ROOT, key: "schemaVersion", value: .Uint(3))
+        }
+    }
+
+    var schemaVersion: UInt64 { (try? Self.schemaVersion(of: document)) ?? 1 }
+
+    private static func schemaVersion(of document: Document) throws -> UInt64 {
+        try NotebookSyncFormat.version(of: document)
+    }
+
+    private static func json<T: Encodable>(_ value: T) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
     }
 
     func setTemplateSettings(_ settings: NotebookTemplateSettings, for id: UUID) throws {
@@ -898,6 +1093,7 @@ final class NotebookCatalogDocument {
                 || key.hasPrefix("textRule.") || key.hasPrefix("textRuleNote.")
                 || key.hasPrefix("recentsHidden.")
                 || key.hasPrefix("linkLocation.") || key == "newNoteParent"
+                || key.hasPrefix("encryption.") || key == Self.encryptionLabsKey
         {
             if omittedKeys.contains(where: key.contains) { continue }
             guard case .Scalar(let value) = try local.document.get(obj: .ROOT, key: key) else {
@@ -906,10 +1102,15 @@ final class NotebookCatalogDocument {
                 if key.hasPrefix("textRule") { continue }
                 throw NotebookCatalogError.invalidDocument
             }
-            if key != "newNoteParent", let existing = try candidate.document.get(obj: .ROOT, key: key),
-               existing != .Scalar(value) { throw SyncError.identityConflict }
+            if let existing = try candidate.document.get(obj: .ROOT, key: key),
+               existing != .Scalar(value), key != "newNoteParent" {
+                // The Labs switch keeps the cloud's choice; records must agree.
+                if key == Self.encryptionLabsKey { continue }
+                throw SyncError.identityConflict
+            }
             try candidate.document.put(obj: .ROOT, key: key, value: value)
         }
+        if try Self.schemaVersion(of: local.document) >= 3 { try candidate.raiseSchemaForEncryption() }
         // The root is shared with cloud notes. Append the offline roots in
         // their existing order; ranks inside their folders are preserved.
         let roots = try local.orderedChildren(parentID: nil, inTrash: false)
@@ -984,6 +1185,31 @@ final class NotebookCatalogDocument {
             guard try candidate.document.get(obj: .ROOT, key: key) == nil,
                   case .Scalar(let value) = try other.document.get(obj: .ROOT, key: key)
             else { continue }
+            try candidate.document.put(obj: .ROOT, key: key, value: value)
+        }
+        // Passwords aren't tied to an item; any the added notes might use come
+        // along, and so does the format they need.
+        for key in other.document.keys(obj: .ROOT) where key.hasPrefix("encryption.password.") {
+            guard try candidate.document.get(obj: .ROOT, key: key) == nil,
+                  case .Scalar(let value) = try other.document.get(obj: .ROOT, key: key)
+            else { continue }
+            try candidate.raiseSchemaForEncryption()
+            try candidate.document.put(obj: .ROOT, key: key, value: value)
+        }
+        for key in other.document.keys(obj: .ROOT) where
+            key.hasPrefix("encryption.") && !key.hasPrefix("encryption.password.")
+        {
+            // The item's ID is the third part of every other encryption record.
+            // A note both notebooks have keeps its state here, but the other
+            // notebook's keys come along, so its sealed copies still merge.
+            let parts = key.split(separator: ".")
+            guard parts.count >= 3,
+                  incomingIDs.contains(where: { $0.uuidString == parts[2] })
+                    || (parts[1] == "key" && existing.contains(where: { $0.uuidString == parts[2] })),
+                  try candidate.document.get(obj: .ROOT, key: key) == nil,
+                  case .Scalar(let value) = try other.document.get(obj: .ROOT, key: key)
+            else { continue }
+            try candidate.raiseSchemaForEncryption()
             try candidate.document.put(obj: .ROOT, key: key, value: value)
         }
         let roots = try other.orderedChildren(parentID: nil, inTrash: false)
@@ -1067,8 +1293,8 @@ final class NotebookCatalogDocument {
     }
 
     private func raiseSchemaForAttachments() throws {
-        guard try document.getAll(obj: .ROOT, key: "schemaVersion") != [.Scalar(.Uint(2))]
-        else { return }
+        // Encryption may have raised it further already.
+        guard try Self.schemaVersion(of: document) < 2 else { return }
         try document.put(obj: .ROOT, key: "schemaVersion", value: .Uint(2))
     }
 
@@ -1979,7 +2205,7 @@ final class NotebookCatalogDocument {
     }
 
     /// Attachment fields are written once, with the item, so each has
-    /// exactly one value. Only a format 2 catalog may hold them.
+    /// exactly one value. Only a catalog of format 2 or later may hold them.
     private func readAttachment(
         _ object: ObjId, kind: NotebookItemKind
     ) throws -> NotebookAttachmentContent? {
@@ -1989,7 +2215,7 @@ final class NotebookCatalogDocument {
             guard hashes.isEmpty, sizes.isEmpty else { throw NotebookCatalogError.invalidDocument }
             return nil
         }
-        guard try document.getAll(obj: .ROOT, key: "schemaVersion").contains(.Scalar(.Uint(2))),
+        guard try Self.schemaVersion(of: document) >= 2,
               hashes.count == 1, sizes.count == 1,
               case .Scalar(.String(let hash)) = hashes.first,
               case .Scalar(.Uint(let size)) = sizes.first, size <= UInt64(Int64.max),

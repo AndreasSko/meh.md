@@ -52,6 +52,12 @@ final class NotebookSceneState {
     /// The link upkeep this window's moves and renames started, with each
     /// move's undo, if it was one.
     @ObservationIgnored var awaitedLinkUpdates: [(request: UUID, receipt: NotebookBrowserUndo?)] = []
+    /// The encrypt or change-password sheet.
+    var encryptRequest: NotebookEncryptRequest?
+    /// Asks for passwords before actions that need them.
+    let passwords: NotebookPasswordActions
+    /// Offers Undo for a few seconds after encryption changed.
+    var encryptionUndo: NotebookEncryptionUndo?
     var recentActivityFailureIDs = Set<UUID>()
     var preferredCompactColumn = NavigationSplitViewColumn.sidebar
     /// Mirrors the window's size class for actions; views read their own.
@@ -233,6 +239,7 @@ final class NotebookSceneState {
         self.sceneID = sceneID
         navigationState = NotebookNavigationState(replica: replica, sceneID: sceneID)
         recentCommands = NotebookRecentCommandState(replica: replica)
+        passwords = NotebookPasswordActions(replica: replica, controller: workspace?.encryption)
     }
 
     var selectedID: UUID? { navigationState.selectedID }
@@ -807,6 +814,16 @@ final class NotebookSceneState {
                 }
                 succeeded = true
                 if reportsLinkUpdates { awaitLinkUpdate(linkRequest, undoBefore: undo) }
+            } catch NotebookEncryptionError.passwordLocked(let password) {
+                // An encrypted folder: its password first, then once more.
+                editorNavigation.resumeEditing?()
+                busy = false
+                passwords.withPassword(password) { [self] in
+                    perform(
+                        operation, reportsLinkUpdates: reportsLinkUpdates,
+                        onSuccess: onSuccess, onCompletion: onCompletion)
+                }
+                return
             } catch {
                 errorMessage = error.localizedDescription
                 if let editingID {

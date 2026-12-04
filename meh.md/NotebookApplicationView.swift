@@ -17,14 +17,25 @@ struct NotebookApplicationView: View {
     var body: some View {
         Group {
             if let replica = workspace.replica, replica.catalogSnapshot != nil {
-                NotebookView(
-                    replica: replica,
-                    workspace: workspace,
-                    incomingImports: incomingImports,
-                    sceneID: sceneID,
-                    preferredNoteID: preferredNoteID ?? workspace.welcomeNoteID
-                )
-                    .id(ObjectIdentifier(replica))
+                // A sibling rather than an overlay: on iOS even an empty
+                // overlay sits above the navigation bars and takes their taps.
+                ZStack {
+                    NotebookView(
+                        replica: replica,
+                        workspace: workspace,
+                        incomingImports: incomingImports,
+                        sceneID: sceneID,
+                        preferredNoteID: preferredNoteID ?? workspace.welcomeNoteID
+                    )
+                        .id(ObjectIdentifier(replica))
+                    if workspace.encryption.isAppLocked {
+                        NotebookAppLockView(controller: workspace.encryption, replica: replica)
+                            .accessibilityAddTraits(.isModal)
+                    } else if workspace.encryption.isCovered {
+                        MehStyle.paperColor.ignoresSafeArea()
+                    }
+                }
+                    .onAppear { workspace.encryption.notebookOpened(replica) }
             } else if let message = workspace.errorMessage {
                 ContentUnavailableView {
                     Label("Notebook unavailable", systemImage: "exclamationmark.triangle")

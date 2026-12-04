@@ -42,16 +42,20 @@ public actor NotebookMarkdownBackupStore {
         self.directory = directory
     }
 
+    /// `sealedNotes` are encrypted notes, kept as sealed files rather than
+    /// Markdown.
     public func createBackup(
         catalog: NotebookCatalogSnapshot,
         placements: [NotebookPlacement],
         notes: [NoteSnapshot],
+        sealedNotes: [UUID: Data] = [:],
         retentionCount: Int
     ) throws -> NotebookMarkdownBackup {
         try createBackup(
             catalog: catalog,
             placements: placements,
             notes: notes,
+            sealedNotes: sealedNotes,
             retentionCount: retentionCount,
             createdAt: Date()
         )
@@ -61,6 +65,7 @@ public actor NotebookMarkdownBackupStore {
         catalog: NotebookCatalogSnapshot,
         placements: [NotebookPlacement],
         notes: [NoteSnapshot],
+        sealedNotes: [UUID: Data] = [:],
         retentionCount: Int,
         createdAt: Date
     ) throws -> NotebookMarkdownBackup {
@@ -83,7 +88,8 @@ public actor NotebookMarkdownBackupStore {
             placements: placements,
             notes: notes,
             selectedIDs: selectedIDs,
-            preserveSource: true
+            preserveSource: true,
+            sealedNotes: sealedNotes
         )
         guard !(wrapper.fileWrappers ?? [:]).keys.contains(where: {
             NotebookName.collisionKey($0) == NotebookName.collisionKey(Self.markerName)

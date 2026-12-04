@@ -142,7 +142,7 @@ public actor S3SyncTransport: SyncTransport {
         for record in records {
             // Stored earlier in this session, or a body nobody may receive.
             if publishedIDs.contains(record.id)
-                || (record.kind == .note && purged.contains(record.snapshot.noteID)) {
+                || (record.kind.isNoteBody && purged.contains(record.snapshot.noteID)) {
                 acknowledged.insert(record.id)
             } else if !pending.contains(where: { $0.id == record.id }) {
                 pending.append(record)
@@ -170,16 +170,30 @@ public actor S3SyncTransport: SyncTransport {
         }.first
         if !stored.isEmpty {
             do {
-                let manifest = Manifest(records: stored.map {
-                    Manifest.Entry(id: $0.id, document: $0.snapshot.noteID, kind: $0.kind)
-                })
+                // Older apps skip a whole log entry they can't decode. Sealed
+                // notes get their own, so a catalog never shares one with them:
+                // its format alone makes an older app ask for an update, even
+                // if the format record was lowered meanwhile.
+                let sealed = stored.filter { $0.kind == .encryptedNote }
+                let manifests = [sealed, stored.filter { $0.kind != .encryptedNote }]
+                    .filter { !$0.isEmpty }
+                    .map { group in
+                        Manifest(records: group.map {
+                            Manifest.Entry(id: $0.id, document: $0.snapshot.noteID, kind: $0.kind)
+                        })
+                    }
                 // The log entry is what makes records visible to others.
                 // Another device may have raised the format since this
                 // exchange began.
                 formatChecked = false
                 try await checkFormat()
                 try await raiseFormat(for: stored)
-                try await writeLog(try JSONEncoder().encode(manifest))
+                for manifest in manifests {
+                    try await writeLog(try JSONEncoder().encode(manifest))
+                }
+                // An older device's plain write can land after the check
+                // above; it is put back right away, not at the next publish.
+                try await raiseFormat(for: stored)
                 publishedIDs.formUnion(stored.map(\.id))
                 acknowledged.formUnion(stored.map(\.id))
                 for (record, size) in storedWithSizes { noteSnapshotSeen(record, bytes: size) }
@@ -256,7 +270,7 @@ public actor S3SyncTransport: SyncTransport {
             // Records this instance stored are already on this device.
             entries.filter {
                 !delivered.contains($0.id) && !publishedIDs.contains($0.id)
-                    && !($0.kind == .note && purged.contains($0.document))
+                    && !($0.kind.isNoteBody && purged.contains($0.document))
             }
         }
         func manifest(_ key: String, _ data: Data?) -> Manifest? {
@@ -766,18 +780,45 @@ public actor S3SyncTransport: SyncTransport {
         formatChecked = true
     }
 
-    /// A catalog in a newer format raises the folder's format record before
-    /// any device can see it, so an older device stops at the record
-    /// instead of first writing beside a catalog it can't read. The record
-    /// only ever goes up.
+    /// A catalog or sealed note in a newer format raises the folder's format
+    /// record before any device can see it, so an older device stops at the
+    /// record instead of first writing beside a catalog it can't read. The
+    /// record only ever goes up.
     private func raiseFormat(for records: [SyncRecord]) async throws {
-        let required = records.filter { $0.kind == .catalog }
-            .compactMap { try? NotebookSyncFormat.version(of: $0) }.max() ?? 1
-        guard required > formatVersion else { return }
+        let required = records.compactMap { try? NotebookSyncFormat.version(of: $0) }.max() ?? 1
+        // S3 has no compare-and-swap here, so a device raising it less at the
+        // same moment can lower it again. Each publish that needs a raised
+        // format reads it, and writes it again when it went down.
+        guard required > 1 else { return }
         let body = try JSONEncoder().encode(
             Format(minimumReaderVersion: required, minimumWriterVersion: required))
-        _ = try await client.put(formatKey, body)
-        formatVersion = required
+        // Another device may have raised it further since it was read, and a
+        // write that crosses one raising it further can lower it again; the
+        // record is read before and after, and written until it holds at
+        // least this version.
+        for _ in 0..<3 {
+            let stored = try await storedFormatVersion()
+            if stored >= required {
+                formatVersion = stored
+                return
+            }
+            _ = try await client.put(formatKey, body)
+        }
+        let stored = try await storedFormatVersion()
+        guard stored >= required else {
+            throw SyncError.unavailable("The S3 storage did not keep the notebook format.")
+        }
+        formatVersion = stored
+    }
+
+    private func storedFormatVersion() async throws -> UInt64 {
+        guard let data = try await client.get(formatKey) else { return 1 }
+        guard let format = try? JSONDecoder().decode(Format.self, from: data) else {
+            // Another shape is a newer app's.
+            throw SyncError.updateRequired(requiredVersion: NotebookSyncFormat.supportedVersion + 1)
+        }
+        try NotebookSyncFormat.requireSupported(format.minimumReaderVersion)
+        return max(format.minimumReaderVersion, format.minimumWriterVersion)
     }
 
     private func writeFormatIfMissing() async throws {

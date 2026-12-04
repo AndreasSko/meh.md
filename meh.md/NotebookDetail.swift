@@ -100,11 +100,15 @@ struct NotebookDetail: View {
             Group {
                 if let session = scene.session, let selectedID = scene.selectedID {
                     VStack(spacing: 0) {
-                        if !session.isEditingEnabled,
+                        if !session.isEditingEnabled, !session.isLocked,
                            let placement = scene.selectedPlacement {
                             title(for: placement)
                         }
-                        if let historyBrowser = scene.historyBrowser,
+                        if session.isLocked {
+                            NotebookLockedNoteView(
+                                scene: scene, noteID: selectedID,
+                                title: scene.selectedPlacement.map { AnyView(title(for: $0)) })
+                        } else if let historyBrowser = scene.historyBrowser,
                            historyBrowser.noteID == selectedID,
                            let placement = scene.selectedPlacement {
                             NoteHistoryBrowserView(
@@ -229,6 +233,10 @@ struct NotebookDetail: View {
                         isShowingHistory: scene.historyBrowser != nil
                     )) {
                         scene.restoreEditorPosition(noteID: selectedID, session: session)
+                    }
+                    // History holds decrypted versions; it closes with the lock.
+                    .onChange(of: session.isLocked) { _, locked in
+                        if locked, scene.historyBrowser != nil { scene.closeHistory() }
                     }
                     .toolbar { toolbar(session: session, selectedID: selectedID) }
                 } else if scene.isLibraryEmpty {
@@ -455,6 +463,17 @@ struct NotebookDetail: View {
                 }
             }
             #endif
+            if scene.replica.isEncrypted(selectedID), !session.isLocked {
+                ToolbarItem {
+                    Button {
+                        scene.lockNow()
+                    } label: {
+                        Label("Lock Now", systemImage: "lock.open")
+                    }
+                    .help("Lock every encrypted note again")
+                    .accessibilityIdentifier("encryption-lock-now")
+                }
+            }
             ToolbarItem {
                 Menu {
                     #if os(iOS)

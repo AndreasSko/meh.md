@@ -67,5 +67,9 @@ struct CloudKitRecordEvidenceCache<Value> {
 /// For records the transport stored, which all passed full validation.
 func catalogPermanentMarkers(_ record: SyncRecord) throws -> Set<UUID> {
     guard let snapshot = record.catalogSnapshot else { throw SyncError.invalidRecord }
-    return try NotebookCatalogDocument.permanentlyDeletedIDs(inValidated: snapshot)
+    let deleted = try NotebookCatalogDocument.permanentlyDeletedIDs(inValidated: snapshot)
+    // Sealed copies of those notes, and bodies encryption retired, are
+    // removed on purpose too.
+    return try deleted.union(NotebookCatalogDocument(snapshot: snapshot)
+        .encryptionMetadata().purgedBodyIDs(deleted: deleted))
 }

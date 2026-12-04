@@ -310,7 +310,7 @@ struct CloudKitTransportState: Codable, Equatable {
         unreadableRecordIDs.remove(record.id)
         unavailableAssetRecordIDs.remove(record.id)
         if purgedRecordIDs.contains(record.id) {
-            if record.protocolVersion == 2, record.kind == .note,
+            if record.protocolVersion == 2, record.kind.isNoteBody,
                deletedNoteIDs.contains(record.snapshot.noteID) {
                 pendingRemoteDeletionIDs.insert(record.id)
             }
@@ -319,7 +319,7 @@ struct CloudKitTransportState: Codable, Equatable {
         guard !inboxSlots.contains(where: { $0?.id == record.id }) else {
             return
         }
-        if record.protocolVersion == 2, record.kind == .note,
+        if record.protocolVersion == 2, record.kind.isNoteBody,
            deletedNoteIDs.contains(record.snapshot.noteID) {
             inboxSlots.append(nil)
             purgedRecordIDs.insert(record.id)
@@ -364,7 +364,7 @@ struct CloudKitTransportState: Codable, Equatable {
         }
         deletedNoteIDs.formUnion(noteIDs)
         for index in inboxSlots.indices {
-            guard let record = inboxSlots[index], record.kind == .note,
+            guard let record = inboxSlots[index], record.kind.isNoteBody,
                   deletedNoteIDs.contains(record.snapshot.noteID) else {
                 continue
             }
@@ -373,7 +373,7 @@ struct CloudKitTransportState: Codable, Equatable {
             inboxSlots[index] = nil
         }
         let outboxIDsToRemove = outbox.values.compactMap { record in
-            record.kind == .note
+            record.kind.isNoteBody
                 && deletedNoteIDs.contains(record.snapshot.noteID)
                 ? record.id : nil
         }
@@ -403,7 +403,7 @@ struct CloudKitTransportState: Codable, Equatable {
             $0.kind == .catalog
         }.map(\.id))
         let knownNoteRecordIDs = Set(inbox.lazy.filter {
-            $0.kind == .note
+            $0.kind.isNoteBody
         }.map(\.id))
         let knownSnapshotIDs = catalogRecordIDs.union(knownNoteRecordIDs)
         remoteDeletedSnapshotIDs.formUnion(recordNames.intersection(knownSnapshotIDs))
@@ -430,7 +430,7 @@ struct CloudKitTransportState: Codable, Equatable {
     ) throws {
         unresolvedRemoteDeletionRecordIDs.subtract(purgedRecordIDs)
         let unresolvedNotes = inbox.filter {
-            $0.kind == .note && unresolvedRemoteDeletionRecordIDs.contains($0.id)
+            $0.kind.isNoteBody && unresolvedRemoteDeletionRecordIDs.contains($0.id)
         }
         guard !unresolvedNotes.isEmpty else { return }
         var permanentlyDeletedIDs = Set<UUID>()
@@ -524,9 +524,9 @@ struct CloudKitTransportState: Codable, Equatable {
             try CloudKitRemoteRecordValidator.validateSnapshotID($0)
         }
         guard !inbox.contains(where: {
-            $0.kind == .note && deletedNoteIDs.contains($0.snapshot.noteID)
+            $0.kind.isNoteBody && deletedNoteIDs.contains($0.snapshot.noteID)
         }), !outbox.values.contains(where: {
-            $0.kind == .note && deletedNoteIDs.contains($0.snapshot.noteID)
+            $0.kind.isNoteBody && deletedNoteIDs.contains($0.snapshot.noteID)
         }) else { throw SyncError.invalidRecord }
     }
 
@@ -1407,6 +1407,10 @@ struct CloudKitRecordCodec: @unchecked Sendable {
             value = SyncRecord(snapshot: snapshot)
         } else if kind == .note, let notebookID {
             value = SyncRecord(snapshot: snapshot, notebookID: notebookID)
+        } else if kind == .encryptedNote, let notebookID,
+                  let sealed = try? SealedNote(data: snapshot.data),
+                  sealed.documentID == documentID, sealed.heads == snapshot.heads {
+            value = SyncRecord(sealed: sealed, notebookID: notebookID)
         } else if kind == .catalog, let notebookID,
                   snapshot.noteID == notebookID {
             value = SyncRecord(catalog: NotebookCatalogSnapshot(
@@ -2618,13 +2622,18 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                 proposal.record, id: recordID, assetURL: assetURL
             )
             if mode == .notebook {
+                // A notebook encrypted before its first sync starts at the
+                // format its seed needs.
+                let seedVersion = try NotebookSyncFormat.version(of: proposal.record)
                 try CloudKitNotebookFormatGate(
                     minimumReaderVersion: 1,
                     minimumWriterVersion: 1,
                     catalogFormatVersion: 1,
                     migrationSnapshotID: nil
-                ).publish(on: cloudRecord, catalogVersion: nil,
-                          snapshotID: nil)
+                ).publish(
+                    on: cloudRecord,
+                    catalogVersion: seedVersion > 1 ? seedVersion : nil,
+                    snapshotID: seedVersion > 1 ? proposal.record.id : nil)
             }
             do {
                 _ = try await CloudKitBootstrapZoneRetry.perform {
@@ -2689,7 +2698,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         try await verifyAccount()
         let deletedNoteIDs = await store.snapshot().deletedNoteIDs
         let suppressedIDs = Set(records.compactMap { record in
-            record.kind == .note
+            record.kind.isNoteBody
                 && deletedNoteIDs.contains(record.snapshot.noteID)
                 ? record.id : nil
         })
@@ -3118,7 +3127,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         // is, which counts alone cannot tell.
         let newest = modifications.compactMap(\.modificationDate).max()
         await diagnose(event, counts: [
-            "notes": records.count { $0.kind == .note },
+            "notes": records.count { $0.kind.isNoteBody },
             "catalogs": records.count { $0.kind == .catalog },
             "deletions": recordNames.count,
             "newInbox": committed.recordCount,
@@ -3942,12 +3951,17 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         let seedURL = try assetStaging.retain(seed)
         do {
             canonical["document"] = CKAsset(fileURL: seedURL)
+            // A catalog or a sealed note that needs a newer format raises
+            // the gate in this same atomic batch, so no reader that the
+            // gate would pause ever receives it.
             let candidate = try records.compactMap { cloud ->
                 (version: UInt64, id: String)? in
                 guard let value = outbox[cloud.recordID.recordName],
-                      value.kind == .catalog else { return nil }
+                      value.kind != .note else { return nil }
                 return (try NotebookSyncFormat.version(of: value), value.id)
-            }.max { $0.version < $1.version }
+            }.max {
+                ($0.version, $0.id) < ($1.version, $1.id)
+            }
             try gate.publish(
                 on: canonical,
                 catalogVersion: candidate?.version,

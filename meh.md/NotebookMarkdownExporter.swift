@@ -23,6 +23,7 @@ private struct NotebookMarkdownExporter: ViewModifier {
     let beforeExport: () async throws -> Void
 
     @State private var isPreparing = false
+    @State private var leftOutEncrypted = false
     @State private var isSaving = false
     @State private var preparationTask: Task<Void, Never>?
     @State private var document: NotebookMarkdownExportDocument?
@@ -86,7 +87,9 @@ private struct NotebookMarkdownExporter: ViewModifier {
             ) {
                 Button("OK", role: .cancel) { alert = nil }
             } message: {
-                if case .success? = alert {
+                if case .success? = alert, leftOutEncrypted {
+                    Text("Your notes were exported as Markdown. Encrypted notes were left out.")
+                } else if case .success? = alert {
                     Text("All notes were exported as Markdown.")
                 } else if case .failure(let message)? = alert {
                     Text(message)
@@ -112,7 +115,11 @@ private struct NotebookMarkdownExporter: ViewModifier {
                 let notes = try await replica.persistedNoteSnapshots()
                 try Task.checkCancellation()
 
-                let placements = replica.placements
+                let placements = replica.plainOutputPlacements
+                let encrypted = replica.encryptedNoteIDs
+                leftOutEncrypted = replica.placements.contains {
+                    !$0.isInTrash && encrypted.contains($0.item.id)
+                }
                 let linkNotes = replica.linkNotes
                 let activeIDs = Set(
                     placements.filter { !$0.isInTrash }.map { $0.item.id }

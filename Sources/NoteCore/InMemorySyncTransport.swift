@@ -63,7 +63,7 @@ public actor InMemorySyncStore {
             }
             workspace.notebookID = record.notebookID
         }
-        if record.protocolVersion == 2, record.kind == .note,
+        if record.protocolVersion == 2, record.kind.isNoteBody,
            workspace.deletedNoteIDs.contains(record.snapshot.noteID) {
             workspaces[scope] = workspace
             try acknowledgeMutation()
@@ -119,7 +119,7 @@ public actor InMemorySyncStore {
         workspace.deletedNoteIDs.formUnion(noteIDs)
         for index in workspace.records.indices {
             guard let record = workspace.records[index],
-                  record.kind == .note,
+                  record.kind.isNoteBody,
                   workspace.deletedNoteIDs.contains(record.snapshot.noteID)
             else { continue }
             workspace.records[index] = nil

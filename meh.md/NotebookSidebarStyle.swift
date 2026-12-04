@@ -60,11 +60,24 @@ struct NotebookSidebarDivider: View {
 /// folder gets the same stroke, so it never reads as a favorite.
 struct NotebookFolderIcon: View {
     let systemName: String
+    /// An encrypted folder carries a small lock.
+    var isLocked = false
     @Environment(\.mehPalette) private var palette
     @ScaledMetric(relativeTo: .body) private var strokeHeight = 3.5
+    @ScaledMetric(relativeTo: .body) private var lockSize = 9.0
 
     var body: some View {
         Image(systemName: systemName)
+            .overlay(alignment: .bottomTrailing) {
+                if isLocked {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: lockSize, weight: .bold))
+                        .padding(lockSize * 0.22)
+                        .background(.background, in: .circle)
+                        .offset(x: lockSize * 0.55, y: lockSize * 0.33)
+                        .accessibilityLabel("Encrypted")
+                }
+            }
             .background(alignment: .bottom) {
                 RoundedRectangle(cornerRadius: strokeHeight / 2)
                     .fill(palette.highlighterColor.opacity(0.8))
@@ -143,6 +156,7 @@ struct NotebookSectionToggle: View {
 struct NotebookRecentRow: View {
     let title: String
     let preview: String
+    var isLocked = false
     let isPinned: Bool
     let isCurrent: Bool
     let showsDivider: Bool
@@ -156,6 +170,12 @@ struct NotebookRecentRow: View {
                             .font(.body.weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                        if isLocked {
+                            Image(systemName: "lock")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Encrypted")
+                        }
                         if isPinned {
                             Spacer(minLength: 4)
                             Image(systemName: "pin.fill")

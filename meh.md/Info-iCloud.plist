@@ -17,6 +17,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Opens encrypted notes whose password is saved on this device.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>meh.md syncs your notes with S3 storage on your local network, such as a MinIO server, when you set it up in Settings › Sync.</string>
 	<key>NSAppTransportSecurity</key>

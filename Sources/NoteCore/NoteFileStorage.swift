@@ -152,6 +152,29 @@ public actor NoteFileStorage: NoteStorage {
         try recover(recovery, afterStage: { _ in })
     }
 
+    /// Removes the plain files of a note that is now encrypted: current,
+    /// previous, copies set aside, and temporary files. The sealed files
+    /// stay.
+    func removePlainFiles() throws {
+        let directory = currentURL.deletingLastPathComponent()
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        } catch CocoaError.fileReadNoSuchFile {
+            names = []
+        }
+        // Temporary files of an interrupted save hold plain text too.
+        let temporaryPrefixes = [".current-", ".previous-", ".recovery-"]
+        var removed = false
+        for name in names where name.hasSuffix(".automerge")
+            || (name.hasSuffix(".tmp") && temporaryPrefixes.contains(where: name.hasPrefix)) {
+            try FileManager.default.removeItem(at: directory.appending(path: name))
+            removed = true
+        }
+        lastWritten = nil
+        if removed { try DurableFileIO.syncDirectory(directory) }
+    }
+
     func recover(
         _ recovery: NoteRecovery,
         afterStage: (NoteRecoveryStage) throws -> Void

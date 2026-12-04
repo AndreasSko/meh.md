@@ -247,6 +247,7 @@ extension NotebookSceneState {
 
     /// Reads the cached excerpt, so rows don't redraw on every keystroke.
     func recentPreview(for id: UUID) -> String {
+        if replica.isEncrypted(id) { return String(localized: "Locked") }
         let cached = navigationState.previewText[id]
         guard let recent = navigationState.recentSessions[id] else {
             return cached ?? "Preview unavailable"
@@ -265,7 +266,8 @@ extension NotebookSceneState {
 
     /// A note's first words under its name in Files, once loaded.
     func filePreview(for id: UUID) -> String? {
-        navigationState.previewText[id].map { $0.isEmpty ? "Empty note" : $0 }
+        if replica.isEncrypted(id) { return String(localized: "Locked") }
+        return navigationState.previewText[id].map { $0.isEmpty ? "Empty note" : $0 }
     }
 
     func fileRowAppeared(_ id: UUID) {

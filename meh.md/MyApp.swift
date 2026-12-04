@@ -92,6 +92,9 @@ struct NotebookWindowValue: Codable, Hashable {
     var canManageSelection = false
     var canExport = false
     var isAvailable = false
+    var lockRequest = 0
+    /// An encrypted note is unlocked, so Lock Now has something to lock.
+    var canLock = false
 }
 
 extension FocusedValues {
@@ -129,6 +132,10 @@ struct NotebookMenuCommands: Commands {
                 .disabled(menu?.isAvailable != true)
             Button("Export All Notes…") { menu?.exportRequest += 1 }
                 .disabled(menu?.isAvailable != true || menu?.canExport != true)
+            Divider()
+            Button("Lock Encrypted Notes") { menu?.lockRequest += 1 }
+                .keyboardShortcut("l", modifiers: [.command, .control])
+                .disabled(menu?.canLock != true)
         }
         #if os(macOS)
         // iPad has no keyboard focus on the Files list, and ⌘⌫ has to keep

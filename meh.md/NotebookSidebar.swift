@@ -99,7 +99,8 @@ struct NotebookSidebar: View {
                     NotebookSearchResults(
                         scene: scene, results: search.results, query: search.query,
                         isPreparing: search.isPreparing,
-                        unavailableCount: search.unavailableCount, error: search.error,
+                        unavailableCount: search.unavailableCount,
+                        lockedCount: search.lockedCount, error: search.error,
                         selection: Bindable(search).selectedResultID,
                         open: { scene.openSearchResult($0, query: search.resultQuery) }
                     )
@@ -118,7 +119,11 @@ struct NotebookSidebar: View {
             .scrollIndicators(.automatic)
             #endif
             .overlay(alignment: .bottom) {
-                if isCompact { NotebookTrashUndoBar(scene: scene) }
+                if isCompact {
+                    NotebookTrashUndoBar(scene: scene)
+                    // Encrypting a folder happens here on iPhone.
+                    NotebookEncryptionUndoBar(scene: scene)
+                }
                 if isCompact && scene.preferredCompactColumn == .sidebar {
                     NotebookLinkUpdateBar(scene: scene)
                 }
@@ -471,6 +476,7 @@ private struct NotebookLibraryBrowser: View {
                 id: recent.id,
                 title: NotebookNoteName.title(from: placement.displayName),
                 preview: scene.recentPreview(for: recent.id),
+                isLocked: scene.replica.isEncrypted(recent.id),
                 isCurrent: showsCurrentNote && scene.selectedID == recent.id,
                 isPinned: recent.isPinned,
                 // The full projection already excludes unavailable notes.
@@ -1059,6 +1065,7 @@ private struct NotebookRecentNoteRow: View {
             NotebookRecentRow(
                 title: NotebookNoteName.title(from: placement.displayName),
                 preview: scene.recentPreview(for: id),
+                isLocked: replica.isEncrypted(id),
                 isPinned: replica.isPinnedInRecents(id),
                 isCurrent: isCurrent,
                 showsDivider: index < count - 1
@@ -1297,12 +1304,17 @@ private struct NotebookFileRow: View {
                         if placement.item.kind == .folder {
                             NotebookFolderIcon(
                                 systemName: scene.replica.defaultNewNoteParentID == row.id
-                                    ? "tray" : "folder"
+                                    ? "tray" : "folder",
+                                isLocked: scene.replica.encryption.folderPassword(row.id) != nil
                             )
                         } else if placement.item.kind == .attachment {
                             NotebookFileIcon(name: placement.displayName)
                         } else {
-                            Image(systemName: "doc.text")
+                            if scene.replica.isEncrypted(row.id) {
+                                Image(systemName: "lock.doc").accessibilityLabel("Encrypted")
+                            } else {
+                                Image(systemName: "doc.text")
+                            }
                         }
                     }
                         .lineLimit(1)
@@ -1516,6 +1528,7 @@ struct NotebookItemActions: View {
                     .accessibilityIdentifier("notebook-menu-new")
                 }
             }
+            NotebookEncryptionActions(scene: scene, placement: placement)
             Divider()
             Button("Move to Trash", systemImage: "trash", role: .destructive) {
                 scene.changeTrash(placement, trashed: true)

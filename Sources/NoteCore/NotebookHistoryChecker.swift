@@ -25,6 +25,7 @@ actor NotebookHistoryChecker {
         _ checkpoints: [String: Set<String>],
         records: [SyncRecord],
         deleted: Set<UUID>,
+        sealedHistories: [String: Set<ChangeHash>] = [:],
         progress: (@MainActor @Sendable (Int, Int) -> Void)? = nil
     ) async throws -> Bool {
         try Task.checkCancellation()
@@ -51,6 +52,12 @@ actor NotebookHistoryChecker {
             let contains: Bool
             if isDeletedNote(key, deleted: deleted) {
                 contains = true
+            } else if let record = indexed[key], record.kind == .encryptedNote {
+                // The history while unlocked; for a locked note, the heads of
+                // its stored copies.
+                contains = sealedHistories[key].map {
+                    Self.changeHashes(heads)?.isSubset(of: $0) ?? false
+                } ?? false
             } else if let record = indexed[key] {
                 // Presence is checked even when history is cached: a lost file
                 // must still cause replay.
@@ -72,8 +79,11 @@ actor NotebookHistoryChecker {
     }
 
     private func isDeletedNote(_ key: String, deleted: Set<UUID>) -> Bool {
-        key.hasPrefix("note:")
-            && UUID(uuidString: String(key.dropFirst(5))).map(deleted.contains) == true
+        guard let separator = key.firstIndex(of: ":"),
+              SyncDocumentKind(rawValue: String(key[..<separator]))?.isNoteBody == true
+        else { return false }
+        return UUID(uuidString: String(key[key.index(after: separator)...]))
+            .map(deleted.contains) == true
     }
 
     /// Parses lowercase hex heads, the only form `ChangeHash` produces.

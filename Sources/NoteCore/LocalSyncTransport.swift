@@ -163,6 +163,9 @@ public struct LocalSyncTransport: SyncTransport, Sendable {
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        // Servers hold back records a reader can't decode from older apps.
+        request.setValue(
+            String(NotebookSyncFormat.supportedVersion), forHTTPHeaderField: "X-Meh-Sync-Format")
         if body != nil {
             request.setValue(
                 "application/json",

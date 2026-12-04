@@ -244,6 +244,14 @@ final class NotebookNavigationState {
         previewLoadGeneration += 1
         let generation = previewLoadGeneration
         let revision = previewRevision
+        // An encrypted note's excerpt is never kept, even while it is
+        // unlocked; its rows say “Locked”. One read before it was encrypted
+        // goes now.
+        for id in Array(previewText.keys) where replica.isEncrypted(id) {
+            previewText[id] = nil
+            previewSources[id] = nil
+            previewCacheOrder.removeAll { $0 == id }
+        }
         let available = recentEligibleNoteIDs
         var seen: Set<UUID> = []
         let ids = requestedIDs.filter {
@@ -251,6 +259,7 @@ final class NotebookNavigationState {
         }.prefix(64)
         for id in ids {
             guard !Task.isCancelled, generation == previewLoadGeneration else { return }
+            if replica.isEncrypted(id) { continue }
             let source = PreviewSource(id, in: revision)
             if previewText[id] == nil || previewSources[id] != source {
                 let text: String?
@@ -263,7 +272,7 @@ final class NotebookNavigationState {
                 guard !Task.isCancelled,
                       generation == previewLoadGeneration,
                       recentEligibleNoteIDs.contains(id) else { return }
-                guard let text else { continue }
+                guard let text, !replica.isEncrypted(id) else { continue }
                 let preview = NotebookRecentPreview.rowText(from: text)
                 if previewText[id] != preview { previewText[id] = preview }
                 previewSources[id] = source

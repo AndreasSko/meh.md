@@ -54,6 +54,8 @@ and the evidence collected along the way.
 - [Text rules](text-rules.md): scripts that show patterns like Bible
   references as links or add details, without changing the note; a Labs
   experiment.
+- [Encrypted notes](note-encryption.md): a password for a note or a folder,
+  Face ID, and what stays sealed on devices and in sync, behind Labs.
 - [Widgets](widgets.md): Recents or one note on the Home Screen and the Mac
   desktop, and how the app shares notes with them.
 - [Create Note in Shortcuts](shortcuts.md): add a note from any app, and

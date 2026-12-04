@@ -7,6 +7,8 @@ struct NotebookRecentUIKitItem: Equatable, Identifiable {
     let id: UUID
     let title: String
     let preview: String
+    /// Encrypted: the row shows a lock and “Locked”.
+    let isLocked: Bool
     let isCurrent: Bool
     let isPinned: Bool
     let canPin: Bool

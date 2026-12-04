@@ -48,11 +48,16 @@ public struct NotebookSearchCorpus: Equatable, Sendable {
     public let notebookID: UUID
     public let entries: [Entry]
     public let unavailableCount: Int
+    /// Encrypted notes that are locked: searched by name only.
+    public let lockedCount: Int
 
-    public init(notebookID: UUID, entries: [Entry], unavailableCount: Int) {
+    public init(
+        notebookID: UUID, entries: [Entry], unavailableCount: Int, lockedCount: Int = 0
+    ) {
         self.notebookID = notebookID
         self.entries = entries
         self.unavailableCount = unavailableCount
+        self.lockedCount = lockedCount
     }
 
     /// Literal, case-insensitive, accent-sensitive search. A note is returned
