@@ -64,6 +64,9 @@ final class MarkdownEditorNavigation {
     var requestLink: ((String, NSRange) -> Void)?
     /// Include File: the picker of the notebook's files.
     var requestFile: ((String, NSRange) -> Void)?
+    /// What an embed alone on its line shows in Live Preview; nil leaves
+    /// it as text.
+    var embedContent: ((NotebookLinkOccurrence) -> MarkdownEmbedContent?)?
     var selectionChanged: ((String, NSRange, Bool) -> Void)?
     var insertLink: ((MarkdownEditingChange, String) -> Bool)?
     fileprivate var linkInsertionViews: [MarkdownLinkInsertionView] = []
@@ -125,6 +128,15 @@ final class MarkdownEditorNavigation {
         DispatchQueue.main.async { [weak self] in
             guard self?.isValid == true else { return }
             action()
+        }
+    }
+}
+
+extension MarkdownEditorNavigation {
+    /// Shows embeds again after a file arrived, moved or was renamed.
+    func refreshEmbeds() {
+        for view in linkInsertionViews.compactMap(\.view) {
+            view.markdownSyntaxCache.presentationRefresh?()
         }
     }
 }
@@ -382,6 +394,7 @@ final class MarkdownEditorScrollView: NSScrollView {
         )
         textView.layoutMarkdownTitle()
         textView.updateMarkdownTableScrollOverlays()
+        textView.updateMarkdownEmbedOverlays()
         textView.markdownDidLayout?()
     }
 }
@@ -582,6 +595,9 @@ final class MarkdownTextView: NSTextView {
             }
             refreshNoteLinkCursorRegions()
             window?.invalidateCursorRects(for: self)
+            // The first presentation runs before the editor has a
+            // navigation, so it couldn't show embeds yet.
+            if markdownLinkNavigation !== oldValue { markdownSyntaxCache.presentationRefresh?() }
         }
     }
 
@@ -2180,6 +2196,7 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
             width: textContainer.size.width - 2 * textContainer.lineFragmentPadding
         )
         updateMarkdownTableScrollOverlays()
+        updateMarkdownEmbedOverlays()
         // Showing a link highlight adds its preview to the editor, which lays
         // it out again. Refreshing the regions then would restart the effect
         // in a loop, so only refresh them when they can have moved.
@@ -2560,6 +2577,7 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     var markdownLinkNavigation: MarkdownEditorNavigation? {
         get { markdownState.linkNavigation }
         set {
+            let changed = markdownState.linkNavigation !== newValue
             markdownState.linkNavigation?.linkActivationChanged = nil
             markdownState.linkNavigation = newValue
             newValue?.linkActivationChanged = { [weak self] in
@@ -2567,6 +2585,9 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
             }
             installMarkdownLinkPointer()
             refreshMarkdownLinkPointer()
+            // The first presentation runs before the editor has a
+            // navigation, so it couldn't show embeds yet.
+            if changed { markdownSyntaxCache.presentationRefresh?() }
         }
     }
 
@@ -3001,6 +3022,12 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     override func gestureRecognizerShouldBegin(
         _ gestureRecognizer: UIGestureRecognizer
     ) -> Bool {
+        // An image or file card handles its own taps and menu; placing the
+        // caret there too would show its Markdown underneath.
+        if gestureRecognizer.view === self, gestureRecognizer !== panGestureRecognizer,
+           markdownEmbedOverlay(at: gestureRecognizer.location(in: self)) {
+            return false
+        }
         guard gestureRecognizer === markdownState.taskTap,
               let tap = gestureRecognizer as? UITapGestureRecognizer else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)

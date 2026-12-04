@@ -192,6 +192,11 @@ final class NotebookSceneState {
     var movingIDs: [UUID] = []
     var movingFromTrash = false
     @ObservationIgnored var cachedLinkNames: (heads: Set<String>, names: Set<String>)?
+    @ObservationIgnored var cachedEmbedCatalog: NotebookEmbedCatalog?
+    /// What each file shows, until the catalog or a download changes.
+    @ObservationIgnored var embedContents: [UUID: MarkdownEmbedContent?] = [:]
+    /// Pixel sizes of embedded images by their bytes' digest, read once.
+    @ObservationIgnored var embedImageSizes: [String: CGSize?] = [:]
     var movingNotebookID: UUID?
     var destination: UUID?
     var browserSelection = NotebookBrowserSelection()
