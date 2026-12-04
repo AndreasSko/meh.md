@@ -767,23 +767,67 @@ final class MarkdownTextView: NSTextView {
             for: command, text: string, selection: selectedRange(),
             syntaxResult: syntaxResult, tableColumn: tableColumn
         ) else { return false }
+        applyMarkdownChange(change)
+        return true
+    }
+
+    private func applyMarkdownChange(_ change: MarkdownEditingChange) {
         let expected = (string as NSString).replacingCharacters(
             in: change.range, with: change.replacement
         )
         window?.makeFirstResponder(self)
         if string.utf8.elementsEqual(expected.utf8) {
             setSelectedRange(expected.clampedSelection(change.selection))
-            return true
+            return
         }
         breakUndoCoalescing()
-        insertText(change.replacement, replacementRange: change.range)
+        super.insertText(change.replacement, replacementRange: change.range)
         breakUndoCoalescing()
         // A synchronous commit may merge remote text and remap the selection.
         if string.utf8.elementsEqual(expected.utf8) {
             setSelectedRange(expected.clampedSelection(change.selection))
             scrollRangeToVisible(selectedRange())
         }
+    }
+
+    /// Wraps the selection as a link when the user pastes a URL over it or
+    /// types `[`. Returns false to leave the input to the text view.
+    private func linkSelection(pasted: String?) -> Bool {
+        let selection = selectedRange()
+        guard isEditable, !hasMarkedText(), selection.length > 0,
+              selectedRanges.count == 1,
+              !markdownCellController.isActive else { return false }
+        let syntaxResult = markdownSyntaxCache.result(for: string)
+        let change = if let pasted {
+            MarkdownEditingRules.pastedLinkChange(
+                text: string, selection: selection, pasted: pasted,
+                syntaxResult: syntaxResult)
+        } else {
+            MarkdownEditingRules.bracketChange(
+                text: string, selection: selection, syntaxResult: syntaxResult)
+        }
+        guard let change else { return false }
+        applyMarkdownChange(change)
         return true
+    }
+
+    override func insertText(_ insertString: Any, replacementRange: NSRange) {
+        let typed = (insertString as? String)
+            ?? (insertString as? NSAttributedString)?.string
+        if typed == "[", replacementRange.location == NSNotFound
+            || replacementRange == selectedRange(),
+           linkSelection(pasted: nil) { return }
+        super.insertText(insertString, replacementRange: replacementRange)
+    }
+
+    override func paste(_ sender: Any?) {
+        let pasteboard = NSPasteboard.general
+        // A paste of several items (say, a URL and a photo) stays whole.
+        if selectedRange().length > 0, pasteboard.pasteboardItems?.count == 1,
+           let pasted = pasteboard.string(forType: .URL)
+            ?? pasteboard.string(forType: .string),
+           linkSelection(pasted: pasted) { return }
+        super.paste(sender)
     }
 
     func toggleMarkdownTask(at location: Int) {
@@ -2686,13 +2730,21 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
             for: command, text: source, selection: selectedRange,
             syntaxResult: syntaxResult, tableColumn: tableColumn
         ) else { return false }
+        applyMarkdownChange(change)
+        if command == .insertTable {
+            markdownCellController.activateSourceSelection()
+        }
+        return true
+    }
+
+    private func applyMarkdownChange(_ change: MarkdownEditingChange) {
         let expected = ((text ?? "") as NSString).replacingCharacters(
             in: change.range, with: change.replacement
         )
         becomeFirstResponder()
         if (text ?? "").utf8.elementsEqual(expected.utf8) {
             selectedRange = expected.clampedSelection(change.selection)
-            return true
+            return
         }
         markdownState.isApplyingCommand = true
         defer { markdownState.isApplyingCommand = false }
@@ -2704,9 +2756,26 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         }
         // UIKit programmatic insertion does not consistently notify delegates.
         delegate?.textViewDidChange?(self)
-        if command == .insertTable {
-            markdownCellController.activateSourceSelection()
+    }
+
+    /// Wraps the selection as a link when the user pastes a URL over it or
+    /// types `[`. Returns false to leave the input to the text view.
+    private func linkSelection(pasted: String?) -> Bool {
+        guard isEditable, markedTextRange == nil, selectedRange.length > 0,
+              !markdownState.isApplyingCommand,
+              !markdownCellController.isActive else { return false }
+        let source = text ?? ""
+        let syntaxResult = markdownSyntaxCache.result(for: source)
+        let change = if let pasted {
+            MarkdownEditingRules.pastedLinkChange(
+                text: source, selection: selectedRange, pasted: pasted,
+                syntaxResult: syntaxResult)
+        } else {
+            MarkdownEditingRules.bracketChange(
+                text: source, selection: selectedRange, syntaxResult: syntaxResult)
         }
+        guard let change else { return false }
+        applyMarkdownChange(change)
         return true
     }
 
@@ -2835,6 +2904,7 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
            markdownLinkNavigation?.completionCommand?("accept") == true { return }
         if !markdownState.isApplyingCommand, !markdownState.isPasting,
            !markdownCellController.forwarding {
+            if text == "[", linkSelection(pasted: nil) { return }
             if text == "\t", performMarkdownCommand(.tableNextCell) { return }
             let command: MarkdownEditingCommand? = text == "\n"
                 ? .continueLine : (text == "\t" ? .indent : nil)
@@ -2862,6 +2932,11 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     }
 
     override func paste(_ sender: Any?) {
+        // A paste of several items (say, a URL and a photo) stays whole.
+        if selectedRange.length > 0, UIPasteboard.general.numberOfItems == 1,
+           let pasted = UIPasteboard.general.url?.absoluteString
+            ?? UIPasteboard.general.string,
+           linkSelection(pasted: pasted) { return }
         markdownState.isPasting = true
         defer { markdownState.isPasting = false }
         super.paste(sender)

@@ -53,6 +53,12 @@ struct NotebookLinkCompletion: Equatable {
             length: selection.location - start + closingLength), query: query)
     }
 
+    private static func isEscaped(_ location: Int, in text: NSString) -> Bool {
+        var cursor = location - 1
+        while cursor >= 0, text.character(at: cursor) == 92 { cursor -= 1 }
+        return (location - 1 - cursor) % 2 == 1
+    }
+
     /// `[label](query` with the caret at the end. A destination that looks
     /// like a web or mail address is left alone.
     private static func detectMarkdown(in text: String, selection: NSRange) -> Self? {
@@ -69,11 +75,19 @@ struct NotebookLinkCompletion: Equatable {
                 from: CharacterSet(charactersIn: "()[]<>\"\\:")) == nil,
               !["http", "www."].contains(where: query.lowercased().hasPrefix)
         else { return nil }
-        let labelStart = prefix.range(of: "[", options: .backwards,
+        // `\[` is label text, as in a wrapped selection that had brackets.
+        var labelStart = prefix.range(of: "[", options: .backwards,
             range: NSRange(location: 0, length: opening.location))
+        while labelStart.location != NSNotFound,
+              isEscaped(labelStart.location, in: prefix) {
+            labelStart = prefix.range(of: "[", options: .backwards,
+                range: NSRange(location: 0, length: labelStart.location))
+        }
         guard labelStart.location != NSNotFound else { return nil }
         let label = prefix.substring(with: NSRange(location: NSMaxRange(labelStart),
             length: opening.location - NSMaxRange(labelStart)))
+            .replacingOccurrences(of: #"\\([\[\]\\])"#, with: "$1",
+                                  options: .regularExpression)
         guard !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let start = line.location + labelStart.location
         let parenthesis = line.location + opening.location + 1

@@ -80,6 +80,38 @@ final class NativeEditorIntegrationTests: XCTestCase {
         XCTAssertEqual(try boundary.note.text, "**Moon 🪐**")
     }
 
+    func testTypedBracketWrapsSelectionAsLinkLabelAndUndoes() throws {
+        let source = "See Moon map"
+        let boundary = try DocumentBinding(note: TextDocument(text: source))
+        let editor = MarkdownEditor(
+            text: Binding(get: { boundary.text }, set: { boundary.text = $0 }),
+            mode: .livePreview
+        )
+        let mounted = mount(editor)
+        let textView = try XCTUnwrap(mounted.textView)
+        defer { mounted.tearDown() }
+        let label = (source as NSString).range(of: "Moon map")
+#if os(macOS)
+        textView.setSelectedRange(label)
+#else
+        textView.selectedRange = label
+#endif
+        insert("[", in: textView)
+        XCTAssertEqual(nativeText(in: textView), "See [Moon map]")
+        XCTAssertEqual(try boundary.note.text, "See [Moon map]")
+#if os(macOS)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 14, length: 0))
+#else
+        XCTAssertEqual(textView.selectedRange, NSRange(location: 14, length: 0))
+#endif
+        try XCTUnwrap(textView.undoManager).undo()
+        XCTAssertEqual(try boundary.note.text, source)
+
+        moveInsertionPointToEnd(of: textView)
+        insert("[", in: textView)
+        XCTAssertEqual(try boundary.note.text, source + "[")
+    }
+
     func testTaskToggleCommitsLiteralMarkdownAndUndoes() throws {
         let source = "- [ ] Pack a map"
         let boundary = try DocumentBinding(note: TextDocument(text: source))

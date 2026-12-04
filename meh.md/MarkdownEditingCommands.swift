@@ -1,4 +1,5 @@
 import Foundation
+import NoteCore
 
 enum MarkdownEditingCommand: CaseIterable, Hashable {
     case continueLine
@@ -643,6 +644,94 @@ enum MarkdownEditingRules {
                 length: 8
             )
         )
+    }
+
+    /// Pasting a URL over selected text links that text, like a pasted link
+    /// in Notion or VS Code, instead of replacing it with the bare URL.
+    static func pastedLinkChange(
+        text: String,
+        selection: NSRange,
+        pasted: String,
+        syntaxResult: MarkdownSyntaxResult? = nil
+    ) -> MarkdownEditingChange? {
+        guard let url = linkDestination(pasted) else { return nil }
+        return labelChange(text: text, selection: selection,
+                           syntaxResult: syntaxResult, destination: "(\(url))")
+    }
+
+    /// Typing `[` over selected text wraps it as a link label and leaves the
+    /// caret after `]`, so `(` goes on to the destination.
+    static func bracketChange(
+        text: String,
+        selection: NSRange,
+        syntaxResult: MarkdownSyntaxResult? = nil
+    ) -> MarkdownEditingChange? {
+        labelChange(text: text, selection: selection,
+                    syntaxResult: syntaxResult, destination: "")
+    }
+
+    /// Writes the selection as `[label]` plus `destination`, with the caret
+    /// after it. The selection must be plain text on one line, and the
+    /// result must read back as a link there; that rules out code blocks,
+    /// existing links and anything the label's text would break.
+    private static func labelChange(
+        text: String,
+        selection: NSRange,
+        syntaxResult: MarkdownSyntaxResult?,
+        destination: String
+    ) -> MarkdownEditingChange? {
+        let source = text as NSString
+        guard selection.length > 0, NSMaxRange(selection) <= source.length,
+              safeSelection(selection, in: source) == selection,
+              !isInCode(selection, source: source, syntaxResult: syntaxResult)
+        else { return nil }
+        let label = source.substring(with: selection)
+        guard !containsLineBreak(label),
+              !label.trimmingCharacters(in: .whitespaces).isEmpty,
+              linkDestination(label) == nil,
+              !NotebookLinkParser.parse(text).contains(where: {
+                  NSIntersectionRange($0.range, selection).length > 0
+              }) else { return nil }
+        let replacement = "[\(escapedLinkLabel(label))]\(destination)"
+        let link = NSRange(location: selection.location,
+                           length: replacement.utf16.count)
+        let probe = source.replacingCharacters(
+            in: selection, with: destination.isEmpty ? replacement + "(x)" : replacement)
+        guard NotebookLinkParser.parse(probe).contains(where: {
+            $0.kind == .markdown && !$0.isEmbed && $0.range.location == link.location
+                && (destination.isEmpty || $0.range.length == link.length)
+        }) else { return nil }
+        return MarkdownEditingChange(
+            range: selection,
+            replacement: replacement,
+            selection: NSRange(location: NSMaxRange(link), length: 0)
+        )
+    }
+
+    /// The pasted text as a link destination, when it is one URL with a
+    /// scheme. Unbalanced parentheses would end the destination early, so
+    /// those URLs go in angle brackets.
+    static func linkDestination(_ pasted: String) -> String? {
+        let candidate = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty,
+              candidate.rangeOfCharacter(
+                  from: .whitespacesAndNewlines.union(.controlCharacters)
+                      .union(CharacterSet(charactersIn: "<>\\"))
+              ) == nil,
+              let url = URL(string: candidate),
+              let scheme = url.scheme?.lowercased(),
+              candidate.lowercased().hasPrefix(scheme + ":") else { return nil }
+        let hasHost = candidate.dropFirst(scheme.count + 1).hasPrefix("//")
+            && !(url.host ?? "").isEmpty
+        guard hasHost || ["mailto", "tel", "sms"].contains(scheme)
+              && candidate.count > scheme.count + 1 else { return nil }
+        var depth = 0
+        for character in candidate {
+            if character == "(" { depth += 1 }
+            if character == ")" { depth -= 1 }
+            if depth < 0 { break }
+        }
+        return depth == 0 ? candidate : "<\(candidate)>"
     }
 
     private static func codeBlockChange(
