@@ -96,7 +96,6 @@ final class NotebookLinkStateTests: XCTestCase {
             "[Site](https:¦",
             "[Site](www.¦",
             "[Mail](mailto:¦",
-            "![Photo](¦",
             "`[Code](¦`",
             "```\n[Code](¦\n```",
             "[](¦",
@@ -109,9 +108,17 @@ final class NotebookLinkStateTests: XCTestCase {
         }
     }
 
+    func testEmbedsSuggestFiles() {
+        for example in ["![Photo](¦", "![](¦", "See ![](Tr¦", "![[Tr¦"] {
+            XCTAssertEqual(detectCompletion(in: example)?.isEmbed, true,
+                           "Expected a file completion in: \(example)")
+        }
+        XCTAssertEqual(detectCompletion(in: "[Photo](¦")?.isEmbed, false)
+    }
+
     func testMarkdownCompletionStaysOutOfExistingDestinations() {
         for example in ["[Read](No¦te.md)", "[Mail](¦https://example.com)",
-                        #"[Read](Plan.md¦ "Title")"#] {
+                        #"[Read](Plan.md¦ "Title")"#, #"![Photo](Tr¦ "Title")"#] {
             XCTAssertNil(detectCompletion(in: example), "Unexpected completion in: \(example)")
         }
         XCTAssertEqual(detectCompletion(in: "See [x](¦ and more")?.kind, .markdown(label: "x"))

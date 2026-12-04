@@ -14,6 +14,8 @@ struct NotebookLinkCompletion: Equatable {
     let range: NSRange
     let query: String
     var kind: Kind = .wiki
+    /// After `!`, as in `![[` or `![label](`: only files can be included.
+    var isEmbed = false
 
     /// What suggestions search for. Until something is typed after `(`,
     /// a Markdown link searches for its label.
@@ -44,13 +46,14 @@ struct NotebookLinkCompletion: Equatable {
         // Do not offer authoring inside an existing link or code example.
         let probe = (text as NSString).replacingCharacters(
             in: NSRange(location: selection.location, length: 0), with: query.isEmpty ? "Note]]" : "]]")
-        guard NotebookLinkParser.parse(probe).contains(where: {
-            $0.kind == .wiki && !$0.isEmbed && $0.range.location == start
-        }) else { return nil }
+        guard let link = NotebookLinkParser.parse(probe).first(where: {
+            $0.kind == .wiki && NSMaxRange($0.range) > start && $0.range.location <= start
+        }), link.destinationRange.location == start + 2 else { return nil }
         let suffix = source.substring(from: selection.location)
         let closingLength = suffix.hasPrefix("]]") ? 2 : 0
         return Self(range: NSRange(location: start,
-            length: selection.location - start + closingLength), query: query)
+            length: selection.location - start + closingLength), query: query,
+            isEmbed: link.isEmbed)
     }
 
     private static func isEscaped(_ location: Int, in text: NSString) -> Bool {
@@ -88,7 +91,10 @@ struct NotebookLinkCompletion: Equatable {
             length: opening.location - NSMaxRange(labelStart)))
             .replacingOccurrences(of: #"\\([\[\]\\])"#, with: "$1",
                                   options: .regularExpression)
-        guard !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let isEmbed = labelStart.location > 0
+            && prefix.character(at: labelStart.location - 1) == 0x21
+        // An embed's label is optional; a link without one shows nothing.
+        guard isEmbed || !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         let start = line.location + labelStart.location
         let parenthesis = line.location + opening.location + 1
         // Probe the structure with a plain destination, since spaces end a
@@ -100,19 +106,20 @@ struct NotebookLinkCompletion: Equatable {
         if let next = suffix.unicodeScalars.first, !hasClosing,
            !CharacterSet.newlines.contains(next) {
             if !CharacterSet.whitespaces.contains(next) { return nil }
-            if NotebookLinkParser.parse(text).contains(where: { $0.range.location == start }) {
+            let linkStart = start - (isEmbed ? 1 : 0)
+            if NotebookLinkParser.parse(text).contains(where: { $0.range.location == linkStart }) {
                 return nil
             }
         }
         let probe = source.replacingCharacters(
             in: NSRange(location: parenthesis + 1, length: selection.location - parenthesis - 1),
             with: hasClosing ? "x" : "x)")
-        guard NotebookLinkParser.parse(probe).contains(where: {
-            $0.kind == .markdown && !$0.isEmbed && $0.range.location == start
-        }) else { return nil }
+        guard let link = NotebookLinkParser.parse(probe).first(where: {
+            $0.kind == .markdown && NSMaxRange($0.range) > start && $0.range.location <= start
+        }), link.range.location == start - (link.isEmbed ? 1 : 0) else { return nil }
         return Self(range: NSRange(location: parenthesis,
             length: selection.location - parenthesis + (hasClosing ? 1 : 0)),
-            query: query, kind: .markdown(label: label))
+            query: query, kind: .markdown(label: label), isEmbed: link.isEmbed)
     }
 }
 
@@ -176,6 +183,9 @@ final class NotebookLinkState {
     }
 
     private(set) var notes: [NotebookLinkNote] = []
+    /// Files a link or embed can reach. The Insert Link picker lists notes
+    /// only; completions list both.
+    private(set) var files: [NotebookLinkNote] = []
     private(set) var backlinks: [NotebookBacklink] = []
     private(set) var unavailableCount = 0
     private(set) var headingNames: [UUID: [String]] = [:]
@@ -198,7 +208,9 @@ final class NotebookLinkState {
         error = nil
         // Note names and paths are already in the catalog. Authoring should
         // not wait for every body to be read for aliases, headings, or backlinks.
-        notes = replica.linkNotes
+        let targets = replica.linkTargets
+        notes = targets.filter { !$0.isFile }
+        files = targets.filter(\.isFile)
         suggestionCache = nil
         defer { if request == generation { isLoading = false } }
         do {
@@ -223,6 +235,7 @@ final class NotebookLinkState {
             corpusReplicaID = ObjectIdentifier(replica)
             revision = expected == replica.searchRevision ? expected : nil
             notes = source.notes.filter { !$0.isFile }
+            files = source.notes.filter(\.isFile)
             noteAliases = derived.1
             suggestionCache = nil
             headingNames = derived.2
@@ -274,44 +287,57 @@ final class NotebookLinkState {
     /// With `thenRecent`, the recent notes follow the matches, as for an
     /// empty query.
     func suggestions(for query: String, excluding excludedID: UUID? = nil,
-                     recentIDs: [UUID] = [], thenRecent: Bool = false) -> [NotebookLinkNote] {
+                     recentIDs: [UUID] = [], thenRecent: Bool = false,
+                     targets: SuggestionTargets = .notes) -> [NotebookLinkNote] {
         // Rendering and arrow keys ask for the same list on every keystroke.
         let key = SuggestionKey(query: query, excludedID: excludedID, recentIDs: recentIDs,
-                                thenRecent: thenRecent)
+                                thenRecent: thenRecent, targets: targets)
         if let cached = suggestionCache, cached.key == key { return cached.notes }
-        var result = rankedSuggestions(for: query, excluding: excludedID, recentIDs: recentIDs)
+        let candidates = switch targets {
+        case .notes: notes
+        case .files: files
+        case .all: notes + files
+        }
+        var result = rankedSuggestions(for: query, in: candidates, excluding: excludedID,
+                                       recentIDs: recentIDs)
         if thenRecent, !query.isEmpty {
             let matched = Set(result.map(\.id))
-            result += rankedSuggestions(for: "", excluding: excludedID, recentIDs: recentIDs)
+            result += rankedSuggestions(for: "", in: candidates, excluding: excludedID,
+                                        recentIDs: recentIDs)
                 .filter { !matched.contains($0.id) }
         }
         suggestionCache = (key, result)
         return result
     }
 
-    /// Notes for a `[[` or `](` completion. Right after `](`, the notes the
-    /// label names come first and the recent notes follow, so the list opens
-    /// before anything is typed.
+    /// Notes and files for a `[[` or `](` completion, and only files after
+    /// `!`. Right after `](`, the ones the label names come first and the
+    /// recent ones follow, so the list opens before anything is typed.
     func suggestions(for completion: NotebookLinkCompletion, excluding excludedID: UUID? = nil,
                      recentIDs: [UUID] = []) -> [NotebookLinkNote] {
         suggestions(for: completion.searchText, excluding: excludedID, recentIDs: recentIDs,
-                    thenRecent: completion.isMarkdown && completion.query.isEmpty)
+                    thenRecent: completion.isMarkdown && completion.query.isEmpty,
+                    targets: completion.isEmbed ? .files : .all)
     }
+
+    enum SuggestionTargets: Equatable { case notes, files, all }
 
     private struct SuggestionKey: Equatable {
         let query: String
         let excludedID: UUID?
         let recentIDs: [UUID]
         let thenRecent: Bool
+        let targets: SuggestionTargets
     }
 
-    private func rankedSuggestions(for query: String, excluding excludedID: UUID?,
+    private func rankedSuggestions(for query: String, in candidates: [NotebookLinkNote],
+                                   excluding excludedID: UUID?,
                                    recentIDs: [UUID]) -> [NotebookLinkNote] {
         let name = (query.components(separatedBy: "#").first ?? query)
             .trimmingCharacters(in: .whitespaces)
         var recency: [UUID: Int] = [:]
         for (index, id) in recentIDs.enumerated() where recency[id] == nil { recency[id] = index }
-        let ranked: [(note: NotebookLinkNote, tier: Int, title: String)] = notes.compactMap { note in
+        let ranked: [(note: NotebookLinkNote, tier: Int, title: String)] = candidates.compactMap { note in
             guard note.id != excludedID else { return nil }
             let title = NotebookNoteName.title(from: note.name)
             guard let tier = Self.matchTier(name, title: title, path: note.fullPath,
@@ -360,7 +386,7 @@ final class NotebookLinkState {
 
     func clear() {
         generation += 1
-        notes = []; backlinks = []; corpus = nil; revision = nil; noteAliases = [:]
+        notes = []; files = []; backlinks = []; corpus = nil; revision = nil; noteAliases = [:]
         suggestionCache = nil
         backlinkScope = nil; corpusReplicaID = nil
         unavailableCount = 0; headingNames = [:]; isLoading = false; error = nil

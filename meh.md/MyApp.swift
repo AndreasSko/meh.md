@@ -198,6 +198,7 @@ struct NotebookFormatCommands: Commands {
             item("Highlight", .highlight, "e", [.command, .shift])
             item("Inline Code", .inlineCode, "c", [.command, .shift])
             item("Link", .link, "k")
+            item("Include File…", .includeFile)
             Divider()
             item("Heading", .heading, "h", [.command, .shift])
             item("Task", .taskList)

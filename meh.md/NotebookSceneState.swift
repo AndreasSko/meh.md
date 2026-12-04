@@ -123,6 +123,8 @@ final class NotebookSceneState {
     var showingBacklinks = false
     var backlinkDeparture: NotebookLinkNavigationHistory.Visit?
     var linkInsertion: NotebookLinkInsertionRequest?
+    /// Include File's picker, for the note and selection it was asked from.
+    var fileInsertion: NotebookLinkInsertionRequest?
     var linkChoices: [NotebookLinkNote] = []
     var linkChoiceFragment: String?
     var missingLink: NotebookLinkOccurrence?
@@ -258,7 +260,7 @@ final class NotebookSceneState {
             && !choosingImportSource && !showingTextSize
             && movingIDs.isEmpty && deletionSelection == nil
             && errorMessage == nil && sharedImportID == nil
-            && !showingBacklinks && linkInsertion == nil
+            && !showingBacklinks && linkInsertion == nil && fileInsertion == nil
             && linkChoices.isEmpty && missingLink == nil
             && workspace?.isResetPending != true
     }

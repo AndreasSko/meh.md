@@ -62,6 +62,8 @@ final class MarkdownEditorNavigation {
     var openURL: ((URL) -> Void)?
     var linkActivationChanged: (() -> Void)?
     var requestLink: ((String, NSRange) -> Void)?
+    /// Include File: the picker of the notebook's files.
+    var requestFile: ((String, NSRange) -> Void)?
     var selectionChanged: ((String, NSRange, Bool) -> Void)?
     var insertLink: ((MarkdownEditingChange, String) -> Bool)?
     fileprivate var linkInsertionViews: [MarkdownLinkInsertionView] = []
@@ -758,6 +760,10 @@ final class MarkdownTextView: NSTextView {
         }
         guard isEditable, !hasMarkedText() else { return false }
         if command == .link, let request = markdownLinkNavigation?.requestLink {
+            request(string, selectedRange())
+            return true
+        }
+        if command == .includeFile, let request = markdownLinkNavigation?.requestFile {
             request(string, selectedRange())
             return true
         }
@@ -2720,6 +2726,10 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         guard isEditable, markedTextRange == nil,
               !markdownState.isApplyingCommand else { return false }
         if command == .link, let request = markdownLinkNavigation?.requestLink {
+            request(text ?? "", selectedRange)
+            return true
+        }
+        if command == .includeFile, let request = markdownLinkNavigation?.requestFile {
             request(text ?? "", selectedRange)
             return true
         }

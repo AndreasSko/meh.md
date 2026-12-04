@@ -18,6 +18,8 @@ enum MarkdownEditingCommand: CaseIterable, Hashable {
     case heading5
     case heading6
     case link
+    /// Opens the file picker; the scene writes `![](file)`.
+    case includeFile
     case inlineCode
     case codeBlock
     case taskList
@@ -128,6 +130,8 @@ enum MarkdownEditingRules {
             )
         case .link:
             return linkChange(in: source, selection: selection)
+        case .includeFile:
+            return nil
         case .inlineCode:
             return inlineCodeChange(in: source, selection: selection)
         case .codeBlock:
