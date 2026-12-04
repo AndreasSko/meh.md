@@ -788,6 +788,7 @@ public struct NotebookLinkLocation: Sendable, Equatable, Codable {
     }
 }
 
+/// A note or file that links can reach.
 public struct NotebookLinkNote: Sendable, Equatable {
     public let id: UUID
     public let name: String
@@ -797,13 +798,17 @@ public struct NotebookLinkNote: Sendable, Equatable {
     public let rootPath: String?
 
     public let formerLocations: [NotebookLinkLocation]
+    /// An attachment rather than a note. Only files can be embedded, and a
+    /// Markdown link with an extension other than `.md` reaches only files.
+    public let isFile: Bool
 
     public init(id: UUID, name: String, path: String, rootID: UUID? = nil,
                 rootPath: String? = nil,
-                formerLocations: [NotebookLinkLocation] = []) {
+                formerLocations: [NotebookLinkLocation] = [], isFile: Bool = false) {
         self.id = id; self.name = name; self.path = path
         self.rootID = rootID; self.rootPath = rootPath
         self.formerLocations = formerLocations
+        self.isFile = isFile
     }
 
     var location: NotebookLinkLocation {
@@ -914,6 +919,7 @@ public enum NotebookLinkDestination {
 }
 
 public enum NotebookLinkResolution: Sendable, Equatable {
+    /// `noteID` names a note, or a file for embeds and links to files.
     case resolved(noteID: UUID, fragment: String?)
     case missing(destination: String)
     case ambiguous([UUID])
@@ -995,6 +1001,7 @@ public enum NotebookLinkResolver {
             let path: String
             let fragment: String?
             let ext: String
+            var isMarkdownFile: Bool { ext == "md" || ext == "markdown" }
             let usesRelativePaths: Bool
             let wantedWikiPath: String?
 
@@ -1017,6 +1024,7 @@ public enum NotebookLinkResolver {
         private let currentWiki: [Scope: [String: Set<UUID>]]
         private let historicalWiki: [Scope: [String: Set<UUID>]]
         private let hasHistory: Bool
+        private let files: Set<UUID>
 
         public init(notes: [NotebookLinkNote]) {
             var sources: [UUID: Source] = [:]
@@ -1034,6 +1042,7 @@ public enum NotebookLinkResolver {
                 historicalEntries += variants.map { Entry(id: note.id, location: $0) }
             }
             self.sources = sources
+            files = Set(notes.filter(\.isFile).map(\.id))
             hasHistory = notes.contains { !$0.formerLocations.isEmpty }
             currentPaths = Self.pathLookup(currentEntries)
             currentWiki = Self.wikiLookup(currentEntries,
@@ -1060,7 +1069,19 @@ public enum NotebookLinkResolver {
 
         private func resolve(_ occurrence: NotebookLinkOccurrence, sourceID: UUID,
                              includeHistory: Bool) -> NotebookLinkResolution {
-            guard !occurrence.isEmbed else { return .unsupported }
+            let result = resolveTarget(occurrence, sourceID: sourceID,
+                                       includeHistory: includeHistory)
+            // Only files can be embedded; `![[Note]]` stays unsupported.
+            guard occurrence.isEmbed else { return result }
+            switch result {
+            case .resolved(let id, _) where files.contains(id): return result
+            case .ambiguous(let ids) where ids.allSatisfy(files.contains): return result
+            default: return .unsupported
+            }
+        }
+
+        private func resolveTarget(_ occurrence: NotebookLinkOccurrence, sourceID: UUID,
+                                   includeHistory: Bool) -> NotebookLinkResolution {
             if occurrence.kind == .url {
                 return NotebookLinkParser.url(of: occurrence).map { .external($0) } ?? .unsupported
             }
@@ -1086,17 +1107,14 @@ public enum NotebookLinkResolver {
             if destination.path.isEmpty {
                 return .resolved(noteID: sourceID, fragment: destination.fragment)
             }
-            if occurrence.kind == .markdown, !destination.ext.isEmpty,
-               destination.ext != "md", destination.ext != "markdown" {
-                return .unsupported
-            }
-            let currentIDs = candidates(destination, source: source.current,
-                                        paths: currentPaths, wiki: currentWiki)
+            let embed = occurrence.isEmbed
+            let currentIDs = targets(candidates(destination, source: source.current,
+                                                paths: currentPaths, wiki: currentWiki),
+                                     destination, kind: occurrence.kind, embed: embed)
             let current = resolution(currentIDs, destination: destination)
-            // Dotted wiki titles remain valid historical note names. A wiki
-            // miss with a non-Markdown extension must still consult history.
-            if !includeHistory || !hasHistory
-                || current == .unsupported && occurrence.kind == .markdown {
+            // Dotted wiki titles remain valid historical note names. A miss
+            // with a non-Markdown extension must still consult history.
+            if !includeHistory || !hasHistory {
                 return finish(current)
             }
             var ids = Set<UUID>()
@@ -1107,9 +1125,25 @@ public enum NotebookLinkResolver {
                 // admits only this selected source location for self links.
                 candidates.remove(sourceID)
                 if matchesSelf(destination, source: variant) { candidates.insert(sourceID) }
-                ids.formUnion(candidates)
+                ids.formUnion(targets(candidates, destination, kind: occurrence.kind,
+                                      embed: embed))
             }
             return finish(ids.isEmpty ? current : resolution(ids, destination: destination))
+        }
+
+        /// Which candidates a destination can mean. Embeds reach files only,
+        /// and a Markdown path with another extension than `.md` too, as it
+        /// always did. Where a note and a file share a path without an
+        /// extension, the note wins.
+        private func targets(_ ids: Set<UUID>, _ destination: Destination,
+                             kind: NotebookLinkKind, embed: Bool) -> Set<UUID> {
+            let found = ids.intersection(files)
+            if embed { return found }
+            if destination.isMarkdownFile || destination.ext.isEmpty {
+                let notes = ids.subtracting(found)
+                return notes.isEmpty ? ids : notes
+            }
+            return kind == .markdown ? found : ids
         }
 
         private func candidates(_ destination: Destination, source: Location,

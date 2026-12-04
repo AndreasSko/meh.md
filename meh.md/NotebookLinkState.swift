@@ -222,7 +222,7 @@ final class NotebookLinkState {
             corpus = source
             corpusReplicaID = ObjectIdentifier(replica)
             revision = expected == replica.searchRevision ? expected : nil
-            notes = source.notes
+            notes = source.notes.filter { !$0.isFile }
             noteAliases = derived.1
             suggestionCache = nil
             headingNames = derived.2
