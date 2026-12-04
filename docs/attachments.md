@@ -31,6 +31,47 @@ snippets or widgets. Markdown export and Markdown copies hold notes only;
 so do [backups](markdown-backups.md) for now. Settings › Storage lists the
 bytes of files under Attachments.
 
+## Files in notes
+
+A note can show files from its notebook. An embed such as `![](tram.jpg)`
+alone on its line shows the image below the line in Live Preview, Reading
+Mode and Speaker Mode, at its own size and never wider than the text. Other
+files show as a card with their icon, name, kind and size; a file not
+downloaded yet adds "Downloads when you open it". A tap opens Quick Look.
+The menu also has Show Markdown, which puts the caret on the line so its
+Markdown shows above the image. Embeds inside a sentence, list or quote
+stay text, and Source mode shows only text.
+
+A path that reaches no file shows an orange "File not found" card,
+or "In Trash" when a file of that name is in the Trash. Trashing a file
+doesn't warn about the notes that show it. A width written for Obsidian,
+as in `![[tram.jpg|300]]` or `![Tram|300](tram.jpg)`, is followed; the
+app never writes one.
+
+Files get into a note in these ways:
+
+- **Include File…**, the paperclip in the formatting bar and an item in
+  the Format menu, lists the notebook's files and writes `![](…)`. Insert
+  Link stays for notes and web addresses.
+- **Suggestions**: `[[` and `](` list files with the notes; `![[` and
+  `![](` list only files. A plain link such as `[budget](Budget.csv)`
+  opens the file in Quick Look.
+- **Drop or paste** a file or image from another app. It is copied into
+  the note's folder and referenced on a line of its own. A name the folder
+  already uses gets a number, as in `IMG_1 (2).jpg`. Real text still
+  pastes as text; text that only names the file, as Finder and Safari add
+  it, doesn't count. Paste and Match Style on the Mac always pastes text.
+  Files dragged from the notebook's own list are referenced, not copied.
+- **Share** a file to meh.md, or use Open With on the Mac. The sheet that
+  asks where to save it starts at the top level.
+
+Paths are relative to the note, with spaces written as `%20`, and
+`tram.jpg` rather than `./tram.jpg` for a file next to the note. A path
+without `./` also reaches a file from the notebook's top, as Obsidian
+writes it. Moving or renaming a file, or the note, updates these paths
+like the links between notes; see
+[connected notes](connected-notes.md).
+
 ## Older versions
 
 Older versions of meh.md can't read a notebook with files. The first file
@@ -103,6 +144,23 @@ Each backend stores one object per file ID:
   support.
 - **The [local sync service](local-sync-service.md)**:
   `/v2/attachments`, for tests.
+
+### Showing files in notes
+
+The Markdown stays in the text. Live Preview collapses an embed's line
+while the caret is elsewhere and gives the line extra space below; a
+native view, placed like the table overlays, shows the image or card in
+that space. Images are drawn from a thumbnail ImageIO makes away from the
+main thread, and their pixel sizes are read once per digest. The scene
+decides what each embed shows, from a lookup it builds once per catalog
+change, since typing asks on every keystroke.
+
+Drops and pastes go through the text view's paste delegate on iOS, which
+handles both, and through the pasteboard on the Mac. Each file is copied
+to a folder of its own first, so two files of the same name can arrive
+together, then renamed and imported into the note's folder. Shared files
+are read before a notebook is chosen, so they wait in a staging store and
+move into the notebook's store on Save Here.
 
 ## Limits
 
