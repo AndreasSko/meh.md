@@ -206,6 +206,121 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         ))
     }
 
+    func testQuoteGoesAfterListMarkers() throws {
+        try assertChange(
+            .quote,
+            text: "* Eggs",
+            selection: NSRange(location: 4, length: 0),
+            equals: "* > Eggs",
+            selected: NSRange(location: 6, length: 0)
+        )
+        try assertChange(
+            .quote,
+            text: "* > Eggs",
+            selection: NSRange(location: 6, length: 0),
+            equals: "* Eggs",
+            selected: NSRange(location: 4, length: 0)
+        )
+        try assertChange(
+            .quote,
+            text: "  12. Eggs",
+            selection: NSRange(location: 7, length: 0),
+            equals: "  12. > Eggs",
+            selected: NSRange(location: 9, length: 0)
+        )
+        try assertChange(
+            .quote,
+            text: "-",
+            selection: NSRange(location: 1, length: 0),
+            equals: "- > ",
+            selected: NSRange(location: 4, length: 0)
+        )
+        // Each item gets its own quote; the blank line keeps the list going.
+        let list = "- One\n\n- Two"
+        try assertChange(
+            .quote,
+            text: list,
+            selection: NSRange(location: 0, length: (list as NSString).length),
+            equals: "- > One\n\n- > Two",
+            selected: NSRange(location: 0, length: 16)
+        )
+        // A quote around the list is removed where it is.
+        try assertChange(
+            .quote,
+            text: "> - Eggs",
+            selection: NSRange(location: 6, length: 0),
+            equals: "- Eggs",
+            selected: NSRange(location: 4, length: 0)
+        )
+        // An item's continuation lines stay in the item.
+        let item = "- Parent\n  continuation\n  - Child"
+        try assertChange(
+            .quote,
+            text: item,
+            selection: NSRange(location: 0, length: (item as NSString).length),
+            equals: "- > Parent\n  > continuation\n  - > Child",
+            selected: NSRange(location: 0, length: 39)
+        )
+        try assertChange(
+            .quote,
+            text: item,
+            selection: NSRange(location: 15, length: 0),
+            equals: "- Parent\n  > continuation\n  - Child",
+            selected: NSRange(location: 17, length: 0)
+        )
+        // Deep and tab-indented continuations toggle in place.
+        let deep = "- Parent\n  - Child\n    continuation"
+        try assertChange(
+            .quote,
+            text: deep,
+            selection: NSRange(location: 25, length: 0),
+            equals: "- Parent\n  - Child\n    > continuation",
+            selected: NSRange(location: 27, length: 0)
+        )
+        let deepQuoted = "- Parent\n  - Child\n    > continuation"
+        try assertChange(
+            .quote,
+            text: deepQuoted,
+            selection: NSRange(location: 27, length: 0),
+            equals: deep,
+            selected: NSRange(location: 25, length: 0)
+        )
+        try assertChange(
+            .quote,
+            text: "1. Parent\n\tcontinuation",
+            selection: NSRange(location: 11, length: 0),
+            equals: "1. Parent\n\t> continuation",
+            selected: NSRange(location: 13, length: 0)
+        )
+        // Prose around a list still becomes one quote.
+        let mixed = "Intro\n\nMore\n\n- Item"
+        try assertChange(
+            .quote,
+            text: mixed,
+            selection: NSRange(location: 0, length: (mixed as NSString).length),
+            equals: "> Intro\n>\n> More\n\n- > Item",
+            selected: NSRange(location: 2, length: 24)
+        )
+        // Text the parser doesn't read as a marker must not turn into one.
+        for text in ["1234567890. Eggs", "- - [ ] Eggs", "- - Eggs"] {
+            try assertChange(
+                .quote,
+                text: text,
+                selection: NSRange(location: 0, length: 0),
+                equals: "> " + text,
+                selected: NSRange(location: 2, length: 0)
+            )
+        }
+        // A task keeps its checkbox right after the marker.
+        try assertChange(
+            .quote,
+            text: "- [ ] Eggs",
+            selection: NSRange(location: 8, length: 0),
+            equals: "> - [ ] Eggs",
+            selected: NSRange(location: 10, length: 0)
+        )
+    }
+
     func testSnippetCaretGoesToFirstBlank() {
         let legs = "11/10 – Legs\n- Squats: \n- Lunges: \n"
         XCTAssertEqual(MarkdownEditingRules.firstBlankOffset(in: legs), 23)
