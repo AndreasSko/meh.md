@@ -13,11 +13,138 @@ struct NotebookEmbedCatalog {
 
 extension NotebookSceneState {
     func configureEmbeds() {
-        editorNavigation.embedContent = { [weak self] occurrence in
+        let navigation = editorNavigation
+        navigation.embedContent = { [weak self] occurrence in
             self?.embedContent(for: occurrence)
         }
+        // Captures the note when the drop or paste starts: by the time the
+        // files are read, another note may be open.
+        navigation.prepareFileInclusion = { [weak self] in
+            guard let self, let sourceID = selectedID,
+                  let notebookID = replica.catalogSnapshot?.notebookID else { return nil }
+            return { [weak self] urls in
+                await self?.includeFiles(urls, from: sourceID, notebookID: notebookID) ?? []
+            }
+        }
+        navigation.includeDraggedFiles = { [weak self] in
+            self?.includeDraggedFiles()
+        }
+        navigation.reportError = { [weak self] error in
+            self?.errorMessage = error.localizedDescription
+        }
         // An editor may already show a note.
-        editorNavigation.refreshEmbeds()
+        navigation.refreshEmbeds()
+    }
+
+    /// What Include File writes: `![](tram.jpg)` for a file, a link for a
+    /// note. `tram.jpg` rather than `./tram.jpg` for a file next to the
+    /// note, as people write it by hand, unless that would reach another.
+    func includeMarkdown(for id: UUID, label: String = "", from sourceID: UUID? = nil) -> String? {
+        guard let sourceID = sourceID ?? selectedID,
+              let source = replica.linkNotes.first(where: { $0.id == sourceID }),
+              let target = replica.linkTargets.first(where: { $0.id == id }),
+              let destination = NotebookLinkDestination.make(
+                target: target, source: source, kind: .markdown) else { return nil }
+        var written = destination
+        // Former locations count too: a file once called `tram.jpg` would
+        // make the short path reach two files.
+        let reached = NotebookLinkResolution.resolved(noteID: target.id, fragment: nil)
+        let targets = replica.linkTargets
+        if destination.hasPrefix("./"),
+           let probe = NotebookLinkParser.parse("![](\(destination.dropFirst(2)))").first,
+           NotebookLinkResolver.resolveCurrent(probe, sourceID: source.id, notes: targets) == reached,
+           NotebookLinkResolver.resolve(probe, sourceID: source.id, notes: targets) == reached {
+            written = String(destination.dropFirst(2))
+        }
+        var label = label.contains("\n") ? "" : label
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "[", with: "\\[")
+            .replacingOccurrences(of: "]", with: "\\]")
+        guard target.isFile else {
+            if label.isEmpty { label = (target.name as NSString).deletingPathExtension }
+            return "[\(label)](\(written))"
+        }
+        return "![\(label)](\(written))"
+    }
+
+    /// Files dragged from the notebook's own list into the open note.
+    /// They stay where they are; the note only points at them.
+    func includeDraggedFiles() -> [String]? {
+        guard let drag = browserDrag.drag,
+              drag.notebookID == replica.catalogSnapshot?.notebookID else { return nil }
+        let files = drag.itemIDs.compactMap { id in
+            replica.placements.first { $0.item.id == id && !$0.isInTrash }
+        }
+        guard files.count == drag.itemIDs.count,
+              files.allSatisfy({ $0.item.kind == .attachment }) else { return nil }
+        let references = files.compactMap { includeMarkdown(for: $0.item.id) }
+        return references.isEmpty ? nil : references
+    }
+
+    /// Files from another app: copied next to the open note under a name
+    /// nothing there uses yet, then referenced. One drop or paste at a
+    /// time, since an import holds the notebook.
+    func includeFiles(_ urls: [URL], from sourceID: UUID, notebookID: UUID) async -> [String] {
+        let previous = fileInclusion
+        let task = Task { @MainActor [weak self] () -> [String] in
+            await previous?.value
+            return await self?.importIncluded(urls, from: sourceID, notebookID: notebookID) ?? []
+        }
+        fileInclusion = Task { _ = await task.value }
+        return await task.value
+    }
+
+    private func importIncluded(
+        _ urls: [URL], from sourceID: UUID, notebookID: UUID
+    ) async -> [String] {
+        guard replica.catalogSnapshot?.notebookID == notebookID,
+              let note = replica.placements.first(where: {
+                  $0.item.id == sourceID && !$0.isInTrash
+              }) else { return [] }
+        let parentID = note.parentID
+        var names: [String] = []
+        var named: [URL] = []
+        for url in urls where !url.hasDirectoryPath {
+            let name = replica.availableName(for: url.lastPathComponent, in: parentID,
+                                             alsoTaken: names)
+            let target = url.deletingLastPathComponent().appending(path: name)
+            if target != url {
+                do { try FileManager.default.moveItem(at: url, to: target) } catch {
+                    errorMessage = error.localizedDescription
+                    return []
+                }
+            }
+            names.append(name)
+            named.append(target)
+        }
+        guard !named.isEmpty else { return [] }
+        var plan: NotebookImportPlan?
+        do {
+            let scanned = try await NotebookImportScanner(attachments: replica.attachments)
+                .scan(urls: named)
+            plan = scanned
+            // Unlike Import, this leaves the editor alone: the note isn't
+            // part of the import, and the keyboard stays up.
+            guard !busy else { throw NotebookReplicaError.busy }
+            busy = true
+            defer { busy = false }
+            try await replica.importMarkdown(scanned, parentID: parentID)
+            workspace?.contentDidSave(trigger: "files included")
+            // The files are in place either way; only the open note gets
+            // the references.
+            guard selectedID == sourceID else {
+                errorMessage = String(localized: "The files were added next to the note, which was closed before they could be included.")
+                return []
+            }
+            return names.compactMap { name in
+                scanned.entries.first { $0.parentID == nil && $0.name == name }
+                    .flatMap { includeMarkdown(for: $0.id, from: sourceID) }
+            }
+        } catch {
+            if let plan { replica.discardUnsavedImport(plan) }
+            errorMessage = error.localizedDescription
+            return []
+        }
     }
 
     private var embedCatalog: NotebookEmbedCatalog {

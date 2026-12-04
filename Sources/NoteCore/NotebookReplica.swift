@@ -1218,6 +1218,30 @@ public final class NotebookReplica {
         }
     }
 
+    /// A name nothing else in the folder uses, as in `IMG_1 (2).jpg`, so
+    /// a file added beside others never shows under a collision name.
+    public func availableName(
+        for name: String, in parentID: UUID?, alsoTaken: [String] = []
+    ) -> String {
+        let occupied = Set((placements.filter { !$0.isInTrash && $0.parentID == parentID }
+            .flatMap { [$0.item.name, $0.displayName] } + alsoTaken)
+            .map(NotebookName.collisionKey))
+        guard occupied.contains(NotebookName.collisionKey(name)) else { return name }
+        let pathExtension = (name as NSString).pathExtension
+        let tail = pathExtension.isEmpty || pathExtension.utf8.count > 200
+            ? "" : "." + pathExtension
+        let stem = String(name.dropLast(tail.count))
+        var number = 2
+        while true {
+            let suffix = " (\(number))" + tail
+            var trimmed = stem
+            while trimmed.utf8.count + suffix.utf8.count > 255 { trimmed.removeLast() }
+            let candidate = trimmed + suffix
+            if !occupied.contains(NotebookName.collisionKey(candidate)) { return candidate }
+            number += 1
+        }
+    }
+
     /// Removes the copied files of an import that failed before it was
     /// saved. A saved import keeps them, so it can resume.
     public func discardUnsavedImport(_ plan: NotebookImportPlan) {

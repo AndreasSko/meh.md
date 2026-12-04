@@ -823,6 +823,22 @@ public struct NotebookLinkNote: Sendable, Equatable {
 /// resolve the result against their corpus before applying it. `fragment` is
 /// literal source text after the first `#`, so existing escaping is preserved.
 public enum NotebookLinkDestination {
+    /// References to write at `range`, one per line and on lines of their
+    /// own, so each embed shows as an image or card.
+    public static func ownLines(
+        _ references: [String], replacing range: NSRange, in text: String
+    ) -> String {
+        let source = text as NSString
+        var result = references.joined(separator: "\n")
+        if range.location > 0, source.character(at: range.location - 1) != 10 {
+            result = "\n" + result
+        }
+        if NSMaxRange(range) < source.length, source.character(at: NSMaxRange(range)) != 10 {
+            result += "\n"
+        }
+        return result
+    }
+
     public static func make(
         target: NotebookLinkNote,
         source: NotebookLinkNote,
