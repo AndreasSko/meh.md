@@ -92,6 +92,16 @@ final class NotebookFileLinkTests: XCTestCase {
             occurrence, sourceID: source.id, notes: notes), .unsupported)
     }
 
+    func testAvailableNameKeepsTheExtension() async throws {
+        let replica = try await replica()
+        let folder = try await replica.createFolder(name: "Photos")
+        _ = try await importFile("IMG_1.jpg", into: replica, parentID: folder)
+        XCTAssertEqual(replica.availableName(for: "img_1.JPG", in: folder), "img_1 (2).JPG")
+        XCTAssertEqual(replica.availableName(for: "IMG_1.jpg", in: folder,
+                                             alsoTaken: ["IMG_1 (2).jpg"]), "IMG_1 (3).jpg")
+        XCTAssertEqual(replica.availableName(for: "IMG_1.jpg", in: nil), "IMG_1.jpg")
+    }
+
     // MARK: Link upkeep
 
     private func replica() async throws -> NotebookReplica {

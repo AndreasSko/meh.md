@@ -442,24 +442,10 @@ extension NotebookSceneState {
     func insertPickedFile(_ target: NotebookLinkNote, request: NotebookLinkInsertionRequest) {
         defer { fileInsertion = nil }
         guard selectedID == request.sourceID,
-              let source = replica.linkNotes.first(where: { $0.id == request.sourceID }),
-              let file = replica.linkTargets.first(where: { $0.id == target.id && $0.isFile }),
-              let destination = NotebookLinkDestination.make(
-                target: file, source: source, kind: .markdown) else { return }
-        let label = request.label.contains("\n") ? "" : request.label
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "[", with: "\\[")
-            .replacingOccurrences(of: "]", with: "\\]")
-        // `tram.jpg` rather than `./tram.jpg` for a file next to the note,
-        // as people write it by hand, unless that would reach another file.
-        var written = destination
-        if destination.hasPrefix("./"),
-           let probe = NotebookLinkParser.parse("![](\(destination.dropFirst(2)))").first,
-           NotebookLinkResolver.resolveCurrent(probe, sourceID: source.id,
-               notes: replica.linkTargets) == .resolved(noteID: file.id, fragment: nil) {
-            written = String(destination.dropFirst(2))
-        }
-        let replacement = "![\(label)](\(written))"
+              let reference = includeMarkdown(for: target.id, label: request.label)
+        else { return }
+        let replacement = NotebookLinkDestination.ownLines(
+            [reference], replacing: request.range, in: request.text)
         let change = MarkdownEditingChange(range: request.range, replacement: replacement,
             selection: NSRange(location: request.range.location + replacement.utf16.count, length: 0))
         if editorNavigation.insertLink?(change, request.text) != true {

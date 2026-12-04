@@ -1,5 +1,6 @@
 import SwiftUI
 import NoteCore
+import UniformTypeIdentifiers
 
 enum MarkdownEditorScrollPadding {
     static func bottom(for viewportHeight: CGFloat) -> CGFloat {
@@ -67,6 +68,14 @@ final class MarkdownEditorNavigation {
     /// What an embed alone on its line shows in Live Preview; nil leaves
     /// it as text.
     var embedContent: ((NotebookLinkOccurrence) -> MarkdownEmbedContent?)?
+    /// Called when a drop or paste starts. The result copies the files next
+    /// to that note and returns what to write for each, or nothing once
+    /// another note is open.
+    var prepareFileInclusion: (() -> (([URL]) async -> [String])?)?
+    /// References to the files dragged from the notebook's own list, or nil
+    /// when the drag holds anything else.
+    var includeDraggedFiles: (() -> [String]?)?
+    var reportError: ((Error) -> Void)?
     var selectionChanged: ((String, NSRange, Bool) -> Void)?
     var insertLink: ((MarkdownEditingChange, String) -> Bool)?
     fileprivate var linkInsertionViews: [MarkdownLinkInsertionView] = []
@@ -730,6 +739,70 @@ final class MarkdownTextView: NSTextView {
         return true
     }
 
+    /// Files and images become attachments next to the note. Paste and
+    /// Match Style keeps pasting text.
+    override func paste(_ sender: Any?) {
+        if let sources = MarkdownFileTransfer.sources(on: .general),
+           includeFiles({ try MarkdownFileTransfer.write(sources) }, at: selectedRange()) {
+            return
+        }
+        super.paste(sender)
+    }
+
+    /// Finder offers a copied file's name as text, but the text view would
+    /// look for the file instead and insert nothing.
+    override func pasteAsPlainText(_ sender: Any?) {
+        let pasteboard = NSPasteboard.general
+        guard pasteboard.canReadObject(forClasses: [NSURL.self],
+                                       options: [.urlReadingFileURLsOnly: true]),
+              let text = pasteboard.string(forType: .string) else {
+            return super.pasteAsPlainText(sender)
+        }
+        insertText(text, replacementRange: selectedRange())
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        var types = super.acceptableDragTypes
+        let extra: [NSPasteboard.PasteboardType] = [.fileURL] + MarkdownFileTransfer.imageTypes
+            + (MarkdownEditor.notebookItemType.map { [NSPasteboard.PasteboardType($0)] } ?? [])
+        types.append(contentsOf: extra.filter { !types.contains($0) })
+        return types
+    }
+
+    override func dragOperation(
+        for dragInfo: any NSDraggingInfo, type: NSPasteboard.PasteboardType
+    ) -> NSDragOperation {
+        if draggedNotebookFiles(dragInfo) != nil { return .copy }
+        if dragInfo.draggingSource == nil, markdownLinkNavigation?.prepareFileInclusion != nil,
+           MarkdownFileTransfer.sources(on: dragInfo.draggingPasteboard) != nil {
+            return .copy
+        }
+        return super.dragOperation(for: dragInfo, type: type)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let location = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+        let range = NSRange(location: location, length: 0)
+        if let references = draggedNotebookFiles(sender) {
+            insertIncluded(references, at: range, expected: string)
+            return true
+        }
+        if sender.draggingSource == nil,
+           let sources = MarkdownFileTransfer.sources(on: sender.draggingPasteboard),
+           includeFiles({ try MarkdownFileTransfer.write(sources) }, at: range) {
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
+
+    private func draggedNotebookFiles(_ info: any NSDraggingInfo) -> [String]? {
+        guard isEditable, info.draggingSource != nil,
+              let type = MarkdownEditor.notebookItemType,
+              info.draggingPasteboard.types?.contains(NSPasteboard.PasteboardType(type)) == true
+        else { return nil }
+        return markdownLinkNavigation?.includeDraggedFiles?()
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event)
         let offset = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
@@ -995,6 +1068,8 @@ final class MarkdownTextView: NSTextView {
 }
 
 struct MarkdownEditor: NSViewRepresentable {
+    /// The type of an item dragged from the notebook's own list.
+    @MainActor static var notebookItemType: String?
     @Binding var text: String
     var isReadOnly = false
     /// Reading Mode: the open note, locked against edits. Unlike
@@ -2892,6 +2967,20 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         super.touchesBegan(touches, with: event)
     }
 
+    /// Paste also takes a copied photo or file, which becomes an attachment.
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), isEditable,
+           markdownLinkNavigation?.prepareFileInclusion != nil,
+           UIPasteboard.general.types.contains(where: { identifier in
+               guard let type = UTType(identifier) else { return false }
+               return !MarkdownFileTransfer.textTypes.contains(identifier)
+                   && !type.isDynamic && type.conforms(to: .data)
+           }) {
+            return true
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
     override func paste(_ sender: Any?) {
         markdownState.isPasting = true
         defer { markdownState.isPasting = false }
@@ -3016,19 +3105,126 @@ private final class MarkdownTextViewState: NSObject {
 /// Drags the app keeps for itself, such as a note on its way to a new
 /// window, carry a link the open note must not paste. The app decides which
 /// drags those are.
+/// Files dragged from the notebook's own list are the exception: they
+/// become references, as Include File writes them.
 extension MarkdownEditor.Coordinator: UITextDropDelegate {
     func textDroppableView(
         _ textDroppableView: UIView & UITextDroppable,
         proposalForDrop drop: UITextDropRequest
     ) -> UITextDropProposal {
         let items = drop.dropSession.localDragSession?.items ?? []
-        return items.contains(where: MarkdownEditor.refusesDrop)
-            ? UITextDropProposal(operation: .cancel) : drop.suggestedProposal
+        guard items.contains(where: MarkdownEditor.refusesDrop) else { return drop.suggestedProposal }
+        let navigation = (textDroppableView as? MarkdownTextView)?.markdownLinkNavigation
+        return navigation?.includeDraggedFiles?() != nil
+            ? UITextDropProposal(operation: .copy) : UITextDropProposal(operation: .cancel)
+    }
+}
+
+/// Pastes and drops both arrive here, one item at a time.
+extension MarkdownEditor.Coordinator: UITextPasteDelegate {
+    func textPasteConfigurationSupporting(
+        _ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting,
+        transform item: any UITextPasteItem
+    ) {
+        let provider = item.itemProvider
+        guard let textView = textPasteConfigurationSupporting as? MarkdownTextView,
+              let navigation = textView.markdownLinkNavigation else {
+            item.setDefaultResult()
+            return
+        }
+        if let type = MarkdownEditor.notebookItemType,
+           provider.hasItemConformingToTypeIdentifier(type) {
+            guard !includedDraggedFiles,
+                  let references = navigation.includeDraggedFiles?(), !references.isEmpty else {
+                item.setNoResult()
+                return
+            }
+            includedDraggedFiles = true
+            let joined = references.joined(separator: "\n")
+            includedReferences.append(joined)
+            item.setResult(string: joined)
+            return
+        }
+        guard let type = MarkdownFileTransfer.fileType(of: provider),
+              let include = navigation.prepareFileInclusion?() else {
+            item.setDefaultResult()
+            return
+        }
+        Task { @MainActor in
+            if await MarkdownFileTransfer.hasRealText(provider) {
+                item.setDefaultResult()
+                return
+            }
+            let url: URL
+            do {
+                url = try await MarkdownFileTransfer.load(provider, as: type)
+            } catch {
+                navigation.reportError?(MarkdownFileTransfer.UnreadableFile())
+                item.setNoResult()
+                return
+            }
+            defer { MarkdownFileTransfer.removeTemporary([url]) }
+            if let reference = await include([url]).first {
+                includedReferences.append(reference)
+                item.setResult(string: reference)
+            } else {
+                item.setNoResult()
+            }
+        }
+    }
+
+    /// References land on lines of their own, so each shows as an image
+    /// or card.
+    func textPasteConfigurationSupporting(
+        _ textPasteConfigurationSupporting: any UITextPasteConfigurationSupporting,
+        combineItemAttributedStrings itemStrings: [NSAttributedString],
+        for textRange: UITextRange
+    ) -> NSAttributedString {
+        includedDraggedFiles = false
+        var pending = includedReferences
+        let generated = itemStrings.map { item in
+            guard let index = pending.firstIndex(of: item.string) else { return false }
+            pending.remove(at: index)
+            return true
+        }
+        includedReferences = pending
+        guard let textView = textPasteConfigurationSupporting as? UITextView,
+              generated.contains(true) else {
+            let combined = NSMutableAttributedString()
+            itemStrings.forEach(combined.append)
+            return combined
+        }
+        let start = textView.offset(from: textView.beginningOfDocument, to: textRange.start)
+        let end = textView.offset(from: textView.beginningOfDocument, to: textRange.end)
+        let range = NSRange(location: start, length: end - start)
+        let text = textView.text ?? ""
+        guard !generated.contains(false) else {
+            // Text came along: references still get lines of their own.
+            let combined = NSMutableAttributedString()
+            for (index, (item, isReference)) in zip(itemStrings, generated).enumerated() {
+                guard isReference else { combined.append(item); continue }
+                // The text before and after this reference: neighbours in
+                // the paste, or the note around the insertion at the ends.
+                let before = combined.length > 0 ? combined.string
+                    : (text as NSString).substring(to: range.location)
+                let after = index + 1 < itemStrings.count ? itemStrings[index + 1].string
+                    : (text as NSString).substring(from: NSMaxRange(range))
+                var line = item.string
+                if !before.isEmpty, !before.hasSuffix("\n") { line = "\n" + line }
+                if !after.isEmpty, !after.hasPrefix("\n") { line += "\n" }
+                combined.append(NSAttributedString(string: line))
+            }
+            return combined
+        }
+        return NSAttributedString(string: MarkdownFileTransfer.snippet(
+            itemStrings.map(\.string), replacing: range, in: text))
     }
 }
 
 struct MarkdownEditor: UIViewRepresentable {
     @MainActor static var refusesDrop: (UIDragItem) -> Bool = { _ in false }
+    /// The type of an item dragged from the notebook's own list.
+    @MainActor static var notebookItemType: String?
     @Binding var text: String
     var isReadOnly = false
     /// Reading Mode: the open note, locked against edits. Unlike
@@ -3148,6 +3344,12 @@ struct MarkdownEditor: UIViewRepresentable {
 
         textView.delegate = context.coordinator
         textView.textDropDelegate = context.coordinator
+        textView.pasteDelegate = context.coordinator
+        // Files and images too, which become attachments next to the note.
+        let pasteConfiguration = textView.pasteConfiguration
+            ?? UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier])
+        pasteConfiguration.addAcceptableTypeIdentifiers([UTType.data.identifier])
+        textView.pasteConfiguration = pasteConfiguration
         textView.isFindInteractionEnabled = true
         textView.keyboardLayoutGuide.usesBottomSafeArea = false
         textView.alwaysBounceVertical = true
@@ -3223,6 +3425,12 @@ struct MarkdownEditor: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
+        /// References this paste or drop wrote, which go on lines of their
+        /// own. Pasted text that only looks like one is left as it is.
+        var includedReferences: [String] = []
+        /// Whether this drop already wrote the dragged notebook files. One
+        /// item carries the whole selection; any other stays empty.
+        var includedDraggedFiles = false
         isolated deinit {
             // A replaced editor still owes its pending restore an answer,
             // which releases a link visit's preview. Answer after teardown.

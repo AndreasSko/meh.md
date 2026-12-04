@@ -267,7 +267,8 @@ struct NotebookBrowserAppKitDragReader: NSViewRepresentable {
             _ session: NSDraggingSession,
             sourceOperationMaskFor context: NSDraggingContext
         ) -> NSDragOperation {
-            context == .withinApplication ? .move : []
+            // Files moves; a note takes a reference to a file, a copy.
+            context == .withinApplication ? [.move, .copy] : []
         }
 
         func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {

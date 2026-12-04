@@ -197,6 +197,8 @@ final class NotebookSceneState {
     @ObservationIgnored var embedContents: [UUID: MarkdownEmbedContent?] = [:]
     /// Pixel sizes of embedded images by their bytes' digest, read once.
     @ObservationIgnored var embedImageSizes: [String: CGSize?] = [:]
+    /// Files dropped or pasted one after another import in turn.
+    @ObservationIgnored var fileInclusion: Task<Void, Never>?
     var movingNotebookID: UUID?
     var destination: UUID?
     var browserSelection = NotebookBrowserSelection()
