@@ -155,6 +155,9 @@ enum MarkdownPresentation {
         let text = syntaxCache.prepare(in: textStorage)
         syntaxCache.updateTextRules(in: textStorage, livePreview: mode == .livePreview)
         let snapshot = MarkdownLivePreview.snapshot(for: textView)
+        let embedRange = prepareEmbeds(in: textView, text: text, syntaxCache: syntaxCache,
+                                       snapshot: snapshot, fontSize: fontSize,
+                                       fontFamily: fontFamily)
         let presentation = syntaxCache.presentation(
             in: textStorage,
             snapshot: snapshot
@@ -177,6 +180,10 @@ enum MarkdownPresentation {
             layoutRange = layoutRange.length == 0 ? tableRange
                 : NSUnionRange(layoutRange, tableRange)
         }
+        if let embedRange {
+            layoutRange = layoutRange.length == 0 ? embedRange
+                : NSUnionRange(layoutRange, embedRange)
+        }
         syntaxCache.tableRefresh = { [weak textView] in
             guard let textView else { return }
             refresh(textView, fontSize: fontSize, fontFamily: fontFamily, mode: mode)
@@ -194,7 +201,8 @@ enum MarkdownPresentation {
             undoManager: textView.undoManager,
             range: layoutRange,
             tableLayout: syntaxCache.tableLayout,
-            textRules: presentation.textRules
+            textRules: presentation.textRules,
+            embedBlocks: syntaxCache.embedBlocks
         )
         syntaxCache.isApplyingLayoutAttributes = false
         if textView.selectedRange() != selection {
@@ -212,6 +220,7 @@ enum MarkdownPresentation {
         textView.window?.invalidateCursorRects(for: textView)
         if let textView = textView as? MarkdownTextView {
             textView.updateMarkdownTableScrollOverlays()
+            textView.updateMarkdownEmbedOverlays()
             MarkdownTimeCalculator.update(textView)
             MarkdownTextRulePresentation.update(textView)
         }
@@ -317,6 +326,9 @@ enum MarkdownPresentation {
         let text = syntaxCache.prepare(in: textView.textStorage)
         syntaxCache.updateTextRules(in: textView.textStorage, livePreview: mode == .livePreview)
         let snapshot = MarkdownLivePreview.snapshot(for: textView)
+        let embedRange = prepareEmbeds(in: textView, text: text, syntaxCache: syntaxCache,
+                                       snapshot: snapshot, fontSize: fontSize,
+                                       fontFamily: fontFamily)
         let presentation = syntaxCache.presentation(
             in: textView.textStorage,
             snapshot: snapshot
@@ -340,6 +352,10 @@ enum MarkdownPresentation {
             layoutRange = layoutRange.length == 0 ? tableRange
                 : NSUnionRange(layoutRange, tableRange)
         }
+        if let embedRange {
+            layoutRange = layoutRange.length == 0 ? embedRange
+                : NSUnionRange(layoutRange, embedRange)
+        }
         // Gap ownership can change on either side of an edit, especially
         // when a formerly empty EOF gains its first stored character.
         let renderingRange = layoutRange
@@ -362,7 +378,8 @@ enum MarkdownPresentation {
             undoManager: textView.undoManager,
             range: layoutRange,
             tableLayout: syntaxCache.tableLayout,
-            textRules: presentation.textRules
+            textRules: presentation.textRules,
+            embedBlocks: syntaxCache.embedBlocks
         )
         syntaxCache.isApplyingLayoutAttributes = false
         if textView.selectedRange != selection {
@@ -379,6 +396,7 @@ enum MarkdownPresentation {
         textView.setNeedsDisplay()
         if let textView = textView as? MarkdownTextView {
             textView.updateMarkdownTableScrollOverlays()
+            textView.updateMarkdownEmbedOverlays()
             MarkdownTimeCalculator.update(textView)
             MarkdownTextRulePresentation.update(textView)
         }
@@ -473,6 +491,32 @@ enum MarkdownPresentation {
         ).paragraphSpacingBefore
     }
 #endif
+
+    /// Images and file cards for embeds, in Live Preview only. Returns the
+    /// lines to lay out again.
+    private static func prepareEmbeds(
+        in textView: MarkdownNativeTextView, text: String, syntaxCache: MarkdownSyntaxCache,
+        snapshot: MarkdownLivePreviewSnapshot, fontSize: Double, fontFamily: EditorFontFamily
+    ) -> NSRange? {
+        let markdownView = textView as? MarkdownTextView
+        var occurrences: [NotebookLinkOccurrence]?
+        // Parsed once per edit and shared with link hovering.
+        if text.contains("![") {
+            #if os(macOS)
+            occurrences = textView.textStorage.map(syntaxCache.noteLinks(in:))
+            #else
+            occurrences = syntaxCache.noteLinks(in: textView.textStorage)
+            #endif
+        }
+        return syntaxCache.prepareEmbeds(
+            text: text, occurrences: occurrences, livePreview: snapshot.mode == .livePreview,
+            resolve: markdownView?.markdownLinkNavigation?.embedContent,
+            available: snapshot.tableWidth,
+            // A tall photo shouldn't take over the note.
+            maxHeight: max(240, textView.bounds.height * 2 / 3),
+            scale: markdownView?.markdownDisplayScale ?? 2,
+            bodyFont: bodyFont(for: fontFamily, pointSize: normalizedFontSize(fontSize)))
+    }
 
     /// Draws the decorations beside one line, before the line's text.
     static func drawBlockBackgrounds(
@@ -1069,7 +1113,8 @@ enum MarkdownPresentation {
         undoManager: UndoManager?,
         range: NSRange,
         tableLayout: MarkdownTableLayout?,
-        textRules: MarkdownTextRuleDecorations = .empty
+        textRules: MarkdownTextRuleDecorations = .empty,
+        embedBlocks: [MarkdownEmbedBlock] = []
     ) {
         let fullRange = NSRange(location: 0, length: range.length)
         func local(_ source: NSRange) -> NSRange? {
@@ -1212,11 +1257,13 @@ enum MarkdownPresentation {
             applyTextRuleLayout(textRules, to: desired, range: range, bodyFont: bodyFont)
         }
         tableLayout?.apply(to: desired, sourceRange: range)
+        MarkdownEmbeds.apply(embedBlocks, to: desired, sourceRange: range)
         #if os(iOS)
         applyLeadingParagraphGaps(
             to: desired, sourceRange: range, source: source,
             result: result, bodyFont: bodyFont,
-            taskParagraphs: taskParagraphs, tableLayout: tableLayout
+            taskParagraphs: taskParagraphs, tableLayout: tableLayout,
+            embedBlocks: embedBlocks
         )
         #endif
         var changes: [AttributeChange] = []
@@ -1932,7 +1979,8 @@ enum MarkdownPresentation {
         result: MarkdownSyntaxResult,
         bodyFont: PlatformFont,
         taskParagraphs: Set<Int>,
-        tableLayout: MarkdownTableLayout?
+        tableLayout: MarkdownTableLayout?,
+        embedBlocks: [MarkdownEmbedBlock]
     ) {
         var previousSpacing: CGFloat = 0
         if sourceRange.location > 0 {
@@ -1946,6 +1994,12 @@ enum MarkdownPresentation {
                 bodyFont: bodyFont, taskParagraphs: taskParagraphs,
                 tableLayout: tableLayout
             )
+            // An image or card below the previous line takes room too.
+            if let block = embedBlocks.first(where: {
+                NSIntersectionRange($0.line, previous).length > 0
+            }) {
+                previousSpacing += block.gap + block.size.height
+            }
         }
         var cursor = sourceRange.location
         while cursor < NSMaxRange(sourceRange) {
@@ -2664,6 +2718,39 @@ struct MarkdownRenderingPresentation {
 
 final class MarkdownSyntaxCache: NSObject {
     private(set) var tableLayout: MarkdownTableLayout?
+    /// Images and file cards Live Preview shows below their embed lines.
+    private(set) var embedBlocks: [MarkdownEmbedBlock] = []
+    private var embedWidth: CGFloat = 0
+
+    /// Finds the embed lines and what they show. Returns the lines whose
+    /// blocks changed, to lay out again.
+    func prepareEmbeds(
+        text: String, occurrences: [NotebookLinkOccurrence]?, livePreview: Bool,
+        resolve: ((NotebookLinkOccurrence) -> MarkdownEmbedContent?)?,
+        available: CGFloat, maxHeight: CGFloat, scale: CGFloat, bodyFont: PlatformFont
+    ) -> NSRange? {
+        let blocks = livePreview && resolve != nil
+            ? MarkdownEmbeds.blocks(in: text, occurrences: occurrences, resolve: resolve!,
+                                    available: available,
+                                    maxHeight: maxHeight, scale: scale, bodyFont: bodyFont)
+            : []
+        embedWidth = available
+        guard blocks != embedBlocks else { return nil }
+        let old = Set(embedBlocks.map { "\($0.line)|\($0.size)" })
+        let new = Set(blocks.map { "\($0.line)|\($0.size)" })
+        let changed = embedBlocks.filter { !new.contains("\($0.line)|\($0.size)") }.map(\.line)
+            + blocks.filter { !old.contains("\($0.line)|\($0.size)") }.map(\.line)
+        embedBlocks = blocks
+        cachedPreviewRanges = nil
+        presentationIsCurrent = false
+        guard let first = changed.first else { return nil }
+        let length = (text as NSString).length
+        let union = changed.dropFirst().reduce(first, NSUnionRange)
+        // The line break belongs to the paragraph the spacing goes on.
+        let end = min(length, NSMaxRange(union) + 1)
+        guard union.location <= end else { return nil }
+        return NSRange(location: union.location, length: end - union.location)
+    }
     private(set) var tableHorizontalOffsets: [NSRange: CGFloat] = [:]
 
     @discardableResult
@@ -2756,8 +2843,11 @@ final class MarkdownSyntaxCache: NSObject {
         return NSIntersectionRange(affected, NSRange(location: 0, length: text.utf16.count))
     }
 
+    /// Tables and images follow the text's width.
     func refreshTablesAfterResize(width: CGFloat) {
-        guard tableLayout != nil, abs(tableWidth - width) > 0.5,
+        let tablesChanged = tableLayout != nil && abs(tableWidth - width) > 0.5
+        let embedsChanged = !embedBlocks.isEmpty && abs(embedWidth - width) > 0.5
+        guard tablesChanged || embedsChanged,
               !isApplyingLayoutAttributes, !tableRefreshScheduled else { return }
         tableRefreshScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -3144,7 +3234,7 @@ final class MarkdownSyntaxCache: NSObject {
             previewRanges = cachedPreviewRanges
         } else {
             previewRanges = MarkdownTextRulePresentation.addingHides(
-                textRuleDecorations.hides,
+                textRuleDecorations.hides + embedBlocks.map(\.line),
                 to: MarkdownLivePreview.ranges(in: text, result: result, snapshot: snapshot),
                 in: text as NSString, snapshot: snapshot
             )

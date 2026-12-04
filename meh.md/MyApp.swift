@@ -1,6 +1,7 @@
 import SwiftUI
 import NoteCore
 import TipKit
+import UniformTypeIdentifiers
 
 struct NotebookWindowValue: Codable, Hashable {
     let id: UUID
@@ -28,6 +29,7 @@ struct NotebookWindowValue: Codable, Hashable {
         #if os(iOS)
         MarkdownEditor.refusesDrop = NotebookNoteWindowDrag.isNote
         #endif
+        MarkdownEditor.notebookItemType = UTType.mehNotebookItem.identifier
         #if DEBUG
         // UI tests see tips only when a test asks for them.
         let environment = ProcessInfo.processInfo.environment
@@ -198,6 +200,7 @@ struct NotebookFormatCommands: Commands {
             item("Highlight", .highlight, "e", [.command, .shift])
             item("Inline Code", .inlineCode, "c", [.command, .shift])
             item("Link", .link, "k")
+            item("Include File…", .includeFile)
             Divider()
             item("Heading", .heading, "h", [.command, .shift])
             item("Task", .taskList)

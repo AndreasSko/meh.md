@@ -331,6 +331,13 @@ private struct NotebookSearchNavigation: ViewModifier {
         .task(id: ObjectIdentifier(scene.editorNavigation)) {
             scene.configureLinkNavigation(openURL: openURL)
         }
+        // A file that arrives, moves or is renamed changes what its embeds show.
+        .onChange(of: scene.replica.searchRevision.catalogHeads) { _, _ in
+            scene.editorNavigation.refreshEmbeds()
+        }
+        .onChange(of: scene.workspace?.attachmentSync?.downloadingIDs) { _, _ in
+            scene.embedFilesChanged()
+        }
         .focusedSceneValue(\.notebookSearch, scene.search)
         .focusedSceneValue(\.notebookRecentCommands, scene.recentCommands)
         .onChange(of: scene.search.isPresented) { _, presented in
@@ -538,7 +545,12 @@ private struct NotebookScenePresentation: ViewModifier {
                 select: { scene.insertPickedLink(to: $0, request: request) },
                 insertURL: { scene.insertPickedURL($0, request: request) })
         }
-        .confirmationDialog("Choose linked note", isPresented: Binding(
+        .sheet(item: $scene.fileInsertion, onDismiss: scene.linkInsertionDismissed) { request in
+            NotebookFilePicker(state: scene.links, replica: scene.replica,
+                select: { scene.insertPickedFile($0, request: request) })
+        }
+        .confirmationDialog(scene.linkChoices.allSatisfy(\.isFile)
+                            ? "Choose linked file" : "Choose linked note", isPresented: Binding(
             get: { !scene.linkChoices.isEmpty },
             set: { if !$0 { scene.linkChoices = [] } }
         ), titleVisibility: .visible) {
@@ -631,7 +643,7 @@ private struct NotebookScenePresentation: ViewModifier {
         #endif
         .sheet(item: $scene.sharedImport, onDismiss: scene.finishSharedImport) { request in
             NotebookSharedImportView(plan: request.plan, replica: scene.replica) { parentID in
-                try await scene.importMarkdown(request.plan, parentID: parentID)
+                try await scene.importShared(request, parentID: parentID)
             }
         }
         .onChange(of: scene.incomingImports?.requests.first?.id, initial: true) { _, _ in

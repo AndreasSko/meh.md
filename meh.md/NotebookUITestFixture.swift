@@ -405,6 +405,23 @@ enum NotebookUITestFixture: String, CaseIterable {
         let plan = try await NotebookImportScanner(attachments: replica.attachments)
             .scan(urls: urls)
         try await replica.importMarkdown(plan, parentID: trip)
+        _ = try await replica.createNote(
+            name: "Trip notes.md",
+            text: """
+                Tram 28 climbs through Alfama. Get on at Martim Moniz, early.
+
+                ![Tram 28 at Graça](Tram%2028.png)
+
+                The flight leaves from gate 7:
+
+                ![](Boarding%20pass.pdf)
+
+                What we spent is in the [budget](Budget.csv).
+
+                ![](Old%20map.png)
+
+                """,
+            parentID: trip)
     }
 
     private static func fixturePDF(lines: [String]) -> Data {

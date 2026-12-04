@@ -61,6 +61,65 @@ struct NotebookLinkPicker: View {
     }
 }
 
+/// Include File: the notebook's files, to show one in the note.
+struct NotebookFilePicker: View {
+    let state: NotebookLinkState
+    let replica: NotebookReplica
+    let select: (NotebookLinkNote) -> Void
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            let files = state.suggestions(for: query, targets: .files)
+            List {
+                if let error = state.error {
+                    Text(error).foregroundStyle(.secondary)
+                }
+                ForEach(files, id: \.id) { file in
+                    Button { select(file) } label: {
+                        HStack(spacing: 12) {
+                            NotebookFileIcon(name: file.name)
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                NotebookFileName(name: file.name)
+                                    .foregroundStyle(.primary)
+                                if !file.path.isEmpty {
+                                    Text(file.path).font(.caption).foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("file-include-choice-\(file.id)")
+                }
+                if files.isEmpty {
+                    Text(query.isEmpty && state.files.isEmpty
+                         ? "This notebook has no files yet. Import some in Files, or drop one into the note."
+                         : "No matching files")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .searchable(text: $query, prompt: "File name")
+            .navigationTitle("Include File")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .task(id: replica.searchRevision.catalogHeads) {
+            await state.refresh(replica: replica)
+        }
+        #if os(macOS)
+        .frame(minWidth: 380, idealWidth: 460, minHeight: 350)
+        #endif
+    }
+}
+
 struct NotebookLinkNoteLabel: View {
     let note: NotebookLinkNote
 
@@ -165,6 +224,8 @@ struct NotebookLinkSuggestions: View {
     var createNote: () -> Void = {}
     /// Nothing typed yet, so the rows are the recent notes.
     var isRecent = false
+    /// After `!`: the rows are files to include.
+    var isEmbed = false
     let dismiss: () -> Void
     #if os(macOS)
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 40
@@ -194,7 +255,8 @@ struct NotebookLinkSuggestions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             NotebookLinkSuggestionsHeader(
-                title: !headings.isEmpty ? "Link to heading" : isRecent ? "Recent" : "Link to note",
+                title: !headings.isEmpty ? "Link to heading" : isEmbed ? "Include file"
+                    : isRecent ? "Recent" : "Link to note",
                 dismiss: dismiss)
             if isLoading && notes.isEmpty && headings.isEmpty {
                 ProgressView("Loading notes…").padding(16)
@@ -220,7 +282,7 @@ struct NotebookLinkSuggestions: View {
                     }
                 }
             } else if notes.isEmpty, newNoteTitle == nil {
-                Text("No matching notes").font(.callout)
+                Text(isEmbed ? "No matching files" : "No matching notes").font(.callout)
                     .foregroundStyle(.secondary).padding(16)
             } else {
                 if !notes.isEmpty {
@@ -229,9 +291,12 @@ struct NotebookLinkSuggestions: View {
                             LazyVStack(spacing: 0) {
                                 ForEach(notes, id: \.id) { note in
                                     NotebookLinkSuggestionRow(
-                                        title: NotebookNoteName.title(from: note.name),
+                                        title: note.isFile ? note.name
+                                            : NotebookNoteName.title(from: note.name),
                                         subtitle: note.path.isEmpty ? nil : note.path,
-                                        systemImage: "doc.text", isSelected: selectedNoteID == note.id,
+                                        systemImage: note.isFile
+                                            ? NotebookFiles.symbol(for: note.name) : "doc.text",
+                                        isSelected: selectedNoteID == note.id,
                                         height: rowHeight
                                     ) { select(note) }
                                     .id(note.id)
