@@ -23,6 +23,19 @@ struct NotebookTrashedNote: Equatable {
     let id = UUID()
 }
 
+struct NotebookLinkUpdateNotice: Equatable {
+    let id: UUID
+    let links: Int
+    let notes: Int
+    let receipt: NotebookBrowserUndo?
+
+    var message: String {
+        let links = links == 1 ? String(localized: "Updated 1 link")
+            : String(localized: "Updated \(links) links")
+        return notes > 1 ? String(localized: "\(links) in \(notes) notes") : links
+    }
+}
+
 struct NotebookSidebarRow: Identifiable {
     let id: UUID
     let parentID: UUID?
@@ -1205,6 +1218,8 @@ extension NotebookSceneState {
         let ids = movingIDs
         let notebookID = movingNotebookID
         let fromTrash = movingFromTrash
+        let linkRequest = UUID()
+        let undo = browserUndo
         busy = true
         defer {
             editorNavigation.resumeEditing?()
@@ -1221,12 +1236,16 @@ extension NotebookSceneState {
             guard ids.count == 1, let id = ids.first,
                   replica.placements.first(where: { $0.item.id == id })?.isInTrash == true
             else { throw NotebookBrowserChangeError.invalidSelection }
-            try await replica.move(id, to: parentID)
+            try await NotebookReplica.$linkUpdateRequest.withValue(linkRequest) {
+                try await replica.move(id, to: parentID)
+            }
             browserUndo = nil
             browserRedo = nil
         } else if !selectionAlreadyAtDestination(ids, parentID: parentID) {
             let previousHeads = replica.catalogSnapshot?.heads
-            let receipt = try await replica.moveItems(ids, to: parentID)
+            let receipt = try await NotebookReplica.$linkUpdateRequest.withValue(linkRequest) {
+                try await replica.moveItems(ids, to: parentID)
+            }
             if replica.catalogSnapshot?.heads != previousHeads {
                 browserUndo = receipt
                 browserRedo = nil
@@ -1238,6 +1257,7 @@ extension NotebookSceneState {
         browserSelection.clear()
         selectingItems = false
         movingIDs = []
+        awaitLinkUpdate(linkRequest, undoBefore: undo)
     }
 
     // MARK: Settling conflicts
@@ -1310,7 +1330,9 @@ extension NotebookSceneState {
             onCompletion(false)
             return
         }
-        perform({ [self] in try await applyBrowserUndo(redo: redo) }, onCompletion: onCompletion)
+        // Its links change back quietly.
+        perform({ [self] in try await applyBrowserUndo(redo: redo) },
+                reportsLinkUpdates: false, onCompletion: onCompletion)
     }
 
     private func applyBrowserUndo(redo: Bool) async throws {
@@ -1333,6 +1355,70 @@ extension NotebookSceneState {
             browserRedo = inverse
         }
         for id in receipt.itemIDs { reveal(id) }
+    }
+
+    // MARK: Link upkeep
+
+    /// After a change in this window: if it moved or renamed notes, the
+    /// links it updates are reported here when the upkeep finishes.
+    func awaitLinkUpdate(_ request: UUID, undoBefore: NotebookBrowserUndo?) {
+        guard replica.isUpdatingLinks(for: request) else { return }
+        let receipt = browserUndo != undoBefore && browserUndo?.action == .move
+            ? browserUndo : nil
+        // The replica keeps the last 20 results; older ones never come.
+        awaitedLinkUpdates = awaitedLinkUpdates.suffix(19) + [(request, receipt)]
+        // The upkeep may have finished while the change was still busy.
+        showLinkUpdate()
+    }
+
+    func linkUpdateChanged(_ update: NotebookLinkUpdate?) {
+        guard update != nil else { return }
+        // Notes that aren't open changed on disk, not through an editor.
+        workspace?.contentDidSave(trigger: "links updated")
+        showLinkUpdate()
+    }
+
+    /// Requests that finish together, such as after a retry, share one
+    /// notice; Undo reverts the latest move, as ⌘Z would.
+    private func showLinkUpdate() {
+        var finished: [(update: NotebookLinkUpdate, receipt: NotebookBrowserUndo?)] = []
+        awaitedLinkUpdates.removeAll { awaited in
+            guard let update = replica.linkUpdate(for: awaited.request) else { return false }
+            finished.append((update, awaited.receipt))
+            return true
+        }
+        let links = finished.reduce(0) { $0 + $1.update.links }
+        guard let last = finished.last, links > 0 else { return }
+        let notes = finished.reduce(into: Set<UUID>()) { $0.formUnion($1.update.noteIDs) }
+        let notice = NotebookLinkUpdateNotice(
+            id: last.update.id, links: links, notes: notes.count, receipt: last.receipt)
+        linkUpdateNotice = notice
+        AccessibilityNotification.Announcement(canUndoLinkUpdate
+            ? "\(notice.message). Undo available." : "\(notice.message).").post()
+        // As with Trash, VoiceOver users keep it until they move on.
+        #if os(iOS)
+        let isVoiceOverRunning = UIAccessibility.isVoiceOverRunning
+        #else
+        let isVoiceOverRunning = NSWorkspace.shared.isVoiceOverEnabled
+        #endif
+        guard !isVoiceOverRunning else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            if self?.linkUpdateNotice?.id == notice.id { self?.linkUpdateNotice = nil }
+        }
+    }
+
+    /// While the move is still the one Undo reverts.
+    var canUndoLinkUpdate: Bool {
+        guard let receipt = linkUpdateNotice?.receipt else { return false }
+        return receipt == browserUndo
+    }
+
+    /// Undoes the move through the window's undo, so ⌘Z and ⋯ stay in step.
+    func undoLinkUpdate() {
+        guard canUndoLinkUpdate else { return }
+        linkUpdateNotice = nil
+        moveUndo.perform(redo: false)
     }
 
     func sort(_ parentID: UUID?, by order: NotebookSortOrder) {

@@ -119,6 +119,9 @@ struct NotebookSidebar: View {
             #endif
             .overlay(alignment: .bottom) {
                 if isCompact { NotebookTrashUndoBar(scene: scene) }
+                if isCompact && scene.preferredCompactColumn == .sidebar {
+                    NotebookLinkUpdateBar(scene: scene)
+                }
             }
             #if os(macOS)
             .overlay(alignment: .bottom) {

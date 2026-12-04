@@ -54,6 +54,12 @@ struct NotebookFolderPage: View {
         ))
         #endif
         .toolbar { toolbar }
+        #if os(iOS)
+        // A move from this page reports here, above the Files screen.
+        .overlay(alignment: .bottom) {
+            if isCompact { NotebookLinkUpdateBar(scene: scene) }
+        }
+        #endif
         .onChange(of: children.map(\.item.id)) { _, ids in
             selection.prune(to: Set(ids))
         }

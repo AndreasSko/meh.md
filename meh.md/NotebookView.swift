@@ -147,6 +147,8 @@ private struct NotebookNavigationContainer: View {
             // Outside the note screens, which ignore the bottom safe area.
             .overlay(alignment: .bottom) {
                 if !isCompact { NotebookTrashUndoBar(scene: scene) }
+                // A title rename on iPhone happens on the note's page.
+                if !showsFilesColumn { NotebookLinkUpdateBar(scene: scene) }
             }
         }
         // Over the whole window, sidebar and bars included, so the island can
@@ -464,6 +466,9 @@ private struct NotebookScenePresentation: ViewModifier {
         }
         .onChange(of: scene.replica.catalogSnapshot) { previous, current in
             scene.catalogSnapshotChanged(from: previous, to: current)
+        }
+        .onChange(of: scene.replica.linkUpdate) { _, update in
+            scene.linkUpdateChanged(update)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
