@@ -331,6 +331,13 @@ private struct NotebookSearchNavigation: ViewModifier {
         .task(id: ObjectIdentifier(scene.editorNavigation)) {
             scene.configureLinkNavigation(openURL: openURL)
         }
+        // A file that arrives, moves or is renamed changes what its embeds show.
+        .onChange(of: scene.replica.searchRevision.catalogHeads) { _, _ in
+            scene.editorNavigation.refreshEmbeds()
+        }
+        .onChange(of: scene.workspace?.attachmentSync?.downloadingIDs) { _, _ in
+            scene.embedFilesChanged()
+        }
         .focusedSceneValue(\.notebookSearch, scene.search)
         .focusedSceneValue(\.notebookRecentCommands, scene.recentCommands)
         .onChange(of: scene.search.isPresented) { _, presented in

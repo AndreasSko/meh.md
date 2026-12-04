@@ -38,6 +38,7 @@ enum NotebookLinkUIError: LocalizedError {
 /// Following links, Back and Forward, backlinks, and link completion.
 extension NotebookSceneState {
     func configureLinkNavigation(openURL: OpenURLAction) {
+        configureEmbeds()
         let navigation = editorNavigation
         navigation.openLink = { [weak self] link in
             self?.openNoteLink(link, openURL: openURL)
