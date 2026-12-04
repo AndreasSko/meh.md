@@ -787,6 +787,90 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         XCTAssertEqual(applying(afterChange, to: linkOnly), linkOnly + "[](https://)")
     }
 
+    func testPastedURLLinksSelectedText() throws {
+        let text = "Read the moon guide today"
+        let label = (text as NSString).range(of: "moon guide")
+        let change = try XCTUnwrap(MarkdownEditingRules.pastedLinkChange(
+            text: text, selection: label, pasted: " https://example.test/moon\n"
+        ))
+        let linked = applying(change, to: text)
+        XCTAssertEqual(linked, "Read the [moon guide](https://example.test/moon) today")
+        XCTAssertEqual(change.selection, NSRange(
+            location: (linked as NSString).range(of: ") today").location + 1, length: 0))
+
+        let escaped = try XCTUnwrap(MarkdownEditingRules.pastedLinkChange(
+            text: "a]b", selection: NSRange(location: 0, length: 3),
+            pasted: "https://example.test/Moon_(disambiguation"
+        ))
+        XCTAssertEqual(applying(escaped, to: "a]b"),
+                       "[a\\]b](<https://example.test/Moon_(disambiguation>)")
+        XCTAssertEqual(MarkdownEditingRules.linkDestination(
+            "https://en.wikipedia.org/wiki/Moon_(disambiguation)"),
+            "https://en.wikipedia.org/wiki/Moon_(disambiguation)")
+        XCTAssertEqual(MarkdownEditingRules.linkDestination("mailto:luna@example.test"),
+                       "mailto:luna@example.test")
+    }
+
+    func testPasteOverSelectionStaysPlainWhenItShouldNotLink() {
+        let text = "moon guide"
+        let all = NSRange(location: 0, length: text.utf16.count)
+        for pasted in ["just words", "example.test/moon", "https://", "two https://a.test",
+                       "https://a.test\nhttps://b.test", "Note: see", "http:/x"] {
+            XCTAssertNil(MarkdownEditingRules.pastedLinkChange(
+                text: text, selection: all, pasted: pasted), pasted)
+        }
+        XCTAssertNil(MarkdownEditingRules.pastedLinkChange(
+            text: text, selection: NSRange(location: 4, length: 0),
+            pasted: "https://example.test"))
+        let url = "https://old.test/moon"
+        XCTAssertNil(MarkdownEditingRules.pastedLinkChange(
+            text: url, selection: NSRange(location: 0, length: url.utf16.count),
+            pasted: "https://new.test/moon"))
+        let code = "Run `moon guide` now"
+        XCTAssertNil(MarkdownEditingRules.pastedLinkChange(
+            text: code, selection: (code as NSString).range(of: "moon"),
+            pasted: "https://example.test"))
+        let link = "[moon guide](https://old.test)"
+        XCTAssertNil(MarkdownEditingRules.pastedLinkChange(
+            text: link, selection: (link as NSString).range(of: "https://old.test"),
+            pasted: "https://new.test"))
+        for (text, selected) in [("[[moon guide]]", "moon"), ("see <https://a.test> now", "a.test> now"),
+                                 ("    indented moon code", "moon"), ("[a](<https://a.test/(>) b", "a](")] {
+            XCTAssertNil(MarkdownEditingRules.pastedLinkChange(
+                text: text, selection: (text as NSString).range(of: selected),
+                pasted: "https://example.test"), text)
+            XCTAssertNil(MarkdownEditingRules.bracketChange(
+                text: text, selection: (text as NSString).range(of: selected)), text)
+        }
+        XCTAssertNil(MarkdownEditingRules.linkDestination("https://example.test/path\\"))
+        let lines = "moon\nguide"
+        XCTAssertNil(MarkdownEditingRules.pastedLinkChange(
+            text: lines, selection: NSRange(location: 0, length: lines.utf16.count),
+            pasted: "https://example.test"))
+    }
+
+    func testBracketWrapsSelectionAsLinkLabel() throws {
+        let text = "Read the moon guide 🪐 today"
+        let label = (text as NSString).range(of: "moon guide 🪐")
+        let change = try XCTUnwrap(MarkdownEditingRules.bracketChange(
+            text: text, selection: label))
+        let wrapped = applying(change, to: text)
+        XCTAssertEqual(wrapped, "Read the [moon guide 🪐] today")
+        XCTAssertEqual(change.selection, NSRange(
+            location: (wrapped as NSString).range(of: "]").location + 1, length: 0))
+
+        XCTAssertNil(MarkdownEditingRules.bracketChange(
+            text: text, selection: NSRange(location: 3, length: 0)))
+        XCTAssertNil(MarkdownEditingRules.bracketChange(
+            text: "a\nb", selection: NSRange(location: 0, length: 3)))
+        let code = "Run `moon` now"
+        XCTAssertNil(MarkdownEditingRules.bracketChange(
+            text: code, selection: (code as NSString).range(of: "moon")))
+        // Half a surrogate pair would split the planet.
+        XCTAssertNil(MarkdownEditingRules.bracketChange(
+            text: "🪐", selection: NSRange(location: 0, length: 1)))
+    }
+
     func testCodeBlockWrapsAndUnwrapsWithoutTouchingOutsideText() throws {
         let text = "before\nalpha\nbeta\nafter"
         let selected = (text as NSString).range(of: "alpha\nbeta")

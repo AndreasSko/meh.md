@@ -84,6 +84,12 @@ final class NotebookLinkStateTests: XCTestCase {
         XCTAssertEqual(typed?.range, NSRange(location: 9, length: 9))
     }
 
+    func testMarkdownCompletionReadsEscapedBracketsAsLabelText() {
+        let completion = detectCompletion(in: #"See [Moon \[draft\]](¦"#)
+        XCTAssertEqual(completion?.kind, .markdown(label: "Moon [draft]"))
+        XCTAssertEqual(completion?.searchText, "Moon [draft]")
+    }
+
     func testMarkdownCompletionLeavesAddressesImagesAndCodeAlone() {
         let examples = [
             "[Site](https¦",

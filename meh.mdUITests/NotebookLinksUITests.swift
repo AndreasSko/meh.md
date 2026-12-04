@@ -68,6 +68,49 @@ final class NotebookLinksUITests: XCTestCase {
     }
 
 #if os(iOS)
+#if os(iOS)
+    func testSelectedWordBecomesLinkOnURLPasteAndBracket() throws {
+        continueAfterFailure = false
+        let app = makeApp()
+        app.launch()
+
+        createNote(in: app, title: "Fictional Project", body: "# Next steps")
+        createNote(in: app, title: "Fictional Reading", body: "Atlas\nplan")
+        let draft = app.textViews["markdown-editor"]
+        UIPasteboard.general.string = "https://example.test/atlas"
+        selectWord(atLine: 0, in: app)
+        let paste = app.menuItems["Paste"].exists
+            ? app.menuItems["Paste"] : app.buttons["Paste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 10))
+        paste.tap()
+        XCTAssertTrue(waitForValue(of: draft, containing: "[Atlas](https://example.test/atlas)"),
+                      "draft was: \(draft.value as? String ?? "<unavailable>")")
+
+        selectWord(atLine: 1, in: app)
+        draft.typeText("[(")
+        let suggestion = app.buttons.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                "link-suggestion-", "Fictional Project"
+            )
+        ).firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+        activate(suggestion)
+        XCTAssertTrue(waitForValue(of: draft, containing: "[plan](./Fictional%20Project.md)"),
+                      "draft was: \(draft.value as? String ?? "<unavailable>")")
+    }
+
+    /// Double-taps the first word of a body line, which starts right
+    /// below the title in a new note.
+    private func selectWord(atLine line: Int, in app: XCUIApplication) {
+        let title = app.buttons["note-title"].frame
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: title.minX + 14,
+                                 dy: title.maxY + 22 + CGFloat(line) * 29))
+            .doubleTap()
+    }
+#endif
+
     func testMarkdownLinkCompletionAfterLinkVisit() throws {
         continueAfterFailure = false
         let app = makeApp()
