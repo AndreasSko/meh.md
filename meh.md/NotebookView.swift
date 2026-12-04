@@ -643,7 +643,7 @@ private struct NotebookScenePresentation: ViewModifier {
         #endif
         .sheet(item: $scene.sharedImport, onDismiss: scene.finishSharedImport) { request in
             NotebookSharedImportView(plan: request.plan, replica: scene.replica) { parentID in
-                try await scene.importMarkdown(request.plan, parentID: parentID)
+                try await scene.importShared(request, parentID: parentID)
             }
         }
         .onChange(of: scene.incomingImports?.requests.first?.id, initial: true) { _, _ in

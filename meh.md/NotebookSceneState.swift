@@ -524,6 +524,33 @@ final class NotebookSceneState {
         presentSharedImport()
     }
 
+    /// Moves a shared file from staging into this notebook's store first,
+    /// since the plan was read before a notebook took it.
+    func importShared(_ request: NotebookIncomingImport, parentID: UUID?) async throws {
+        let plan = request.plan
+        if let staging = incomingImports?.staging {
+            let store = replica.attachments
+            do {
+                try await Task.detached {
+                    for entry in plan.entries where entry.kind == .attachment {
+                        guard let descriptor = entry.attachment else { continue }
+                        try store.store(staging.fileURL(for: descriptor), id: entry.id,
+                                        expected: descriptor.content)
+                    }
+                }.value
+            } catch {
+                replica.discardUnsavedImport(plan)
+                throw error
+            }
+        }
+        do {
+            try await importMarkdown(plan, parentID: parentID)
+        } catch {
+            replica.discardUnsavedImport(plan)
+            throw error
+        }
+    }
+
     func importMarkdown(_ plan: NotebookImportPlan?) async throws {
         try await importMarkdown(plan, parentID: nil)
     }
