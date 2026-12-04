@@ -793,26 +793,34 @@ private extension MarkdownEditingRules {
         let contents = lines(in: affected, source: source).map {
             contentLine(containing: $0.location, in: source)
         }
-        let markers = contents.map { quoteMarker(in: $0, source: source) }
+        let slots = contents.map { quoteSlot(in: $0, source: source) }
+        let markers = slots.map(\.marker)
         let blank = contents.map {
             source.substring(with: $0).trimmingCharacters(in: .whitespaces).isEmpty
         }
         let written = zip(markers, blank).filter { !$0.1 }
         let removing = !written.isEmpty && written.allSatisfy { $0.0 != nil }
-        // Blank lines between the first and last written line get a bare `>`
-        // so the selection becomes one quote; those around it stay blank.
-        let firstWritten = blank.firstIndex(of: false)
-        let lastWritten = blank.lastIndex(of: false)
+        // Blank lines between two written lines get a bare `>` so the
+        // selection becomes one quote; those around it stay blank. Next to a
+        // list item they stay blank too, or the list would end there.
+        let inList = zip(contents, slots).map { $0.location != $1.location }
+        let joined = blank.indices.map { index in
+            let above = blank[..<index].lastIndex(of: false)
+            let below = blank[(index + 1)...].firstIndex(of: false)
+            guard let above, let below else { return false }
+            return !inList[above] && !inList[below]
+        }
         var edits: [SourceEdit] = []
-        for (index, (line, marker)) in zip(contents, markers).enumerated() {
+        for (index, (line, slot)) in zip(contents, slots).enumerated() {
+            let marker = slot.marker
             if removing {
                 if let marker { edits.append(SourceEdit(range: marker, replacement: "")) }
             } else if marker == nil, !blank[index] || contents.count == 1 {
                 edits.append(SourceEdit(
-                    range: NSRange(location: line.location, length: 0), replacement: "> "
+                    range: NSRange(location: slot.location, length: 0),
+                    replacement: slot.needsSpace ? " > " : "> "
                 ))
-            } else if marker == nil, let firstWritten, let lastWritten,
-                      firstWritten < index, index < lastWritten {
+            } else if marker == nil, joined[index] {
                 edits.append(SourceEdit(range: line, replacement: ">"))
             }
         }
@@ -903,6 +911,90 @@ private extension MarkdownEditingRules {
             containers: containers,
             contentStart: line.location + length
         )
+    }
+
+    /// Where the quote toolbar's `>` goes on a line, and the `>` already
+    /// there. In a list item it goes after the list marker, so `* Eggs`
+    /// becomes `* > Eggs` and stays in the list, and on an item's indented
+    /// continuation line it goes after the indent. A task keeps it at the
+    /// start: after the checkbox, other Markdown apps show `>` as text.
+    static func quoteSlot(
+        in line: NSRange, source: NSString
+    ) -> (location: Int, marker: NSRange?, needsSpace: Bool) {
+        if let marker = quoteMarker(in: line, source: source) {
+            return (line.location, marker, false)
+        }
+        let prefix = containerPrefix(in: source, line: line)
+        let indent = prefix.indentation.utf16.count
+        guard let list = prefix.containers.first, list.isList else {
+            guard isListContinuation(line, source: source) else {
+                return (line.location, nil, false)
+            }
+            // Past three spaces `quoteMarker(in: line)` can't see this `>`.
+            let location = line.location + indent
+            let rest = NSRange(location: location, length: NSMaxRange(line) - location)
+            return (location, quoteMarker(in: rest, source: source), false)
+        }
+        // A second marker or a long number is text to the syntax parser,
+        // but it would become a marker after `>`.
+        if case let .ordered(number, _, _) = list.kind, number.utf16.count > 9 {
+            return (line.location, nil, false)
+        }
+        if let next = prefix.containers.dropFirst().first, next.isList || next.isTask {
+            return (line.location, nil, false)
+        }
+        let location = line.location + indent + list.source.utf16.count
+        let rest = NSRange(location: location, length: NSMaxRange(line) - location)
+        return (
+            location,
+            quoteMarker(in: rest, source: source),
+            list.source.last?.isWhitespace != true
+        )
+    }
+
+    /// Whether an indented line continues a list item above it: the nearest
+    /// list item, past blank and indented lines, has its text at or before
+    /// this line's indent.
+    static func isListContinuation(_ line: NSRange, source: NSString) -> Bool {
+        let indent = indentColumn(of: line, source: source)
+        guard indent > 0 else { return false }
+        var location = line.location
+        while location > 0 {
+            let previous = contentLine(containing: location - 1, in: source)
+            location = previous.location
+            guard !source.substring(with: previous)
+                .trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            let prefix = containerPrefix(in: source, line: previous)
+            let previousIndent = indentColumn(of: previous, source: source)
+            if let list = prefix.containers.first, list.isList {
+                let text = previous.location + prefix.indentation.utf16.count
+                    + list.source.utf16.count
+                let column = indentColumn(
+                    of: NSRange(location: previous.location, length: text - previous.location),
+                    source: source, all: true
+                )
+                if indent >= column { return true }
+            }
+            if previousIndent == 0 { return false }
+        }
+        return false
+    }
+
+    /// The visual column of a line's leading whitespace, or of the whole
+    /// range with `all`, counting a tab up to the next multiple of four.
+    static func indentColumn(of range: NSRange, source: NSString, all: Bool = false) -> Int {
+        var column = 0
+        for location in range.location..<NSMaxRange(range) {
+            let character = source.character(at: location)
+            if character == 9 {
+                column += 4 - column % 4
+            } else if all || character == 32 {
+                column += 1
+            } else {
+                break
+            }
+        }
+        return column
     }
 
     /// The `>` and its space at the start of a line, after up to three spaces.
