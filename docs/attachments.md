@@ -17,13 +17,15 @@ their full name, which shortens before its extension, as in Finder. A
 folder page also shows each file's kind and size; in Cards, files get
 their own row of tiles after the notes. Counts read "1 note · 3 files".
 
-Opening a file shows it in Quick Look, which brings zoom and Share.
-Quick Look doesn't save markup yet, as a file never changes once
-imported. The open note stays underneath. A file's menu also offers Share…
-on iPhone and iPad. A file that is only in the sync storage shows the
-download mark iOS Files uses and downloads when it is opened;
-downloaded files stay on the device. Renaming a file selects its name
-without the extension.
+Opening a file shows it in Quick Look, which brings zoom and Share. Quick Look
+doesn't save markup yet, as a file never changes once imported. On iPhone and
+iPad a still picture opens in the app's own viewer instead, with zoom and
+Share, which closes when swiped down as in Photos. Quick Look keeps the touches
+on its preview to itself, so it can't be swiped away. The open note stays
+underneath. A file's menu also offers Share… on iPhone and iPad. A file that is
+only in the sync storage shows the download mark iOS Files uses and downloads
+when it is opened; downloaded files stay on the device. Renaming a file selects
+its name without the extension.
 
 Files can be renamed, moved, sorted, trashed, restored and deleted
 permanently, like notes. They don't appear in Recents, search, templates,
