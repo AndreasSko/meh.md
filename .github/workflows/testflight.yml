@@ -99,6 +99,12 @@ jobs:
             -configuration Release -destination "generic/platform=macOS" \
             -derivedDataPath "$RUNNER_TEMP/build" -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO build
+      - name: Check Date comparison imports
+        if: ${{ !cancelled() }}
+        run: |
+          scripts/check_date_weak_imports.sh \
+            "$RUNNER_TEMP/build/Build/Products/Release-iphonesimulator/meh.md.app" \
+            "$RUNNER_TEMP/build/Build/Products/Release/meh.md.app"
 
   validate:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
