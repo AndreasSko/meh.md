@@ -24,6 +24,8 @@
       },
       "parallelizable": false,
       "selectedTests": [
+        "PictureViewerUITests/testSwipingAPictureDownClosesIt",
+        "PictureViewerUITests/testSwipingAPictureInANoteDownClosesIt",
         "NotebookSearchUITests/testSearchResultMenuShowsNoteInFiles",
         "EditorRenderingUITests",
         "EditorScrollTypingUITests/testSourceColdFocusAndReturnKeepInsertionVisible",

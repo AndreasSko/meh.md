@@ -448,12 +448,15 @@ enum NotebookUITestFixture: String, CaseIterable {
     }
 
     private static func fixtureImage() -> Data {
-        let size = (width: 480, height: 320)
+        // Photo-sized, so Quick Look scales it down to fit as it does a
+        // real picture.
+        let scale = 4
         guard let context = CGContext(
-            data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
+            data: nil, width: 480 * scale, height: 320 * scale, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return Data() }
+        context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
         context.setFillColor(CGColor(red: 0.55, green: 0.8, blue: 0.95, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 480, height: 320))
         context.setFillColor(CGColor(red: 0.98, green: 0.78, blue: 0.1, alpha: 1))

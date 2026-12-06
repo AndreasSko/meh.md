@@ -101,7 +101,9 @@
         "FolderPagesUITests/testDraggingSelectedCardsOntoAFolderOfThePageMovesThem",
         "FolderPagesUITests/testSwipeRightOnAPageRowStartsSelection",
         "FolderPagesUITests/testIPadCommandClickSelectsWithoutTheCoveredNote",
-        "FolderPagesUITests/testIPadCommandClickSelectsCardsWithoutTheCoveredNote"
+        "FolderPagesUITests/testIPadCommandClickSelectsCardsWithoutTheCoveredNote",
+        "PictureViewerUITests/testSwipingAPictureDownClosesIt",
+        "PictureViewerUITests/testSwipingAPictureInANoteDownClosesIt"
       ]
     }
   ],
