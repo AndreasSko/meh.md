@@ -24,6 +24,15 @@ final class MarkdownEmbedsTests: XCTestCase {
                        ["![](tram.jpg)", "   ![[map.png|300]]  ", "![](last.png)"])
     }
 
+    func testALinkedImageAloneOnItsLineBecomesABlockThatOpensTheLink() {
+        let text = "[![](tram.jpg)](https://example.test)\nSee [![](inline.png)](https://a.test)\n[x ![](b.png)](https://b.test)"
+        let lines = MarkdownEmbeds.lines(in: text)
+        XCTAssertEqual(lines.map { (text as NSString).substring(with: $0.line) },
+                       ["[![](tram.jpg)](https://example.test)"])
+        XCTAssertEqual(lines.first?.occurrence.destination, "tram.jpg")
+        XCTAssertEqual(lines.first?.link?.destination, "https://example.test")
+    }
+
     func testEmbedsAcrossALineBreakStayText() {
         for separator in ["\r", "\u{2028}", "\u{85}"] {
             let text = "![](tram\(separator).jpg) after\n![](ok.png)"

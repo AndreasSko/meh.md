@@ -99,7 +99,9 @@ public enum NotebookLinkRewriter {
     ) -> Bool {
         guard !rewrites.isEmpty else { return true }
         let next = NSMutableString(string: text)
-        for (_, rewrite) in rewrites.sorted(by: { $0.index > $1.index }) {
+        // By place, since an image's link comes before the image in a
+        // linked image but its destination comes after.
+        for (_, rewrite) in rewrites.sorted(by: { $0.rewrite.range.location > $1.rewrite.range.location }) {
             next.replaceCharacters(in: rewrite.range, with: rewrite.destination)
         }
         let after = NotebookLinkParser.parse(next as String)
@@ -108,9 +110,23 @@ public enum NotebookLinkRewriter {
         let written = Dictionary(uniqueKeysWithValues: rewrites.map {
             ($0.index, $0.rewrite.destination)
         })
+        // A linked image's new destination sits inside its link's label.
+        func label(of link: NotebookLinkOccurrence) -> String? {
+            guard let label = link.label, link.kind == .markdown else { return link.label }
+            let range = NSRange(location: link.range.location + (link.isEmbed ? 2 : 1),
+                                length: label.utf16.count)
+            let edited = NSMutableString(string: label)
+            for (_, rewrite) in rewrites.sorted(by: { $0.rewrite.range.location > $1.rewrite.range.location })
+            where NSIntersectionRange(rewrite.range, range) == rewrite.range {
+                edited.replaceCharacters(in: NSRange(location: rewrite.range.location - range.location,
+                                                     length: rewrite.range.length),
+                                         with: rewrite.destination)
+            }
+            return edited as String
+        }
         for (position, (before, now)) in zip(occurrences, after).enumerated() {
             let expected = written[position] ?? old.substring(with: before.destinationRange)
-            guard now.kind == before.kind, now.label == before.label,
+            guard now.kind == before.kind, now.label == label(of: before),
                   now.isEmbed == before.isEmbed,
                   next.substring(with: now.destinationRange) == expected else { return false }
         }

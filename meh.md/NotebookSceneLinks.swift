@@ -421,10 +421,8 @@ extension NotebookSceneState {
     func insertPickedURL(_ destination: String, request: NotebookLinkInsertionRequest,
                          defaultLabel: String = "Link") {
         guard selectedID == request.sourceID else { return }
-        let label = (request.label.isEmpty ? defaultLabel : request.label)
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "[", with: "\\[")
-            .replacingOccurrences(of: "]", with: "\\]")
+        let label = MarkdownEditingRules.escapedLinkLabel(
+            request.label.isEmpty ? defaultLabel : request.label)
         let safeDestination = destination
             .replacingOccurrences(of: "(", with: "%28")
             .replacingOccurrences(of: ")", with: "%29")

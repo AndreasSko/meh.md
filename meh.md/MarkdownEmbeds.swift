@@ -27,10 +27,19 @@ struct MarkdownEmbedBlock: Equatable {
     /// The line without its line break.
     let line: NSRange
     let occurrence: NotebookLinkOccurrence
+    /// The link around the image, as in `[![](tram.jpg)](https://…)`,
+    /// which a tap opens instead of the file.
+    let link: NotebookLinkOccurrence?
     let content: MarkdownEmbedContent
     let size: CGSize
     /// Space between the line and the block, and below the block.
     let gap: CGFloat
+
+    /// Beside "Open Link" for an embed inside a link.
+    var openFileTitle: String {
+        if case .image = content { return String(localized: "Open Image") }
+        return String(localized: "Open File")
+    }
 
     var accessibilityLabel: String {
         let alt = occurrence.kind == .markdown ? occurrence.label ?? "" : ""
@@ -44,14 +53,24 @@ struct MarkdownEmbedBlock: Equatable {
 
 enum MarkdownEmbeds {
     /// Embeds that are alone on their line, apart from up to three spaces
-    /// of indentation. Embeds inside a sentence, list or quote stay text.
+    /// of indentation, or that are all of a link's label there. Embeds
+    /// inside a sentence, list or quote stay text.
     static func lines(
         in text: String, occurrences: [NotebookLinkOccurrence]? = nil
-    ) -> [(line: NSRange, occurrence: NotebookLinkOccurrence)] {
+    ) -> [(line: NSRange, occurrence: NotebookLinkOccurrence, link: NotebookLinkOccurrence?)] {
         guard text.contains("![") else { return [] }
         let source = text as NSString
-        var result: [(NSRange, NotebookLinkOccurrence)] = []
-        for occurrence in occurrences ?? NotebookLinkParser.parse(text) where occurrence.isEmbed {
+        let all = occurrences ?? NotebookLinkParser.parse(text)
+        var result: [(NSRange, NotebookLinkOccurrence, NotebookLinkOccurrence?)] = []
+        for (index, embed) in all.enumerated() where embed.isEmbed {
+            // The parser lists a link just before the image that is its label.
+            var wrapping: NotebookLinkOccurrence?
+            if index > 0, case let link = all[index - 1], link.kind == .markdown, !link.isEmbed,
+               link.range.location == embed.range.location - 1,
+               (link.label as NSString?)?.length == embed.range.length {
+                wrapping = link
+            }
+            let occurrence = wrapping ?? embed
             var line = source.lineRange(for: NSRange(location: occurrence.range.location, length: 0))
             while line.length > 0, [10, 13, 0x85, 0x2028, 0x2029]
                 .contains(source.character(at: NSMaxRange(line) - 1)) {
@@ -67,7 +86,7 @@ enum MarkdownEmbeds {
                 length: NSMaxRange(line) - NSMaxRange(occurrence.range)))
             guard before.count <= 3, before.allSatisfy({ $0 == " " }),
                   after.allSatisfy({ $0 == " " || $0 == "\t" }) else { continue }
-            result.append((line, occurrence))
+            result.append((line, embed, wrapping))
         }
         return result
     }
@@ -123,7 +142,7 @@ enum MarkdownEmbeds {
     ) -> [MarkdownEmbedBlock] {
         guard available.isFinite, available > 0 else { return [] }
         let gap = (bodyFont.pointSize * 0.5).rounded()
-        return lines(in: text, occurrences: occurrences).compactMap { line, occurrence in
+        return lines(in: text, occurrences: occurrences).compactMap { line, occurrence, link in
             guard let content = resolve(occurrence) else { return nil }
             let size: CGSize = switch content {
             case .image(_, let pixels, _):
@@ -133,7 +152,8 @@ enum MarkdownEmbeds {
             case .file, .missing:
                 cardSize(available: available)
             }
-            return MarkdownEmbedBlock(line: line, occurrence: occurrence, content: content,
+            return MarkdownEmbedBlock(line: line, occurrence: occurrence, link: link,
+                                      content: content,
                                       size: size, gap: gap)
         }
     }
@@ -311,7 +331,7 @@ extension MarkdownTextView {
 }
 
 /// An image, or a card with a file's symbol, name and kind. Tapping it
-/// opens the file in Quick Look.
+/// opens the file in Quick Look, or the link around it.
 @MainActor
 final class MarkdownEmbedView: PlatformView {
     private var block: MarkdownEmbedBlock?
@@ -380,7 +400,8 @@ final class MarkdownEmbedView: PlatformView {
         name.isHidden = !card
         detail.isHidden = !card
         if card { imageLayer.contents = nil; loadedImage = nil }
-        setAccessibility(label: block.accessibilityLabel, isImage: !card)
+        setAccessibility(label: block.accessibilityLabel, isImage: !card,
+                         isLink: block.link != nil)
         needsLayoutUpdate()
     }
 
@@ -441,15 +462,17 @@ final class MarkdownEmbedView: PlatformView {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    private func setAccessibility(label: String, isImage: Bool) {
+    private func setAccessibility(label: String, isImage: Bool, isLink: Bool) {
         #if os(macOS)
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(isLink ? .link : .button)
         setAccessibilityLabel(label)
         #else
         accessibilityLabel = label
-        accessibilityTraits = isImage ? [.image, .button] : [.button]
-        accessibilityHint = String(localized: "Opens the file")
+        accessibilityTraits = isLink ? .link : .button
+        if isImage { accessibilityTraits.insert(.image) }
+        accessibilityHint = isLink ? String(localized: "Opens the link")
+            : String(localized: "Opens the file")
         #endif
     }
 
@@ -476,12 +499,19 @@ final class MarkdownEmbedView: PlatformView {
     override func mouseUp(with event: NSEvent) {
         guard let block, bounds.contains(convert(event.locationInWindow, from: nil))
         else { return }
-        action?(block.occurrence, .open)
+        action?(block.link ?? block.occurrence, .open)
     }
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
-        menu.addItem(withTitle: String(localized: "Open"), action: #selector(openFromMenu),
-                     keyEquivalent: "").target = self
+        if block?.link != nil {
+            menu.addItem(withTitle: String(localized: "Open Link"),
+                         action: #selector(openFromMenu), keyEquivalent: "").target = self
+            menu.addItem(withTitle: block?.openFileTitle ?? "",
+                         action: #selector(openFileFromMenu), keyEquivalent: "").target = self
+        } else {
+            menu.addItem(withTitle: String(localized: "Open"), action: #selector(openFromMenu),
+                         keyEquivalent: "").target = self
+        }
         menu.addItem(withTitle: String(localized: "Show Markdown"),
                      action: #selector(showMarkdownFromMenu), keyEquivalent: "").target = self
         return menu
@@ -489,20 +519,23 @@ final class MarkdownEmbedView: PlatformView {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     override func accessibilityPerformPress() -> Bool {
         guard let block else { return false }
-        action?(block.occurrence, .open)
+        action?(block.link ?? block.occurrence, .open)
         return true
     }
     @objc private func openFromMenu() {
+        if let block { action?(block.link ?? block.occurrence, .open) }
+    }
+    @objc private func openFileFromMenu() {
         if let block { action?(block.occurrence, .open) }
     }
     @objc private func showMarkdownFromMenu() {
-        if let block { action?(block.occurrence, .showMarkdown) }
+        if let block { action?(block.link ?? block.occurrence, .showMarkdown) }
     }
     #else
     override func layoutSubviews() { super.layoutSubviews(); layoutContent() }
     private func needsLayoutUpdate() { setNeedsLayout() }
     @objc private func tapped() {
-        if let block { action?(block.occurrence, .open) }
+        if let block { action?(block.link ?? block.occurrence, .open) }
     }
     #endif
 }
@@ -513,13 +546,25 @@ extension MarkdownEmbedView: UIContextMenuInteractionDelegate {
                                 configurationForMenuAtLocation location: CGPoint)
         -> UIContextMenuConfiguration? {
         guard let block else { return nil }
-        let occurrence = block.occurrence
+        let occurrence = block.link ?? block.occurrence
         let editable = (superview as? MarkdownTextView)?.isEditable == true
         return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
-            var actions = [UIAction(title: String(localized: "Open"),
-                                    image: UIImage(systemName: "eye")) { _ in
-                self?.action?(occurrence, .open)
-            }]
+            var actions: [UIAction] = []
+            if block.link != nil {
+                actions.append(UIAction(title: String(localized: "Open Link"),
+                                        image: UIImage(systemName: "link")) { _ in
+                    self?.action?(occurrence, .open)
+                })
+                actions.append(UIAction(title: block.openFileTitle,
+                                        image: UIImage(systemName: "eye")) { _ in
+                    self?.action?(block.occurrence, .open)
+                })
+            } else {
+                actions.append(UIAction(title: String(localized: "Open"),
+                                        image: UIImage(systemName: "eye")) { _ in
+                    self?.action?(occurrence, .open)
+                })
+            }
             if editable {
                 actions.append(UIAction(title: String(localized: "Show Markdown"),
                                         image: UIImage(systemName: "chevron.left.forwardslash.chevron.right")) { _ in

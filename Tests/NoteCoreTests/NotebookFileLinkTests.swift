@@ -157,6 +157,21 @@ final class NotebookFileLinkTests: XCTestCase {
         }
     }
 
+    func testRenamingALinkedImageRewritesTheImage() async throws {
+        let replica = try await replica()
+        let file = try await importFile("IMG_1.jpg", into: replica)
+        let guide = try await replica.createNote(name: "Guide.md", text: "")
+        let source = try await replica.createNote(
+            name: "Trip.md", text: "[![](IMG_1.jpg)](Guide.md)\n[![](IMG_1.jpg)](https://x.test)")
+
+        try await replica.rename(file, to: "Tram.jpg")
+        try await replica.rename(guide, to: "Lisbon.md")
+        await replica.linkUpdatesFinished()
+
+        let updated = try await text(source, in: replica)
+        XCTAssertEqual(updated, "[![](Tram.jpg)](Lisbon.md)\n[![](Tram.jpg)](https://x.test)")
+    }
+
     func testMovingAFileRewritesRelativePaths() async throws {
         let replica = try await replica()
         let folder = try await replica.createFolder(name: "Photos")
