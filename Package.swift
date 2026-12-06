@@ -120,6 +120,7 @@ let package = Package(
             ],
             sources: [
                 "NotebookWorkspace.swift",
+                "DateOrder.swift",
                 "NotebookSyncStorage.swift",
                 "NotebookSnapshotMaintenancePolicy.swift",
                 "NotebookUITestFixture.swift",
