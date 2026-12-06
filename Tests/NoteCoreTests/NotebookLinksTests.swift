@@ -132,6 +132,21 @@ final class NotebookLinksTests: XCTestCase {
         }
     }
 
+    func testImagesInsideALinkLabelAreEmbeds() {
+        let links = NotebookLinkParser.parse(
+            "[![Tram](tram.jpg)](https://example.test) [![[map.png]]](Map.md) [a [[Note]] b](https://x.test)")
+        XCTAssertEqual(links.map(\.destination),
+                       ["https://example.test", "tram.jpg", "Map.md", "map.png", "https://x.test"])
+        XCTAssertEqual(links.map(\.isEmbed), [false, true, false, true, false])
+        XCTAssertEqual(links[1].range, NSRange(location: 1, length: 17))
+        // An image written inside an address is part of the address.
+        XCTAssertEqual(NotebookLinkParser.parse("[see <https://x.test/![](old.png)>](Guide.md)")
+            .map(\.destination), ["Guide.md"])
+        // A heading with a linked image reads as its plain text.
+        XCTAssertEqual(NotebookLinkParser.headings(in: "# Trip [![](tram.jpg)](Guide.md) [a ![b](c.png)](d.md)"),
+                       ["Trip  a b"])
+    }
+
     func testResolverRelativePathsPercentEscapesAndFragments() {
         let source = NotebookLinkNote(id: UUID(), name: "Source.md", path: "Meetings/Weekly")
         let target = NotebookLinkNote(id: UUID(), name: "Über view.md", path: "Projects")

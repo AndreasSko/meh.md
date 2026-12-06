@@ -965,6 +965,30 @@ final class MarkdownEditingCommandsTests: XCTestCase {
             pasted: "https://example.test"))
     }
 
+    func testLinkingAnImageKeepsItAnImage() throws {
+        let image = "![](tram.jpg)"
+        let all = NSRange(location: 0, length: image.utf16.count)
+        let command = try XCTUnwrap(MarkdownEditingRules.change(
+            for: .link, text: image, selection: all))
+        XCTAssertEqual(applying(command, to: image), "[![](tram.jpg)](https://)")
+        let pasted = try XCTUnwrap(MarkdownEditingRules.pastedLinkChange(
+            text: image, selection: all, pasted: "https://example.test"))
+        XCTAssertEqual(applying(pasted, to: image), "[![](tram.jpg)](https://example.test)")
+        let mixed = "a] ![x](y.png) [b"
+        let mixedChange = try XCTUnwrap(MarkdownEditingRules.change(
+            for: .link, text: mixed, selection: NSRange(location: 0, length: mixed.utf16.count)))
+        XCTAssertEqual(applying(mixedChange, to: mixed), "[a\\] ![x](y.png) \\[b](https://)")
+        // An indented image line continues a paragraph; it stays an image.
+        let indented = "Intro\n    ![](tram.jpg)"
+        let line = NSRange(location: 6, length: indented.utf16.count - 6)
+        let wrapped = try XCTUnwrap(MarkdownEditingRules.pastedLinkChange(
+            text: indented, selection: line, pasted: "https://example.test"))
+        XCTAssertEqual(applying(wrapped, to: indented), "Intro\n[    ![](tram.jpg)](https://example.test)")
+        // Add Link writes the label it is given the same way.
+        XCTAssertEqual(MarkdownEditingRules.escapedLinkLabel("![](tram.jpg) [x]"),
+                       "![](tram.jpg) \\[x\\]")
+    }
+
     func testBracketWrapsSelectionAsLinkLabel() throws {
         let text = "Read the moon guide 🪐 today"
         let label = (text as NSString).range(of: "moon guide 🪐")

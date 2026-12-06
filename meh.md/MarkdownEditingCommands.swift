@@ -693,8 +693,10 @@ enum MarkdownEditingRules {
         guard !containsLineBreak(label),
               !label.trimmingCharacters(in: .whitespaces).isEmpty,
               linkDestination(label) == nil,
+              // An image may become the label, as in `[![](tram.jpg)](…)`.
               !NotebookLinkParser.parse(text).contains(where: {
                   NSIntersectionRange($0.range, selection).length > 0
+                      && !($0.isEmbed && NSUnionRange($0.range, selection) == selection)
               }) else { return nil }
         let replacement = "[\(escapedLinkLabel(label))]\(destination)"
         let link = NSRange(location: selection.location,
@@ -1541,17 +1543,6 @@ private extension MarkdownEditingRules {
         return nil
     }
 
-    static func escapedLinkLabel(_ label: String) -> String {
-        var result = ""
-        for character in label {
-            if character == "\\" || character == "[" || character == "]" {
-                result.append("\\")
-            }
-            result.append(character)
-        }
-        return result
-    }
-
     static func inlineCodeSpan(
         containing selection: NSRange,
         in source: NSString
@@ -2018,5 +2009,28 @@ private extension MarkdownEditingRules {
 
     static func isNewline(_ character: unichar) -> Bool {
         character == 10 || character == 13
+    }
+}
+
+extension MarkdownEditingRules {
+    /// Escapes brackets so the label stays one, but keeps images such as
+    /// `![](tram.jpg)` as they are, since a link may show an image.
+    static func escapedLinkLabel(_ label: String) -> String {
+        let source = label as NSString
+        let embeds = NotebookLinkParser.parse(label, allowFrontmatter: false, readsBlocks: false).filter(\.isEmbed).map(\.range)
+        var result = ""
+        var location = 0
+        for embed in embeds + [NSRange(location: source.length, length: 0)] {
+            for character in source.substring(with: NSRange(
+                location: location, length: embed.location - location)) {
+                if character == "\\" || character == "[" || character == "]" {
+                    result.append("\\")
+                }
+                result.append(character)
+            }
+            result += source.substring(with: embed)
+            location = NSMaxRange(embed)
+        }
+        return result
     }
 }

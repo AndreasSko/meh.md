@@ -39,6 +39,10 @@ public enum NotebookLinkParser {
                                     readsBlocks: readsBlocks)
         var result: [NotebookLinkOccurrence] = []
         var i = 0
+        // A link's label may hold images, as in `[![](tram.jpg)](https://…)`;
+        // nothing else in it is a link. `end` is the label's closing bracket.
+        var label: (end: Int, resume: Int)?
+        func fits(_ upper: Int) -> Bool { label.map { upper <= $0.end } ?? true }
         func escaped(_ offset: Int) -> Bool {
             var cursor = offset - 1
             var count = 0
@@ -49,14 +53,22 @@ public enum NotebookLinkParser {
             offset < units.count && !blocked[offset]
         }
         while i < units.count {
-            if available(i), !escaped(i), let link = autolink(at: i, in: source, units: units,
-                                                              available: available) {
-                result.append(link)
+            if let current = label, i >= current.end {
+                i = current.resume
+                label = nil
+                continue
+            }
+            if available(i), !escaped(i), label == nil || units[i] == 60,
+               let link = autolink(at: i, in: source, units: units, available: available) {
+                // Inside a label, `<https://…>` is still one address, so
+                // an image written in it is part of the address.
+                if label == nil { result.append(link) }
                 i = NSMaxRange(link.range)
                 continue
             }
             guard available(i), units[i] == 91, !escaped(i) else { i += 1; continue }
             let embed = i > 0 && units[i - 1] == 33 && !escaped(i - 1)
+            guard embed || label == nil else { i += 1; continue }
             let start = embed ? i - 1 : i
             if available(i + 1), units[i + 1] == 91 {
                 var end = i + 2
@@ -71,7 +83,7 @@ public enum NotebookLinkParser {
                 if available(end + 1), units[end] == 93, units[end + 1] == 93 {
                     let destinationRange = NSRange(location: i + 2, length: (pipe ?? end) - i - 2)
                     let destination = source.substring(with: destinationRange)
-                    if !destination.trimmingCharacters(in: .whitespaces).isEmpty {
+                    if !destination.trimmingCharacters(in: .whitespaces).isEmpty, fits(end + 2) {
                         result.append(.init(
                             range: NSRange(location: start, length: end + 2 - start),
                             destinationRange: destinationRange, destination: destination,
@@ -133,6 +145,7 @@ public enum NotebookLinkParser {
             let atLineEnd = cursor == units.count || (cursor < units.count && units[cursor] == 10)
             guard complete || (includingIncomplete && atLineEnd) else { i += 1; continue }
             let upper = complete ? cursor + 1 : cursor
+            guard fits(upper) else { i += 1; continue }
             let destinationRange = NSRange(location: destinationStart, length: destinationEnd - destinationStart)
             result.append(.init(
                 range: NSRange(location: start, length: upper - start),
@@ -140,7 +153,12 @@ public enum NotebookLinkParser {
                 label: source.substring(with: NSRange(location: i + 1, length: closing - i - 1)),
                 kind: .markdown, isEmbed: embed
             ))
-            i = upper
+            if complete, !embed, label == nil {
+                label = (closing, upper)
+                i += 1
+            } else {
+                i = upper
+            }
         }
         return result
     }
@@ -430,15 +448,26 @@ public enum NotebookLinkParser {
     }
 
     private static func plainHeading(_ title: String) -> String {
-        let source = NSMutableString(string: title)
-        for link in parse(title).reversed() {
-            source.replaceCharacters(in: link.range, with: link.label ?? link.destination)
-        }
-        var plain = source as String
+        var plain = plainLinks(title)
         for pattern in [#"\*\*(.+?)\*\*"#, #"__(.+?)__"#, #"\*(.+?)\*"#, #"(?<!\w)_(.+?)_(?!\w)"#, #"`+(.+?)`+"#] {
             plain = plain.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression)
         }
         return plain.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Links as their labels. An image in a link's label sits inside the
+    /// link, so only the outer link is replaced, by its own plain label.
+    private static func plainLinks(_ text: String) -> String {
+        let source = NSMutableString(string: text)
+        var outer: [NotebookLinkOccurrence] = []
+        for link in parse(text) where outer.last.map({ NSMaxRange(link.range) > NSMaxRange($0.range) }) ?? true {
+            outer.append(link)
+        }
+        for link in outer.reversed() {
+            let label = link.label.map { link.kind == .markdown ? plainLinks($0) : $0 }
+            source.replaceCharacters(in: link.range, with: label ?? link.destination)
+        }
+        return source as String
     }
 
     private static func headingMatches(_ title: String, _ destination: String) -> Bool {
