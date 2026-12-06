@@ -264,8 +264,13 @@ final class FolderPagesUITests: XCTestCase {
         // The page has a footer of its own, so find Files' one first.
         let footer = app.descendants(matching: .any)["notebook-library-footer"]
         XCTAssertTrue(footer.waitForExistence(timeout: 5))
-        let emptySpace = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: footer.frame.midX, dy: footer.frame.maxY + 40))
+        // The Mac application's accessibility frame has no finite origin.
+        // Anchor to the window and save the point before the page adds its
+        // own footer with the same identifier.
+        let window = app.windows.firstMatch
+        let emptySpace = window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: footer.frame.midX - window.frame.minX,
+                                 dy: footer.frame.maxY + 40 - window.frame.minY))
         openFolderPage(named: "Inbox", in: app)
         func clickEmptySpace() {
             #if os(macOS)

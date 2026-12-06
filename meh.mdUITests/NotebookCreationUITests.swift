@@ -16,10 +16,7 @@ final class NotebookCreationUITests: XCTestCase {
             let newNote = app.buttons["notebook-new-item"].firstMatch
             XCTAssertTrue(newNote.waitForExistence(timeout: 15))
             newNote.tap()
-            let field = app.textFields["title-field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 10))
-            replaceTitle(in: field, app: app, with: text)
-            field.typeText("\n")
+            nameNewNote(text, in: app)
             showFiles(in: app)
         }
         let alpha = title("Orbit Alpha", in: app)
@@ -27,10 +24,7 @@ final class NotebookCreationUITests: XCTestCase {
         XCTAssertTrue(alpha.waitForExistence(timeout: 5))
         // The lower half of a row creates after it; the exact centre is a tie.
         app.chooseRowAction("New Note", on: alpha, at: 0.75)
-        let noteField = app.textFields["title-field"]
-        XCTAssertTrue(noteField.waitForExistence(timeout: 10))
-        replaceTitle(in: noteField, app: app, with: "Orbit Between")
-        noteField.typeText("\n")
+        nameNewNote("Orbit Between", in: app)
         showFiles(in: app)
         let middle = title("Orbit Between", in: app)
         XCTAssertTrue(middle.waitForExistence(timeout: 5))
@@ -128,23 +122,6 @@ final class NotebookCreationUITests: XCTestCase {
         XCTAssertTrue(firstChild.waitForExistence(timeout: 5))
         XCTAssertLessThan(firstChild.frame.minY, child.frame.minY,
                           "Context creation belongs at the start of a folder")
-    }
-
-    private func replaceTitle(
-        in field: XCUIElement, app: XCUIApplication, with title: String
-    ) {
-        let old = field.value as? String ?? ""
-        field.tap()
-        field.press(forDuration: 1.2)
-        let selectAll = app.menuItems["Select All"]
-        if selectAll.waitForExistence(timeout: 2) {
-            selectAll.tap()
-            field.typeText(title)
-        } else {
-            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,
-                                 count: old.count) + title)
-        }
-        XCTAssertEqual(field.value as? String, title)
     }
 
     private func showFiles(in app: XCUIApplication) {

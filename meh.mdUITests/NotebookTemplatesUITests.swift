@@ -193,9 +193,13 @@ final class NotebookTemplatesUITests: XCTestCase {
 
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        editor.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        // XCTest's editor hit point can resolve to the hosted title. Tap the
+        // center of the editor frame to exercise a touch in the note body.
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        assertKeyboardFocus(on: editor)
         editor.typeText("# {{ti")
+        XCTAssertEqual(editor.value as? String, "# {{ti",
+                       "Variable input must reach the template body")
         let title = app.buttons["snippet-variable-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5),
                       "Template sources should offer variable suggestions")

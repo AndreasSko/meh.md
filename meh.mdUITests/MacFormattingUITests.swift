@@ -37,7 +37,8 @@ final class MacFormattingUITests: XCTestCase {
         }
         let visibleInRow = initiallyVisible.sorted { $0.frame.minX < $1.frame.minX }
         for pair in zip(visibleInRow, visibleInRow.dropFirst()) {
-            XCTAssertEqual(pair.1.frame.midX - pair.0.frame.midX, 34, accuracy: 1)
+            XCTAssertEqual(pair.1.frame.midX - pair.0.frame.midX, 34, accuracy: 1,
+                           "Spacing from \(pair.0.identifier) to \(pair.1.identifier)")
         }
         XCTAssertEqual(source(editor), initial)
         XCTAssertTrue(element(app, "editor-command-bold").isHittable)
@@ -162,10 +163,12 @@ final class MacFormattingUITests: XCTestCase {
             element(app, "editor-command-indent"),
             element(app, "editor-command-outdent"),
             element(app, "editor-command-link"),
+            element(app, "editor-command-include-file"),
             element(app, "editor-command-strikethrough"),
             element(app, "editor-command-highlight"),
             element(app, "editor-command-inline-code"),
             element(app, "editor-command-code-block"),
+            element(app, "editor-command-quote"),
         ]
     }
 

@@ -2,6 +2,7 @@ import XCTest
 #if os(iOS)
 import UIKit
 
+@MainActor
 final class NotebookBrowserScrollUITests: XCTestCase {
     func testBottomFilesNoteKeepsItsPositionAfterReturning() throws {
         try XCTSkipIf(
@@ -42,18 +43,18 @@ final class NotebookBrowserScrollUITests: XCTestCase {
         let notes = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@", "notebook-sidebar-note-"
         ))
-        list.swipeUp(velocity: .slow)
-        waitForScrollToSettle(notes)
         let last = app.staticTexts.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label == %@",
             "notebook-sidebar-title-", "Moon Journal 16"
         )).firstMatch
+        list.swipeUp(velocity: .slow)
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let lastFrame = settledFrame { last.frame }
         let newNote = app.buttons["notebook-new-item"].firstMatch
         let searchField = app.searchFields.firstMatch
         let controlsTop = searchField.exists
             ? min(searchField.frame.minY, newNote.frame.minY) : newNote.frame.minY
-        XCTAssertTrue(last.isHittable)
-        XCTAssertLessThan(last.frame.maxY, controlsTop - 16,
+        XCTAssertLessThan(lastFrame.maxY, controlsTop - 16,
                           "Files must scroll the last row clear of the floating controls")
         let bottom = notes.allElementsBoundByIndex
             .filter { $0.isHittable && $0.frame.maxY < app.frame.maxY - 65 }
@@ -84,47 +85,31 @@ final class NotebookBrowserScrollUITests: XCTestCase {
             XCTAssertTrue(files.waitForExistence(timeout: 10))
             let returned = app.descendants(matching: .any)[identifier]
             XCTAssertTrue(returned.waitForExistence(timeout: 10))
+            let returnedFrame = settledFrame { returned.frame }
             capture(app, name: usesEdgeSwipe
                     ? "Files after returning with an edge swipe"
                     : "Files after returning with Back")
             XCTAssertEqual(
-                returned.frame.minY, original.minY, accuracy: 2,
+                returnedFrame.minY, original.minY, accuracy: 2,
                 "Returning should preserve the Files list viewport"
             )
             XCTAssertTrue(returned.isHittable)
             let search = app.searchFields.firstMatch
             if search.exists {
-                XCTAssertLessThan(returned.frame.maxY, search.frame.minY)
+                XCTAssertLessThan(returnedFrame.maxY, search.frame.minY)
             }
         }
         let firstBeforePan = try XCTUnwrap(
             notes.allElementsBoundByIndex.first { $0.isHittable }
         ).identifier
         list.swipeDown(velocity: .slow)
-        waitForScrollToSettle(notes)
-        let firstAfterPan = try XCTUnwrap(
-            notes.allElementsBoundByIndex.first { $0.isHittable }
-        ).identifier
+        let afterPan = settledValue {
+            notes.allElementsBoundByIndex.first(where: { $0.isHittable })?.identifier
+        }
         XCTAssertNotEqual(
-            firstAfterPan, firstBeforePan,
+            try XCTUnwrap(afterPan), firstBeforePan,
             "A new pan must move Files instead of restoring the old viewport"
         )
-    }
-
-    /// XCTest can finish a swipe while the list still decelerates. Rows are
-    /// settled once their frames match between two polls.
-    private func waitForScrollToSettle(_ rows: XCUIElementQuery) {
-        var previous: [CGRect] = []
-        let settled = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                let frames = rows.allElementsBoundByIndex.map { $0.frame }
-                defer { previous = frames }
-                return !frames.isEmpty && frames == previous
-            },
-            object: nil
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed,
-                       "Expected Files to stop scrolling")
     }
 
     private func edgeBack(in app: XCUIApplication, completing: Bool) {

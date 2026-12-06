@@ -409,6 +409,9 @@ def main():
                 "-derivedDataPath",
                 str(work / "build"),
                 "-skipPackagePluginValidation",
+                # A nightly run should build the same dependency revisions
+                # as the checkout, even when SwiftPM finds newer versions.
+                "-onlyUsePackageVersionsFromResolvedFile",
             ]
             stage(
                 "build",
@@ -425,6 +428,14 @@ def main():
             )
             if startup:
                 startup()
+                # Keep the first-use QuickPath tip from covering the edit toolbar.
+                stage(
+                    "simulator-keyboard-tips",
+                    ["xcrun", "simctl", "spawn", udid, "defaults", "write",
+                     "com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction",
+                     "-bool", "true"],
+                    30,
+                )
             products = work / "build/Build/Products"
             runs = list(products.glob("*.xctestrun"))
             if len(runs) != 1:

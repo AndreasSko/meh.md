@@ -289,7 +289,11 @@ final class NotebookOrderingUITests: XCTestCase {
         let id = title.identifier.replacingOccurrences(
             of: "notebook-sidebar-title-", with: ""
         )
-        return app.descendants(matching: .any)[kind.prefix + id]
+        // Trash exposes both the title and its source subtitle with this
+        // identifier on the Mac. Use the first match (the title) for the
+        // row's position and context menu as well as existence checks.
+        return app.descendants(matching: .any)
+            .matching(identifier: kind.prefix + id).firstMatch
     }
 
     private func title(

@@ -49,6 +49,28 @@ private func settledValue<T>(
     return still.value
 }
 
+func assertKeyboardFocus(on element: XCUIElement) {
+    let focused = XCTNSPredicateExpectation(
+        predicate: NSPredicate(format: "hasKeyboardFocus == true"),
+        object: element
+    )
+    XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed)
+}
+
+func nameNewNote(_ title: String, in app: XCUIApplication) {
+    let field = app.textFields["title-field"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    assertKeyboardFocus(on: field)
+    #if os(macOS)
+    field.typeKey("a", modifierFlags: .command)
+    field.typeText(title)
+    field.typeKey(.return, modifierFlags: [])
+    #else
+    // New Note selects its generated title before focusing the body.
+    field.typeText(title + "\n")
+    #endif
+}
+
 extension XCUIElement {
     /// The text a static text shows: its label on iOS, its value on the Mac.
     var text: String {
@@ -555,6 +577,13 @@ extension XCUIApplication {
         withoutIdleWait {
             row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: verticalOffset))
                 .press(forDuration: 1)
+            // Notes group creation under New; folders offer it directly.
+            if label == "New Note" || label == "New Folder" {
+                let submenu = buttons.matching(NSPredicate(
+                    format: "identifier == %@ OR label == %@", "notebook-menu-new", "New"
+                )).firstMatch
+                if submenu.waitForExistence(timeout: 2) { submenu.tap() }
+            }
             // The toolbar New Note button shares the "New Note" label.
             let action = buttons.matching(NSPredicate(
                 format: "label == %@ AND identifier != %@",

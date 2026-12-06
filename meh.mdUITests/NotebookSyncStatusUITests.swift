@@ -386,10 +386,11 @@ final class NotebookSyncStatusUITests: XCTestCase {
         let open = app.buttons["notebook-sync-open-settings"]
         XCTAssertTrue(open.waitForExistence(timeout: 10))
         capture(app, name: "Sync details with the Settings button")
-        open.tap()
 #if os(iOS)
+        open.tap()
         XCTAssertTrue(app.navigationBars["Sync & Backups"].waitForExistence(timeout: 10))
 #else
+        open.click()
         let window = app.windows["Sync & Backups"]
         XCTAssertTrue(window.waitForExistence(timeout: 10))
 #endif

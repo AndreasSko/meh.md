@@ -32,7 +32,6 @@ final class MacSpeakerModeUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 15))
         note.click()
 
-        resize(window, to: 1100)
         let search = window.searchFields.firstMatch
         let actions = window.menuButtons["notebook-note-actions"]
         let island = window.buttons["speaker-island"]
@@ -89,30 +88,6 @@ final class MacSpeakerModeUITests: XCTestCase {
         )).firstMatch
         XCTAssertTrue(speakerMode.waitForExistence(timeout: 5))
         speakerMode.click()
-    }
-
-    @MainActor
-    private func resize(_ window: XCUIElement, to width: CGFloat, accuracy: CGFloat = 5) {
-        let frame = window.frame
-        if width - frame.width > accuracy && abs(frame.minX - 8) > 2 {
-            let titleBar = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-                .withOffset(CGVector(dx: 0, dy: 4))
-            titleBar.click(forDuration: 0.2, thenDragTo: titleBar
-                .withOffset(CGVector(dx: 8 - frame.minX, dy: 0)))
-        }
-        for _ in 0..<3 {
-            let delta = width - window.frame.width
-            if abs(delta) <= accuracy { return }
-            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-                .withOffset(CGVector(dx: -3, dy: -3))
-            corner.click(
-                forDuration: 0.2,
-                thenDragTo: corner.withOffset(CGVector(dx: delta, dy: 0)),
-                withVelocity: .slow,
-                thenHoldForDuration: 0.2
-            )
-        }
-        XCTAssertEqual(window.frame.width, width, accuracy: accuracy)
     }
 
     @MainActor

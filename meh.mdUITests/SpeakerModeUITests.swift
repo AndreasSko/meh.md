@@ -8,7 +8,7 @@ final class SpeakerModeUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testSliderPicksStopwatchOrCountdownAndLocksWhileRunning() {
+    func testSliderPicksStopwatchOrCountdownAndLocksWhileRunning() throws {
         let app = launch()
         let island = turnOnSpeakerMode(in: app)
         XCTAssertEqual(island.label, "Speaker timer, 15 minutes left")
@@ -26,13 +26,15 @@ final class SpeakerModeUITests: XCTestCase {
         XCTAssertEqual(length.value as? String, "60 min")
         XCTAssertEqual(island.label, "Speaker timer, 1 hour left")
 
-        // Dragged with the finger well below the pill, it steps by minutes.
+        // SpeakerLengthSlider uses fineDistance = 30 pt and finePointsPerMinute = 8 pt.
         let middle = length.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         middle.press(forDuration: 0.05,
-                     thenDragTo: middle.withOffset(CGVector(dx: -60, dy: 160)))
-        let fine = length.value as? String ?? ""
-        XCTAssertFalse(fine.hasSuffix("0 min") || fine.hasSuffix("5 min") || fine == "Stopwatch",
-                       "A fine drag should land between the 5-minute steps, not on \(fine)")
+                     thenDragTo: middle.withOffset(CGVector(dx: -48, dy: 160)),
+                     withVelocity: .slow, thenHoldForDuration: 0.2)
+        let fine = try XCTUnwrap(length.value as? String)
+        let minutes = try XCTUnwrap(Int(fine.replacingOccurrences(of: " min", with: "")))
+        XCTAssertNotEqual(minutes % 5, 0,
+                          "A fine drag should land between the 5-minute steps, not on \(fine)")
         drag(length, to: 1)
 
         let reset = app.buttons["speaker-reset"]
@@ -90,6 +92,7 @@ final class SpeakerModeUITests: XCTestCase {
         let close = app.buttons["speaker-close"]
         XCTAssertFalse(close.exists, "In the toolbar the island has no ×")
 
+        let toolbarBottom = island.frame.maxY
         drag(island, to: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.6)))
         XCTAssertTrue(close.waitForExistence(timeout: 5), "Over the note the island shows a ×")
         let dropped = island.frame
@@ -100,12 +103,14 @@ final class SpeakerModeUITests: XCTestCase {
                       "The floating island still opens its controls")
         app.buttons["speaker-start-pause"].tap()
 
-        // Dropped near the top centre, it clicks into place there. The drag
-        // grabs the dial, left of the island's centre.
+        // Drop slightly off centre below the dock. A successful snap must
+        // move the island horizontally, on both short and tall screens.
         let startPause = app.buttons["speaker-island-start-pause"]
         let grab = island.frame.union(startPause.frame).midX - island.frame.midX
-        drag(island, to: window.coordinate(withNormalizedOffset: CGVector(dx: 0.53, dy: 0.14))
-            .withOffset(CGVector(dx: -grab, dy: 0)))
+        let topCenter = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+        drag(island, to: topCenter.withOffset(CGVector(
+            dx: 16 - grab, dy: toolbarBottom - window.frame.minY + island.frame.height
+        )))
         XCTAssertEqual(island.frame.union(startPause.frame).midX, window.frame.midX, accuracy: 2)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Floating island"

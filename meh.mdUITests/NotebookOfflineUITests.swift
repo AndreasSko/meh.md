@@ -16,14 +16,16 @@ final class NotebookOfflineUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed)
 
-        let editor = try app.openOrCreateNotebookEditor(timeout: 10)
-        editor.tap()
+        app.newNoteButton.tap()
+        let editor = app.textViews["markdown-editor"]
+        let title = "Offline notebook"
+        nameNewNote(title, in: app)
+        assertKeyboardFocus(on: editor)
+        XCTAssertEqual(app.openNoteTitle, title)
         let text = "# Offline first\n\nWritten before iCloud. Café 👋🏽\n"
         editor.typeText(text)
         XCTAssertEqual(editor.value as? String, text)
-        let back = app.navigationBars.buttons.firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10))
-        back.tap()
+        app.revealNotebookSidebar()
         let notes = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@", "notebook-sidebar-note-"))
         XCTAssertTrue(notes.firstMatch.waitForExistence(timeout: 10))
@@ -37,6 +39,7 @@ final class NotebookOfflineUITests: XCTestCase {
         savedNote.tap()
         let reopened = app.textViews["markdown-editor"]
         XCTAssertTrue(reopened.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.openNoteTitle, title)
         XCTAssertEqual(reopened.value as? String, text)
         app.terminate()
     }
