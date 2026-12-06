@@ -123,6 +123,8 @@ final class NotebookSceneState {
     var showingBacklinks = false
     var backlinkDeparture: NotebookLinkNavigationHistory.Visit?
     var linkInsertion: NotebookLinkInsertionRequest?
+    /// Include File's picker, for the note and selection it was asked from.
+    var fileInsertion: NotebookLinkInsertionRequest?
     var linkChoices: [NotebookLinkNote] = []
     var linkChoiceFragment: String?
     var missingLink: NotebookLinkOccurrence?
@@ -190,6 +192,13 @@ final class NotebookSceneState {
     var movingIDs: [UUID] = []
     var movingFromTrash = false
     @ObservationIgnored var cachedLinkNames: (heads: Set<String>, names: Set<String>)?
+    @ObservationIgnored var cachedEmbedCatalog: NotebookEmbedCatalog?
+    /// What each file shows, until the catalog or a download changes.
+    @ObservationIgnored var embedContents: [UUID: MarkdownEmbedContent?] = [:]
+    /// Pixel sizes of embedded images by their bytes' digest, read once.
+    @ObservationIgnored var embedImageSizes: [String: CGSize?] = [:]
+    /// Files dropped or pasted one after another import in turn.
+    @ObservationIgnored var fileInclusion: Task<Void, Never>?
     var movingNotebookID: UUID?
     var destination: UUID?
     var browserSelection = NotebookBrowserSelection()
@@ -258,7 +267,7 @@ final class NotebookSceneState {
             && !choosingImportSource && !showingTextSize
             && movingIDs.isEmpty && deletionSelection == nil
             && errorMessage == nil && sharedImportID == nil
-            && !showingBacklinks && linkInsertion == nil
+            && !showingBacklinks && linkInsertion == nil && fileInsertion == nil
             && linkChoices.isEmpty && missingLink == nil
             && workspace?.isResetPending != true
     }
@@ -513,6 +522,33 @@ final class NotebookSceneState {
         }
         sharedImportID = nil
         presentSharedImport()
+    }
+
+    /// Moves a shared file from staging into this notebook's store first,
+    /// since the plan was read before a notebook took it.
+    func importShared(_ request: NotebookIncomingImport, parentID: UUID?) async throws {
+        let plan = request.plan
+        if let staging = incomingImports?.staging {
+            let store = replica.attachments
+            do {
+                try await Task.detached {
+                    for entry in plan.entries where entry.kind == .attachment {
+                        guard let descriptor = entry.attachment else { continue }
+                        try store.store(staging.fileURL(for: descriptor), id: entry.id,
+                                        expected: descriptor.content)
+                    }
+                }.value
+            } catch {
+                replica.discardUnsavedImport(plan)
+                throw error
+            }
+        }
+        do {
+            try await importMarkdown(plan, parentID: parentID)
+        } catch {
+            replica.discardUnsavedImport(plan)
+            throw error
+        }
     }
 
     func importMarkdown(_ plan: NotebookImportPlan?) async throws {

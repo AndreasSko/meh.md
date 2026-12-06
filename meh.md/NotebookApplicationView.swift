@@ -78,7 +78,7 @@ struct NotebookApplicationView: View {
         #endif
         .overlay {
             if incomingImports.readingCount > 0 {
-                ProgressView("Reading Markdown…")
+                ProgressView("Reading Shared Files…")
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }

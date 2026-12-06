@@ -22,11 +22,12 @@ struct NotebookLinkVisitPreview {
 #endif
 
 enum NotebookLinkUIError: LocalizedError {
-    case changed, unsupported, missingFragment, missingFolder, noApp
+    case changed, unsupported, missingFile, missingFragment, missingFolder, noApp
     var errorDescription: String? {
         switch self {
         case .changed: "This link changed. Open it again to use its current destination."
         case .unsupported: "This link points to content that meh.md does not support yet."
+        case .missingFile: "This file isn’t in this notebook."
         case .missingFragment: "The note opened, but its linked heading or block could not be found."
         case .missingFolder: "Create the destination folder in Files before creating this linked note."
         case .noApp: "No app on this device opens this link. You can change where it opens in Settings › Labs › Text Rules."
@@ -37,6 +38,7 @@ enum NotebookLinkUIError: LocalizedError {
 /// Following links, Back and Forward, backlinks, and link completion.
 extension NotebookSceneState {
     func configureLinkNavigation(openURL: OpenURLAction) {
+        configureEmbeds()
         let navigation = editorNavigation
         navigation.openLink = { [weak self] link in
             self?.openNoteLink(link, openURL: openURL)
@@ -62,6 +64,14 @@ extension NotebookSceneState {
                 sourceID: selectedID, text: text,
                 range: existing?.range ?? range,
                 label: existing?.label ?? selectedText)
+            dismissEditorCompletion()
+            navigation?.hasLinkCompletion = false
+        }
+        navigation.requestFile = { [weak self, weak navigation] text, range in
+            guard let self, let selectedID, !busy else { return }
+            fileInsertion = NotebookLinkInsertionRequest(
+                sourceID: selectedID, text: text, range: range,
+                label: (text as NSString).substring(with: range))
             dismissEditorCompletion()
             navigation?.hasLinkCompletion = false
         }
@@ -211,7 +221,7 @@ extension NotebookSceneState {
         let heads = replica.searchRevision.catalogHeads
         if let cached = cachedLinkNames, cached.heads == heads { return cached.names }
         var names = Set<String>()
-        for note in replica.linkNotes {
+        for note in replica.linkTargets {
             names.insert(MarkdownPresentation.linkName(note.name))
             for former in note.formerLocations {
                 names.insert(MarkdownPresentation.linkName(former.name))
@@ -264,7 +274,8 @@ extension NotebookSceneState {
     /// `](` never offers one: with no match, the writer is usually about to
     /// type a web address.
     func linkedNoteTitle(for completion: NotebookLinkCompletion) -> String? {
-        completion.isMarkdown ? nil : linkedNoteTitle(for: completion.searchText)
+        completion.isMarkdown || completion.isEmbed
+            ? nil : linkedNoteTitle(for: completion.searchText)
     }
 
     func linkedNoteTitle(for query: String) -> String? {
@@ -280,7 +291,7 @@ extension NotebookSceneState {
         // or a note's former name, must not get a second note.
         if let selectedID, let link = NotebookLinkParser.parse("[[\(title)]]").first {
             if case .missing = NotebookLinkResolver.resolve(
-                link, sourceID: selectedID, notes: replica.linkNotes) {} else { return nil }
+                link, sourceID: selectedID, notes: replica.linkTargets) {} else { return nil }
         }
         return title
     }
@@ -358,7 +369,7 @@ extension NotebookSceneState {
         guard let completion = completionSnapshot ?? linkCompletion,
               let sourceID = sourceID ?? selectedID, sourceID == selectedID,
               let source = replica.linkNotes.first(where: { $0.id == sourceID }),
-              let currentTarget = replica.linkNotes.first(where: { $0.id == target.id }),
+              let currentTarget = replica.linkTargets.first(where: { $0.id == target.id }),
               let destination = NotebookLinkDestination.make(target: currentTarget, source: source,
                 kind: completion.isMarkdown ? .markdown : .wiki,
                 fragment: fragment ?? NotebookLinkParser.literalDestinationParts(completion.query).fragment,
@@ -425,6 +436,21 @@ extension NotebookSceneState {
             errorMessage = NotebookLinkUIError.changed.localizedDescription
         }
         linkInsertion = nil
+    }
+
+    /// Writes `![selected text](file)` in place of the selection.
+    func insertPickedFile(_ target: NotebookLinkNote, request: NotebookLinkInsertionRequest) {
+        defer { fileInsertion = nil }
+        guard selectedID == request.sourceID,
+              let reference = includeMarkdown(for: target.id, label: request.label)
+        else { return }
+        let replacement = NotebookLinkDestination.ownLines(
+            [reference], replacing: request.range, in: request.text)
+        let change = MarkdownEditingChange(range: request.range, replacement: replacement,
+            selection: NSRange(location: request.range.location + replacement.utf16.count, length: 0))
+        if editorNavigation.insertLink?(change, request.text) != true {
+            errorMessage = NotebookLinkUIError.changed.localizedDescription
+        }
     }
 
     func linkInsertionDismissed() {
@@ -505,8 +531,12 @@ extension NotebookSceneState {
             guard sourceID == selectedID,
                   NotebookLinkParser.parse(session?.text ?? "").contains(occurrence)
             else { throw NotebookLinkUIError.changed }
-            let notes = replica.linkNotes
+            let notes = replica.linkTargets
             switch NotebookLinkResolver.resolve(occurrence, sourceID: sourceID, notes: notes) {
+            case .resolved(let targetID, _) where notes.contains(where: {
+                $0.id == targetID && $0.isFile
+            }):
+                openAttachment(targetID)
             case .resolved(let targetID, let fragment):
                 try await visitLinkedNote(targetID, fragment: fragment)
             case .ambiguous(let ids):
@@ -516,14 +546,26 @@ extension NotebookSceneState {
                 missingLink = occurrence
             case .external(let url):
                 openURL(url)
+            case .unsupported where Self.namesFile(occurrence):
+                throw NotebookLinkUIError.missingFile
             case .unsupported:
                 throw NotebookLinkUIError.unsupported
             }
         }
     }
 
+    /// A local path with an extension other than `.md`, such as `tram.jpg`.
+    static func namesFile(_ occurrence: NotebookLinkOccurrence) -> Bool {
+        guard occurrence.kind != .url,
+              URL(string: occurrence.destination)?.scheme == nil else { return false }
+        let ext = (NotebookLinkResolver.path(of: occurrence) as NSString).pathExtension
+            .lowercased()
+        return !ext.isEmpty && ext != "md" && ext != "markdown"
+    }
+
     func chooseLinkedNote(_ note: NotebookLinkNote) {
         linkChoices = []
+        if note.isFile { return openAttachment(note.id) }
         perform { [self] in try await visitLinkedNote(note.id, fragment: linkChoiceFragment) }
     }
 

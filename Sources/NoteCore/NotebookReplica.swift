@@ -212,15 +212,20 @@ public final class NotebookReplica {
     /// Current active note paths for link authoring and navigation. This is
     /// derived from catalog placements and never reads note bodies.
     public var linkNotes: [NotebookLinkNote] {
-        Self.linkNotes(in: placements, history: linkLocationHistory)
+        linkTargets.filter { !$0.isFile }
     }
 
-    private static func linkNotes(
+    /// Active notes and files: everything a link can reach.
+    public var linkTargets: [NotebookLinkNote] {
+        Self.linkTargets(in: placements, history: linkLocationHistory)
+    }
+
+    private static func linkTargets(
         in placements: [NotebookPlacement],
         history: [UUID: [NotebookLinkLocation]] = [:]
     ) -> [NotebookLinkNote] {
         let active = placements.filter {
-            $0.item.kind == .note && !$0.isInTrash
+            $0.item.kind != .folder && !$0.isInTrash
                 && !$0.item.isPermanentlyDeleted
         }
         let byID = Dictionary(uniqueKeysWithValues: placements.map { ($0.item.id, $0) })
@@ -237,7 +242,8 @@ public final class NotebookReplica {
                 path: Self.linkPath(for: placement, in: byID),
                 rootID: rootID,
                 rootPath: rootPath,
-                formerLocations: history[placement.item.id] ?? [])
+                formerLocations: history[placement.item.id] ?? [],
+                isFile: placement.item.kind == .attachment)
         }
     }
 
@@ -1212,6 +1218,30 @@ public final class NotebookReplica {
         }
     }
 
+    /// A name nothing else in the folder uses, as in `IMG_1 (2).jpg`, so
+    /// a file added beside others never shows under a collision name.
+    public func availableName(
+        for name: String, in parentID: UUID?, alsoTaken: [String] = []
+    ) -> String {
+        let occupied = Set((placements.filter { !$0.isInTrash && $0.parentID == parentID }
+            .flatMap { [$0.item.name, $0.displayName] } + alsoTaken)
+            .map(NotebookName.collisionKey))
+        guard occupied.contains(NotebookName.collisionKey(name)) else { return name }
+        let pathExtension = (name as NSString).pathExtension
+        let tail = pathExtension.isEmpty || pathExtension.utf8.count > 200
+            ? "" : "." + pathExtension
+        let stem = String(name.dropLast(tail.count))
+        var number = 2
+        while true {
+            let suffix = " (\(number))" + tail
+            var trimmed = stem
+            while trimmed.utf8.count + suffix.utf8.count > 255 { trimmed.removeLast() }
+            let candidate = trimmed + suffix
+            if !occupied.contains(NotebookName.collisionKey(candidate)) { return candidate }
+            number += 1
+        }
+    }
+
     /// Removes the copied files of an import that failed before it was
     /// saved. A saved import keeps them, so it can resume.
     public func discardUnsavedImport(_ plan: NotebookImportPlan) {
@@ -1924,18 +1954,23 @@ public final class NotebookReplica {
 
     /// Read current note text and structural paths for link resolution without
     /// creating editor sessions. Missing bodies are reported by ID and never
-    /// represented as empty text.
+    /// represented as empty text. Files come along as link targets, without
+    /// text.
     public func linkCorpus() async throws -> NotebookLinkCorpus {
         await waitForWrites()
         guard catalog != nil else { throw NotebookReplicaError.notJoined }
         let startingCatalogHeads = catalogSnapshot?.heads
-        let descriptors = linkNotes
+        let descriptors = linkTargets
         var notes: [NotebookLinkNote] = []
         var texts: [UUID: String] = [:]
         var unavailable = Set<UUID>()
         var editorRevisions: [UUID: Data] = [:]
         for descriptor in descriptors {
             try Task.checkCancellation()
+            guard !descriptor.isFile else {
+                notes.append(descriptor)
+                continue
+            }
             let id = descriptor.id
             let text: String?
             if let session = sessions[id] {
@@ -1985,11 +2020,11 @@ public final class NotebookReplica {
                     let next = try catalog.fork()
                     try next.merge(incoming)
                     let mergedLocations = Dictionary(uniqueKeysWithValues:
-                        Self.linkNotes(in: try next.placements()).map { ($0.id, $0) })
+                        Self.linkTargets(in: try next.placements()).map { ($0.id, $0) })
                     // A concurrent losing name/parent may have been used to author
                     // offline links. Preserve every observed remote location even
                     // if this replica's current placement wins the merge.
-                    let remoteFormerLocations = Self.linkNotes(in: try incoming.placements())
+                    let remoteFormerLocations = Self.linkTargets(in: try incoming.placements())
                         .filter { remote in
                             guard let current = mergedLocations[remote.id] else { return false }
                             return remote.location != current.location
@@ -2005,7 +2040,7 @@ public final class NotebookReplica {
                     }.map { $0.item.id })
                     try next.clearRecents(for: former.subtracting(now))
                     let history = Dictionary(uniqueKeysWithValues:
-                        self.linkNotes.map { ($0.id, $0.formerLocations) })
+                        self.linkTargets.map { ($0.id, $0.formerLocations) })
                     let moved = try await self.persistCatalog(next)
                     // A note whose text arrived first may hold merged
                     // rewrites, and a note another device moved may hold
@@ -2015,7 +2050,7 @@ public final class NotebookReplica {
                     if !inCharge.isEmpty { check.formUnion(moved) }
                     // A name another device gave a note this device moved
                     // may already be in other notes' links.
-                    if self.linkNotes.contains(where: {
+                    if self.linkTargets.contains(where: {
                         inCharge.contains($0.id) && history[$0.id] != $0.formerLocations
                     }) {
                         check.formUnion(self.linkNotes.map(\.id))
@@ -2625,7 +2660,7 @@ public final class NotebookReplica {
         }
         guard var journal = linkJournal,
               !journal.inCharge.isEmpty || !journal.moving.isEmpty else { return }
-        let locations = Dictionary(uniqueKeysWithValues: linkNotes.map { ($0.id, $0.location) })
+        let locations = Dictionary(uniqueKeysWithValues: linkTargets.map { ($0.id, $0.location) })
         var inCharge: [UUID: NotebookLinkCharge] = [:]
         for id in Set(journal.inCharge.keys).union(journal.moving.keys) {
             guard let current = locations[id] else { continue }
@@ -2736,7 +2771,7 @@ public final class NotebookReplica {
     private var currentLinkLookup: (notes: [UUID: NotebookLinkNote],
                                     lookup: NotebookLinkResolver.Lookup) {
         if let linkLookup { return linkLookup }
-        let notes = linkNotes
+        let notes = linkTargets
         let result = (Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) }),
                       NotebookLinkResolver.Lookup(notes: notes))
         linkLookup = result
@@ -2763,7 +2798,8 @@ public final class NotebookReplica {
                 linkJournal?.pending.remove(id)
             }
         }
-        guard currentLinkLookup.notes[id] != nil else {
+        // Files hold no links; only links to them change.
+        guard let target = currentLinkLookup.notes[id], !target.isFile else {
             done()
             return (false, [])
         }
@@ -2863,8 +2899,8 @@ public final class NotebookReplica {
             notebookID: next.notebookID
         )
         let nextLinkNotes = Dictionary(uniqueKeysWithValues:
-            Self.linkNotes(in: try next.placements()).map { ($0.id, $0) })
-        let changedLocations = linkNotes.filter { previous in
+            Self.linkTargets(in: try next.placements()).map { ($0.id, $0) })
+        let changedLocations = linkTargets.filter { previous in
             guard let current = nextLinkNotes[previous.id] else { return false }
             return previous.location != current.location
         }
@@ -2877,7 +2913,8 @@ public final class NotebookReplica {
             // Any note may link to a moved one.
             recordLocalMoves(changedLocations.compactMap { previous in
                 nextLinkNotes[previous.id].map { (previous.location, $0) }
-            }, checking: nextLinkNotes.keys, notebookID: next.notebookID)
+            }, checking: nextLinkNotes.values.filter { !$0.isFile }.map(\.id),
+               notebookID: next.notebookID)
         }
         do {
             try linkLocationFaultInjector?(.beforeCatalogSave)
