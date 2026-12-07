@@ -78,7 +78,7 @@ final class NotebookTemplatesUITests: XCTestCase {
         let fromTemplate = springboard.buttons["New from Template"]
         XCTAssertTrue(fromTemplate.waitForExistence(timeout: 5))
         XCTAssertTrue(springboard.buttons["New Note"].exists)
-        fromTemplate.tap()
+        springboard.withoutIdleWait { fromTemplate.tap() }
         let choice = app.buttons["notebook-template-choice-" + sourceID]
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["notebook-template-options-" + sourceID].exists,
@@ -92,7 +92,7 @@ final class NotebookTemplatesUITests: XCTestCase {
 
         openAppIconMenu(springboard)
         XCTAssertTrue(fromTemplate.waitForExistence(timeout: 5))
-        fromTemplate.tap()
+        springboard.withoutIdleWait { fromTemplate.tap() }
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
         choice.tap()
         let editor = app.textViews["markdown-editor"]
@@ -109,7 +109,7 @@ final class NotebookTemplatesUITests: XCTestCase {
         openAppIconMenu(springboard)
         let newNote = springboard.buttons["New Note"]
         XCTAssertTrue(newNote.waitForExistence(timeout: 5))
-        newNote.tap()
+        springboard.withoutIdleWait { newNote.tap() }
         commitBlankNote(in: app)
         XCTAssertEqual(editor.value as? String, "",
                        "The existing app-icon New Note shortcut must remain intact")
@@ -319,7 +319,7 @@ final class NotebookTemplatesUITests: XCTestCase {
             }
             XCTAssertTrue(icon.waitForExistence(timeout: 5))
             XCTAssertTrue(icon.isHittable)
-            icon.press(forDuration: 1)
+            springboard.withoutIdleWait { icon.press(forDuration: 1) }
             if springboard.buttons["New Note"].waitForExistence(timeout: 5) { return }
         }
         XCTFail("Expected the app icon's quick actions")
