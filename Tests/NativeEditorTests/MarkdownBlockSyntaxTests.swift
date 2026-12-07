@@ -172,6 +172,32 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
             .spans.map(\.role), [.code])
     }
 
+    func testListAndHeadingEdgeCasesFollowCommonMark() {
+        let text = "- - foo\n- * * *\n\nfoo\n14. bar\n\n- Bar\n  ---\n\n> Foo\n> ===\n"
+        let source = text as NSString
+        let result = MarkdownSyntax.parse(text)
+        func ranges(_ role: MarkdownStyleRole) -> [String] {
+            result.spans.filter { $0.role == role }.map { source.substring(with: $0.range) }
+        }
+        XCTAssertEqual(ranges(.listMarker), ["-", "-", "-", "-"])
+        XCTAssertEqual(ranges(.rule), ["* * *", "---", "==="])
+        XCTAssertEqual(ranges(.heading(level: 2)), ["Bar"])
+        XCTAssertEqual(ranges(.heading(level: 1)), ["Foo"])
+    }
+
+    func testContainerIndentationDecidesRulesAndHeadings() {
+        let text = ">     ---\n\n10. first\n    * * *\n\n> *first\n> second*\n> ===\n\n- Title\n  =\u{00A0}\n"
+        let source = text as NSString
+        let result = MarkdownSyntax.parse(text)
+        func ranges(_ role: MarkdownStyleRole) -> [String] {
+            result.spans.filter { $0.role == role }.map { source.substring(with: $0.range) }
+        }
+        XCTAssertEqual(ranges(.rule), ["* * *", "==="])
+        XCTAssertEqual(ranges(.listMarker), ["10.", "-"])
+        XCTAssertEqual(ranges(.heading(level: 1)), ["*first", "second*"])
+        XCTAssertEqual(ranges(.emphasis), ["*first\n> second*"])
+    }
+
     func testLazyLinesStayInTheirQuote() {
         let text = "> Quoted *a\ncontinued* here\n\nAfter"
         let source = text as NSString

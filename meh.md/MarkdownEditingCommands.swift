@@ -175,7 +175,7 @@ enum MarkdownEditingRules {
         }
 
         let line = contentLine(containing: selection.location, in: source)
-        let prefix = containerPrefix(in: source, line: line)
+        let prefix = syntaxPrefix(in: source, line: line)
         guard !prefix.containers.isEmpty || !prefix.indentation.isEmpty else {
             return insertion("\n", replacing: selection)
         }
@@ -897,14 +897,12 @@ private extension MarkdownEditingRules {
     }
 
     /// The containers that can hold a task, as the syntax parser reads them:
-    /// a list marker right after another one is text, so `- - Eggs` is an
-    /// item whose text starts with `- `, and so is a number of ten or more
-    /// digits.
+    /// a number of ten or more digits is text. A list marker right after
+    /// another one opens a nested item, so `- - [x] Eggs` holds a task.
     static func taskPrefix(in source: NSString, line: NSRange) -> ParsedPrefix {
         let prefix = containerPrefix(in: source, line: line)
         var containers: [Container] = []
         for container in prefix.containers {
-            if container.isList, containers.last?.isList == true { break }
             if case let .ordered(number, _, _) = container.kind,
                number.utf16.count > 9 { break }
             containers.append(container)
@@ -1161,6 +1159,53 @@ private extension MarkdownEditingRules {
         return isNewline(character) ? contentEnd + 1 : contentEnd
     }
 
+    /// The containers the syntax parser reads on `line`. A list marker that
+    /// continues the paragraph above is text, as in `2. next` under a line
+    /// of prose: an ordered list that doesn't start at 1 can't interrupt a
+    /// paragraph. The parser reads from the paragraph's first line, or from
+    /// at most 256 lines up.
+    static func syntaxPrefix(in source: NSString, line: NSRange) -> ParsedPrefix {
+        let prefix = containerPrefix(in: source, line: line)
+        guard prefix.containers.contains(where: { $0.isList }) else { return prefix }
+        var start = line.location
+        for _ in 0..<256 {
+            guard start > 0 else { break }
+            let previous = contentLine(containing: start - 1, in: source)
+            if source.substring(with: previous).trimmingCharacters(in: .whitespaces).isEmpty {
+                break
+            }
+            start = previous.location
+        }
+        let region = NSRange(location: start, length: NSMaxRange(line) - start)
+        let parsed = MarkdownSyntax.parse(source.substring(with: region), isDocumentStart: start == 0)
+        let markers = Set(parsed.spans
+            .compactMap { span -> Int? in
+                switch span.role {
+                case .listMarker, .taskMarker: return start + span.range.location
+                default: return nil
+                }
+            })
+        var location = line.location + prefix.indentation.utf16.count
+        var containers: [Container] = []
+        for container in prefix.containers {
+            // A number of ten or more digits is text to the parser, but
+            // Return still counts it up.
+            let isLongNumber: Bool
+            if case let .ordered(number, _, _) = container.kind {
+                isLongNumber = number.utf16.count > 9
+            } else {
+                isLongNumber = false
+            }
+            if !container.isQuote, !isLongNumber, !markers.contains(location) { break }
+            containers.append(container)
+            location += container.source.utf16.count
+        }
+        guard containers.count < prefix.containers.count else { return prefix }
+        return ParsedPrefix(
+            indentation: prefix.indentation, containers: containers, contentStart: location
+        )
+    }
+
     static func containerPrefix(in source: NSString, line: NSRange) -> ParsedPrefix {
         let end = NSMaxRange(line)
         var location = line.location
@@ -1215,6 +1260,11 @@ private extension MarkdownEditingRules {
                 continue
             }
 
+            // A divider such as `* * *` after a marker is content, not more
+            // list markers, so Return after `- * * *` keeps it.
+            if MarkdownSetextHeadings.isThematicBreak(
+                NSRange(location: location, length: end - location), in: source
+            ) { break }
             let marker = source.character(at: location)
             if marker == 42 || marker == 45 || marker == 43,
                location + 1 == end

@@ -305,6 +305,8 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
             "> q\nA | B\n--- | ---\nC | D\n\nA | B\n--- | ---\nTail",
             "~~~\nb\u{2028}~~~\n*x*\n~~~\nTail",
             "Use `draft *a*\n`b` ``c\nTail",
+            "- - foo\n- * * *\nfoo\n14. bar\n- Bar\n  ---\n> Foo\n> ===\nTail",
+            "- Title\n  \u{00A0}\n10. a\n    * * *\n>     ---\nTail",
         ]
         for previous in samples {
             let previousResult = MarkdownSyntax.parse(previous)
@@ -334,6 +336,20 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
                     XCTAssertEqual(update.result, MarkdownSyntax.parse(text), message)
                 }
             }
+        }
+    }
+
+    func testUnderlineBelowParagraphContinuationsReparsesTheHeading() throws {
+        // `2.` can't interrupt a paragraph, and a backtick fence can't have
+        // a backtick after it, so both lines continue the paragraph above.
+        for previous in ["Title\n2. more\n\n---", "Title\n```a`b\n\n==="] {
+            let edit = (previous as NSString).range(of: "\n\n")
+            let text = (previous as NSString).replacingCharacters(in: edit, with: "\n")
+            let update = MarkdownSyntax.incrementallyParse(
+                text, previousText: previous, previousResult: MarkdownSyntax.parse(previous),
+                editedRange: NSRange(location: edit.location, length: 1), changeInLength: -1
+            )
+            if let update { XCTAssertEqual(update.result, MarkdownSyntax.parse(text), previous) }
         }
     }
 

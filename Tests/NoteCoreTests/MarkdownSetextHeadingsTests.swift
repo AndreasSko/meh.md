@@ -43,7 +43,10 @@ final class MarkdownSetextHeadingsTests: XCTestCase {
         XCTAssertTrue(reaches("==="))
         XCTAssertTrue(reaches("`inline` code\n---"))
         XCTAssertFalse(reaches("more\n\n---"))
-        XCTAssertFalse(reaches("- item\n---"))
+        // A list item on the first line can hold its own underline; a later
+        // one starts a new paragraph.
+        XCTAssertTrue(reaches("- item\n  ---"))
+        XCTAssertFalse(reaches("- a\n- b\n  ---"))
         XCTAssertFalse(reaches("```\n---"))
         XCTAssertFalse(reaches("text\n* * *"))
     }

@@ -147,12 +147,13 @@ enum MarkdownSyntax {
             context: linkContext.ranges, timeSums: timeSums,
             spans: &spans
         )
-        appendLineSpans(
+        let containerHeadings = appendLineSpans(
             in: source,
             excluding: codeRanges,
             tableLines: tableLines,
             ruleLines: rules.lines,
             roles: linkContext.lineRoles,
+            timeSums: timeSums,
             spans: &spans,
             paragraphRuns: &paragraphRuns
         )
@@ -168,7 +169,8 @@ enum MarkdownSyntax {
             links: links.emphasisLinks,
             blockBoundaries: emphasisBlockBoundaries(
                 in: source, lines: lines, spans: spans, fenced: fenced,
-                tableLines: tableLines, roles: linkContext.lineRoles
+                tableLines: tableLines, roles: linkContext.lineRoles,
+                headings: containerHeadings
             ),
             spans: &spans
         )
@@ -221,7 +223,7 @@ enum MarkdownSyntax {
             && linkContext.lineContexts.last?.context.isInQuoteParagraph != true
         // Text above an underline belongs to its heading, so an incremental
         // parse must not restart inside one or at its first line.
-        let setextHeadings = rules.headings
+        let setextHeadings = (rules.headings + containerHeadings).sorted { $0.location < $1.location }
         var setextIndex = setextHeadings.startIndex
         var restartOffsets = emphasis.offsets.filter { offset in
             if pendingCode.lines.contains(offset)
@@ -868,21 +870,38 @@ enum MarkdownSyntax {
         tableLines: [NSRange],
         ruleLines: [Int: MarkdownParagraphRun?],
         roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = [],
+        timeSums: Bool = false,
         spans: inout [MarkdownStyleSpan],
         paragraphRuns: inout [MarkdownParagraphRun]
-    ) {
+    ) -> [NSRange] {
         var roleIndex = roles.startIndex
         // The prefix and content column of the quote line just above.
         var quote: (prefix: NSRange, column: Int)?
+        // The text of the open paragraph's lines, after their containers'
+        // markers, which an underline turns into a heading.
+        var paragraph: [(line: NSRange, content: NSRange)] = []
+        var headings: [NSRange] = []
         for line in lineRanges(in: source) {
             while roleIndex < roles.endIndex, roles[roleIndex].offset < line.location {
                 roleIndex += 1
             }
-            let lazyQuotes = roleIndex < roles.endIndex
-                && roles[roleIndex].offset == line.location
-                && roles[roleIndex].role.isLazy ? roles[roleIndex].role.quotes : 0
+            let role = roleIndex < roles.endIndex && roles[roleIndex].offset == line.location
+                ? roles[roleIndex].role : nil
+            let lazyQuotes = role?.isLazy == true ? role?.quotes ?? 0 : 0
             let quoteAbove = quote
             quote = nil
+            // Top-level underline headings are found with the rules; these
+            // are the ones inside lists and quotes.
+            let underline = timeSums ? nil : role?.underline
+            if let level = underline, let first = paragraph.first {
+                for part in paragraph {
+                    spans.append(MarkdownStyleSpan(range: part.content, role: .heading(level: level)))
+                }
+                headings.append(NSRange(
+                    location: first.line.location, length: NSMaxRange(line) - first.line.location
+                ))
+            }
+            if role?.continuesParagraph != true { paragraph = [] }
             if let run = ruleLines[line.location] {
                 if let run { paragraphRuns.append(run) }
                 continue
@@ -909,11 +928,30 @@ enum MarkdownSyntax {
 
             var listContentStart: Int?
             var quoteMarkers: [NSRange] = []
-            var previousContainerWasList = false
+            // A list marker on a line that continues a paragraph is text.
+            // A lazy quote line still reads its own list markers, so a list can
+            // follow a quote without a blank line.
+            let readsListMarkers = role.map { !$0.continuesParagraph || $0.isLazy } ?? true
             while location < contentEnd {
                 // Code in a quote starts after its `>`; the rest is literal.
                 if !quoteMarkers.isEmpty, isContained(location, in: codeRanges) { break }
-                if !previousContainerWasList,
+                // A divider inside a container, as in `- * * *`, is a rule.
+                // The block pass decides, since the container's indentation
+                // can make it code instead.
+                if role?.isRule == true,
+                   MarkdownSetextHeadings.isThematicBreak(
+                       NSRange(location: location, length: contentEnd - location), in: source
+                   ) {
+                    var end = contentEnd
+                    while end > location, isHorizontalWhitespace(source.character(at: end - 1)) {
+                        end -= 1
+                    }
+                    spans.append(MarkdownStyleSpan(
+                        range: NSRange(location: location, length: end - location), role: .rule
+                    ))
+                    break
+                }
+                if readsListMarkers,
                    let marker = listMarker(
                        at: location,
                        lineEnd: contentEnd,
@@ -947,7 +985,6 @@ enum MarkdownSyntax {
                             listContentStart = location
                         }
                     }
-                    previousContainerWasList = true
                     continue
                 }
                 guard source.character(at: location) == ASCII.greaterThan,
@@ -960,7 +997,20 @@ enum MarkdownSyntax {
                     before: contentEnd,
                     in: source
                 )
-                previousContainerWasList = false
+            }
+            // The marker loop already styled a divider such as `> ---`.
+            if underline != nil, location < contentEnd,
+               spans.last.map({ $0.role != .rule || !NSLocationInRange($0.range.location, line) })
+                ?? true {
+                var end = contentEnd
+                while end > location, isHorizontalWhitespace(source.character(at: end - 1)) {
+                    end -= 1
+                }
+                spans.append(MarkdownStyleSpan(
+                    range: NSRange(location: location, length: end - location), role: .rule
+                ))
+            } else if underline == nil, location < contentEnd {
+                paragraph.append((line, NSRange(location: location, length: contentEnd - location)))
             }
 
             let paragraphRange = paragraphRange(for: line, in: source)
@@ -1097,6 +1147,7 @@ enum MarkdownSyntax {
                 )
             }
         }
+        return headings
     }
 
     /// Horizontal rules and underline headings, which are whole top-level
@@ -1342,7 +1393,8 @@ enum MarkdownSyntax {
         spans: [MarkdownStyleSpan],
         fenced: [NSRange],
         tableLines: [NSRange],
-        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = []
+        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = [],
+        headings: [NSRange] = []
     ) -> Set<Int> {
         var boundaries = Set(fenced.flatMap { [$0.location, NSMaxRange($0)] })
         // Entering or leaving a block quote ends the paragraph. A lazy line
@@ -1378,6 +1430,21 @@ enum MarkdownSyntax {
                 }
             default:
                 break
+            }
+        }
+        // An underline heading in a list or quote is one paragraph, so its
+        // lines share emphasis. Only its start and the underline end it.
+        for heading in headings {
+            let underline = syntaxLineRange(
+                containing: NSRange(location: NSMaxRange(heading) - 1, length: 0), in: source
+            ).location
+            var location = heading.location
+            while location < underline - 1 {
+                if source.character(at: location) == ASCII.lineFeed {
+                    boundaries.remove(location)
+                    boundaries.remove(location + 1)
+                }
+                location += 1
             }
         }
         return boundaries

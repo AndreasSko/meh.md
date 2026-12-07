@@ -619,6 +619,18 @@ reparses its whole paragraph, because the link parser pairs backticks
 across lines and the change can close or reopen a code span above or
 below it.
 
+List items and quotes read their own underline headings and thematic
+breaks, as in `- Bar` followed by `  ---`. The block pass decides which
+lines are rules, since a container's indentation can make `---` code
+instead. The check that widens an incremental parse to a whole underlined
+paragraph therefore scans past a list or quote start on its first line,
+but stops at the next one, so typing in a long list stays local. A list
+marker on a line that continues a paragraph is text, so `foo` followed by
+`14. bar` stays one paragraph. A lazy quote line is the exception: it
+still reads its markers, so a list can follow a quote without a blank
+line. This is the one place the editor knowingly differs from CommonMark
+here (spec example 238).
+
 ## Historical mixed 50 KB calibration (superseded)
 
 The following describes the earlier calibration. Current typing limits are

@@ -648,6 +648,10 @@ public enum NotebookLinkParser {
                 if (line.marker == "=" || line.marker == "-"), line.isBareRun,
                    (0...3).contains(line.indentation - base) {
                     paragraph = false
+                    // A single `-` reads as a list item while typing.
+                    if line.marker == "=" || line.run > 1 {
+                        role.underline = line.marker == "=" ? 1 : 2
+                    }
                     return role
                 }
             }
@@ -655,8 +659,12 @@ public enum NotebookLinkParser {
             // without the markers or indentation of its containers.
             if paragraph, matched < all, block == nil, !startsQuote {
                 role.isLazy = true
+                role.continuesParagraph = true
                 role.quotes = quoteDepth
                 return role
+            }
+            if paragraph, matched == all, block == nil, !startsQuote {
+                role.continuesParagraph = true
             }
             if matched < all {
                 close(from: matched)
@@ -683,6 +691,13 @@ public enum NotebookLinkParser {
             }
             guard line.indentation - base <= 3 else { paragraph = true; return role }
             let depth = quoteDepth
+            var innermost = block
+            while true {
+                if case .listItem(_, _, let content) = innermost { innermost = content; continue }
+                if case .quote(_, let content) = innermost { innermost = content; continue }
+                break
+            }
+            if case .rule = innermost { role.isRule = true }
             role.kind = enter(block, at: line.indentation, base: base)
             // A list item can open a quote, as in `- > text`.
             if quoteDepth > depth { role.opensQuote = true }
@@ -699,7 +714,7 @@ public enum NotebookLinkParser {
             case .blank:
                 paragraph = false
                 emptyItem = true
-            case .headingOrRule:
+            case .headingOrRule, .rule:
                 paragraph = false
             case .htmlComment(let isClosed):
                 paragraph = false
@@ -748,6 +763,14 @@ public enum NotebookLinkParser {
         public internal(set) var opensQuote = false
         /// Nothing follows the line's container markers.
         public internal(set) var isBlank = false
+        /// The line continues the paragraph above it, so a list marker on it
+        /// is text, as in `foo` then `14. bar`.
+        public internal(set) var continuesParagraph = false
+        /// The heading level when the line underlines the paragraph above
+        /// it with `=` (1) or `--` (2), in any container.
+        public internal(set) var underline: Int?
+        /// The line's innermost block is a thematic break, as in `- * * *`.
+        public internal(set) var isRule = false
 
         public init() {}
 
@@ -857,8 +880,11 @@ public enum NotebookLinkParser {
             self.indentation = indentation
             self.marker = marker
             self.run = run
+            // Only spaces and tabs may follow the run, not other Unicode spaces.
+            let afterIndentation = value.drop(while: { $0 == " " || $0 == "\t" })
             isBareRun = (run >= 3 || marker == "=" || marker == "-")
-                && trimmed.dropFirst(run).trimmingCharacters(in: .whitespaces).isEmpty
+                && afterIndentation.first == marker
+                && afterIndentation.dropFirst(run).allSatisfy { $0 == " " || $0 == "\t" }
             block = NotebookLinkParser.blockStart(trimmed, at: indentation)
         }
     }
@@ -877,6 +903,7 @@ public enum NotebookLinkParser {
         case blank
         case fence(Character, Int)
         case headingOrRule
+        case rule
         case htmlComment(isClosed: Bool)
         case indentedCode
         /// `width` reaches the item's content. Only a nonempty bullet or
@@ -928,7 +955,7 @@ public enum NotebookLinkParser {
         }
         if marker == "#", run <= 6, trimmed.dropFirst(run).first?.isWhitespace ?? true { return .headingOrRule }
         if "-*_".contains(marker), trimmed.allSatisfy({ $0 == marker || $0 == " " || $0 == "\t" }),
-           trimmed.filter({ $0 == marker }).count >= 3 { return .headingOrRule }
+           trimmed.filter({ $0 == marker }).count >= 3 { return .rule }
         let width: Int
         let startsAtOne: Bool
         if "-*+".contains(marker) {

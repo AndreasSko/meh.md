@@ -873,10 +873,19 @@ enum MarkdownPresentation {
                       layoutManager: layoutManager,
                       contentManager: contentManager
                   ).first else { return nil }
+            // A rule inside a list item or quote starts after its marker.
+            var lineStart = span.range.location
+            var insideContainer = false
+            while lineStart > 0, source.character(at: lineStart - 1) != 0x0A {
+                lineStart -= 1
+                let character = source.character(at: lineStart)
+                if character != 0x20, character != 0x09 { insideContainer = true }
+            }
+            let x = insideContainer ? max(lineFragmentPadding, frame.minX) : lineFragmentPadding
             return RuleDecoration(rect: CGRect(
-                x: lineFragmentPadding,
+                x: x,
                 y: (frame.midY - 0.5).rounded(),
-                width: max(0, containerWidth - 2 * lineFragmentPadding),
+                width: max(0, containerWidth - lineFragmentPadding - x),
                 height: 1
             ))
         }
