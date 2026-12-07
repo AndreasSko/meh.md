@@ -435,21 +435,30 @@ final class MarkdownPresentationTests: XCTestCase {
     }
 
     func testCrossingFontSpansAndCodeCompositionRemainExact() {
-        let crossing = "**bold _both** italic_"
-        let crossingResult = MarkdownSyntax.parse(crossing)
+        let nested = "**bold _both_** _italic_"
+        let nestedResult = MarkdownSyntax.parse(nested)
 
         XCTAssertEqual(
-            fontTraits(at: "bold", in: crossing, result: crossingResult),
+            fontTraits(at: "bold", in: nested, result: nestedResult),
             [.bold]
         )
         XCTAssertEqual(
-            fontTraits(at: "both", in: crossing, result: crossingResult),
+            fontTraits(at: "both", in: nested, result: nestedResult),
             [.bold, .italic]
         )
         XCTAssertEqual(
-            fontTraits(at: "italic", in: crossing, result: crossingResult),
+            fontTraits(at: "italic", in: nested, result: nestedResult),
             [.italic]
         )
+
+        // Closing `**` drops the `_` opener inside it, so nothing crosses.
+        let crossing = "**bold _both** italic_"
+        let crossingResult = MarkdownSyntax.parse(crossing)
+        XCTAssertEqual(
+            fontTraits(at: "both", in: crossing, result: crossingResult),
+            [.bold]
+        )
+        XCTAssertNil(fontTraits(at: "italic", in: crossing, result: crossingResult))
 
         let withCode = "**before `code` after**"
         let codeResult = MarkdownSyntax.parse(withCode)

@@ -140,14 +140,16 @@ enum MarkdownSyntax {
             spans: &spans,
             paragraphRuns: &paragraphRuns
         )
-        let addresses = appendLinkSpans(in: source, excluding: codeRanges, spans: &spans,
-                                        allowFrontmatter: isDocumentStart, context: blockContext)
+        let links = appendLinkSpans(in: source, excluding: codeRanges, spans: &spans,
+                                    allowFrontmatter: isDocumentStart, context: blockContext)
         appendEscapeSpans(
-            in: source, excluding: [codeRanges, linkContext.ranges, addresses], spans: &spans
+            in: source, excluding: [codeRanges, linkContext.ranges, links.addresses],
+            spans: &spans
         )
         let emphasis = appendEmphasisSpans(
             in: source,
             excluding: codeRanges,
+            links: links.emphasisLinks,
             blockBoundaries: emphasisBlockBoundaries(
                 in: source, lines: lines, spans: spans, fenced: fenced,
                 tableLines: tableLines
@@ -192,13 +194,18 @@ enum MarkdownSyntax {
             }
             return left.range.location < right.range.location
         }
+        let pendingCode = linesAfterOpenBacktick(
+            in: source, lines: lines, fenced: fenced, inline: inline
+        )
         let canRestartAtEnd = emphasis.atEnd && !fences.hasOpenFence
-            && !linkContext.hasOpenComment
+            && !linkContext.hasOpenComment && !pendingCode.atEnd
         // Text above an underline belongs to its heading, so an incremental
         // parse must not restart inside one or at its first line.
         let setextHeadings = rules.headings
         var setextIndex = setextHeadings.startIndex
         var restartOffsets = emphasis.offsets.filter { offset in
+            if pendingCode.lines.contains(offset)
+                || pendingCode.atEnd && offset == source.length { return false }
             while setextIndex < setextHeadings.endIndex,
                   NSMaxRange(setextHeadings[setextIndex]) <= offset {
                 setextIndex += 1
@@ -231,6 +238,57 @@ enum MarkdownSyntax {
         return result
     }
 
+    /// The link parser lets a code span run on until a blank line. A line
+    /// after an unclosed backtick run in the same paragraph can't restart,
+    /// since a backtick typed below could close that span.
+    /// Only lines with an inline code range can open one, which keeps notes
+    /// without backticks from scanning every character.
+    private static func linesAfterOpenBacktick(
+        in source: NSString, lines: [NSRange], fenced: [NSRange], inline: [NSRange]
+    ) -> (lines: Set<Int>, atEnd: Bool) {
+        var result = Set<Int>()
+        // The length of an unclosed backtick run, which a run of the same
+        // length closes on a later line of the paragraph.
+        var opener: Int?
+        var nextInline = inline.startIndex
+        for line in lines {
+            while nextInline < inline.endIndex, inline[nextInline].location < line.location {
+                nextInline += 1
+            }
+            let hasInline = nextInline < inline.endIndex
+                && inline[nextInline].location < NSMaxRange(line)
+            guard opener != nil || hasInline else { continue }
+            // Text here could close the run, even on a blank line.
+            if opener != nil { result.insert(line.location) }
+            let end = contentEnd(for: line, in: source)
+            if skipHorizontalWhitespace(from: line.location, before: end, in: source) == end
+                || isContained(line.location, in: fenced) {
+                opener = nil
+                continue
+            }
+            var location = line.location
+            while location < end {
+                guard source.character(at: location) == ASCII.backtick else {
+                    location += 1
+                    continue
+                }
+                // An escaped backtick is literal; the rest of its run can open.
+                if opener == nil, isEscaped(location, in: source) {
+                    location += 1
+                    continue
+                }
+                let run = repeatedLength(of: ASCII.backtick, at: location, in: source)
+                if let length = opener {
+                    if run == length { opener = nil }
+                } else {
+                    opener = run
+                }
+                location += run
+            }
+        }
+        return (result, opener != nil)
+    }
+
     private static func contiguousSource(_ text: String) -> NSString {
         // Full parsing repeatedly indexes UTF-16 offsets. A Swift-bridged
         // NSString can traverse Unicode storage for those accesses; copy the
@@ -246,10 +304,11 @@ enum MarkdownSyntax {
         let source = contiguousSource(text)
         let code = inlineCodeRanges(in: source, excluding: [])
         var spans = code.map { MarkdownStyleSpan(range: $0, role: .code) }
-        appendLinkSpans(in: source, excluding: code, spans: &spans, allowFrontmatter: false,
-                        readsBlocks: false)
+        let links = appendLinkSpans(in: source, excluding: code, spans: &spans,
+                                    allowFrontmatter: false, readsBlocks: false)
         _ = appendEmphasisSpans(
-            in: source, excluding: code, blockBoundaries: [], spans: &spans
+            in: source, excluding: code, links: links.emphasisLinks, blockBoundaries: [],
+            spans: &spans
         )
         appendPairedSpans(
             in: source, marker: ASCII.equals, role: .highlight,
@@ -1084,8 +1143,17 @@ enum MarkdownSyntax {
         }
     }
 
+    /// Where emphasis can't reach into a link. A Markdown link or image
+    /// parses its label on its own, and its destination and plain web
+    /// addresses take no emphasis at all.
+    private struct EmphasisLink {
+        let start: Int
+        /// The label's content, or nil for an address.
+        let label: NSRange?
+        let end: Int
+    }
+
     /// Returns the plain addresses, whose backslashes stay literal.
-    @discardableResult
     private static func appendLinkSpans(
         in source: NSString,
         excluding codeRanges: [NSRange],
@@ -1093,25 +1161,62 @@ enum MarkdownSyntax {
         allowFrontmatter: Bool = true,
         context: NotebookLinkParser.BlockContext = .init(),
         readsBlocks: Bool = true
-    ) -> [NSRange] {
+    ) -> (addresses: [NSRange], emphasisLinks: [EmphasisLink]) {
         var addresses: [NSRange] = []
+        var emphasisLinks: [EmphasisLink] = []
         for link in NotebookLinkParser.parse(source as String, includingIncomplete: true,
                                               allowFrontmatter: allowFrontmatter,
                                               context: context,
-                                              readsBlocks: readsBlocks) where !link.isEmbed {
-            guard !codeRanges.contains(where: {
-                NSLocationInRange(link.range.location, $0)
-            }) else { continue }
+                                              readsBlocks: readsBlocks) {
+            guard !isContained(link.range.location, in: codeRanges) else { continue }
+            switch link.kind {
+            case .url:
+                emphasisLinks.append(EmphasisLink(
+                    start: link.range.location, label: nil, end: NSMaxRange(link.range)
+                ))
+            case .markdown where link.isComplete:
+                if let label = markdownLabel(of: link, in: source) {
+                    emphasisLinks.append(EmphasisLink(
+                        start: link.range.location, label: label,
+                        end: NSMaxRange(link.range)
+                    ))
+                }
+            default:
+                break
+            }
+            guard !link.isEmbed else { continue }
             spans.append(MarkdownStyleSpan(range: link.range, role: .link))
             if link.kind == .url { addresses.append(link.range) }
         }
-        return addresses
+        emphasisLinks.sort { $0.start < $1.start }
+        return (addresses, emphasisLinks)
+    }
+
+    /// The text between `[` and `](` of a complete inline link or image.
+    private static func markdownLabel(
+        of link: NotebookLinkOccurrence, in source: NSString
+    ) -> NSRange? {
+        var cursor = link.destinationRange.location
+        if cursor > 0, source.character(at: cursor - 1) == ASCII.lessThan { cursor -= 1 }
+        while cursor > 0, isHorizontalWhitespace(source.character(at: cursor - 1)) {
+            cursor -= 1
+        }
+        let start = link.range.location + (link.isEmbed ? 2 : 1)
+        guard cursor >= start + 2,
+              source.character(at: cursor - 1) == ASCII.openingParenthesis,
+              source.character(at: cursor - 2) == ASCII.closingBracket else { return nil }
+        return NSRange(location: start, length: cursor - 2 - start)
     }
 
     private struct EmphasisDelimiter {
         let marker: unichar
-        let strength: Int
+        /// The unused part of the run starts here. Openers give up their
+        /// rightmost characters first.
         let location: Int
+        var remaining: Int
+        let runLength: Int
+        let canClose: Bool
+        let serial: Int
     }
 
     /// Inline emphasis may cross a soft line break, but cannot match a
@@ -1154,24 +1259,61 @@ enum MarkdownSyntax {
         return boundaries
     }
 
+    /// CommonMark's delimiter run algorithm, in one left-to-right pass:
+    /// each closer looks back for the nearest usable opener. The stack holds
+    /// only runs that can still open, and `bottoms` remembers where a
+    /// failed search ended, so no search repeats a scan.
     private static func appendEmphasisSpans(
         in source: NSString,
         excluding codeRanges: [NSRange],
+        links: [EmphasisLink] = [],
         blockBoundaries: Set<Int>,
         spans: inout [MarkdownStyleSpan]
     ) -> (offsets: [Int], atEnd: Bool) {
         var restartOffsets = [0]
         var stack: [EmphasisDelimiter] = []
+        var serial = 0
+        // A link label is its own scope: its runs only match each other.
+        // Each scope keeps the bottoms its own searches found.
+        var scopes: [(labelEnd: Int, end: Int, floor: Int, bottoms: [Int])] = []
+        var floor = -1
+        var bottoms = Array(repeating: -1, count: 12)
+        var nextLink = links.startIndex
         var location = 0
         while location < source.length {
+            if let scope = scopes.last, location >= scope.labelEnd {
+                while let last = stack.last, last.serial > floor { stack.removeLast() }
+                scopes.removeLast()
+                floor = scope.floor
+                bottoms = scope.bottoms
+                location = scope.end
+                continue
+            }
             if blockBoundaries.contains(location) {
                 stack.removeAll(keepingCapacity: true)
+                bottoms = Array(repeating: floor, count: 12)
             }
             if let range = containingRange(location, in: codeRanges) {
                 location = NSMaxRange(range)
                 if stack.isEmpty, location < source.length, location > 0,
                    source.character(at: location - 1) == ASCII.lineFeed {
                     restartOffsets.append(location)
+                }
+                continue
+            }
+            while nextLink < links.endIndex, links[nextLink].start < location {
+                nextLink += 1
+            }
+            if nextLink < links.endIndex, links[nextLink].start == location {
+                let link = links[nextLink]
+                nextLink += 1
+                if let label = link.label {
+                    scopes.append((NSMaxRange(label), link.end, floor, bottoms))
+                    floor = serial
+                    bottoms = Array(repeating: serial, count: 12)
+                    location = label.location
+                } else {
+                    location = link.end
                 }
                 continue
             }
@@ -1186,65 +1328,129 @@ enum MarkdownSyntax {
             }
 
             let runLength = repeatedLength(of: marker, at: location, in: source)
-            let previousIsWhitespace = location == 0
-                || isWhitespace(source.character(at: location - 1))
             let next = location + runLength
-            let nextIsWhitespace = next >= source.length
-                || isWhitespace(source.character(at: next))
-            let isInsideWord = marker == ASCII.underscore
-                && location > 0 && next < source.length
-                && isWordCharacter(at: location - 1, in: source)
-                && isWordCharacter(at: next, in: source)
-            let canOpen = !nextIsWhitespace && !isInsideWord
-            let canClose = !previousIsWhitespace && !isInsideWord
+            let before = flankingClass(before: location, in: source)
+            let after = flankingClass(at: next, in: source)
+            let leftFlanking = after != .whitespace
+                && (after != .punctuation || before != .other)
+            let rightFlanking = before != .whitespace
+                && (before != .punctuation || after != .other)
+            let canOpen: Bool
+            let canClose: Bool
+            if marker == ASCII.asterisk {
+                canOpen = leftFlanking
+                canClose = rightFlanking
+            } else {
+                canOpen = leftFlanking && (!rightFlanking || before == .punctuation)
+                canClose = rightFlanking && (!leftFlanking || after == .punctuation)
+            }
             var remaining = runLength
 
             if canClose {
-                for strength in delimiterStrengths(
-                    for: runLength,
-                    closing: true
-                ) {
-                    guard remaining >= strength,
-                          let openerIndex = stack.lastIndex(where: {
-                              $0.marker == marker && $0.strength == strength
-                          }) else { continue }
-                    let opener = stack.remove(at: openerIndex)
-                    let closingEnd = location + (runLength - remaining)
-                        + strength
-                    spans.append(
-                        MarkdownStyleSpan(
-                            range: NSRange(
-                                location: opener.location,
-                                length: closingEnd - opener.location
-                            ),
-                            role: strength == 2 ? .strong : .emphasis
-                        )
-                    )
-                    remaining -= strength
+                let key = (marker == ASCII.asterisk ? 0 : 6) + (canOpen ? 3 : 0)
+                    + runLength % 3
+                while remaining > 0 {
+                    var index = stack.endIndex - 1
+                    var found: Int?
+                    while index >= 0, stack[index].serial > bottoms[key] {
+                        let opener = stack[index]
+                        // The "rule of 3" from the spec.
+                        let sum = opener.runLength + runLength
+                        if opener.marker == marker,
+                           !((canOpen || opener.canClose) && sum % 3 == 0
+                             && !(opener.runLength % 3 == 0 && runLength % 3 == 0)) {
+                            found = index
+                            break
+                        }
+                        index -= 1
+                    }
+                    guard let openerIndex = found else {
+                        bottoms[key] = serial
+                        break
+                    }
+                    let opener = stack[openerIndex]
+                    let used = opener.remaining >= 2 && remaining >= 2 ? 2 : 1
+                    let closerStart = next - remaining
+                    spans.append(MarkdownStyleSpan(
+                        range: NSRange(
+                            location: opener.location + opener.remaining - used,
+                            length: closerStart + used
+                                - (opener.location + opener.remaining - used)
+                        ),
+                        role: used == 2 ? .strong : .emphasis
+                    ))
+                    remaining -= used
+                    stack.removeSubrange((openerIndex + 1)...)
+                    if opener.remaining == used {
+                        stack.removeLast()
+                    } else {
+                        stack[openerIndex].remaining -= used
+                    }
                 }
             }
 
             if canOpen && remaining > 0 {
-                let openerStart = location + (runLength - remaining)
-                var offset = 0
-                for strength in delimiterStrengths(
-                    for: remaining,
-                    closing: false
-                ) {
-                    stack.append(
-                        EmphasisDelimiter(
-                            marker: marker,
-                            strength: strength,
-                            location: openerStart + offset
-                        )
-                    )
-                    offset += strength
-                }
+                serial += 1
+                stack.append(EmphasisDelimiter(
+                    marker: marker, location: next - remaining, remaining: remaining,
+                    runLength: runLength, canClose: canClose, serial: serial
+                ))
             }
-            location += runLength
+            location = next
         }
         if blockBoundaries.contains(source.length) { stack.removeAll() }
         return (restartOffsets, stack.isEmpty)
+    }
+
+    private enum FlankingClass { case whitespace, punctuation, other }
+
+    /// CommonMark classes for the characters around a delimiter run. The
+    /// start and end of the text count as whitespace.
+    private static func flankingClass(before location: Int, in source: NSString) -> FlankingClass {
+        guard location > 0 else { return .whitespace }
+        let unit = source.character(at: location - 1)
+        if UTF16.isTrailSurrogate(unit), location > 1 {
+            let lead = source.character(at: location - 2)
+            if UTF16.isLeadSurrogate(lead) {
+                return flankingClass(of: UTF16.decode(UTF16.EncodedScalar([lead, unit])))
+            }
+        }
+        return flankingClass(of: Unicode.Scalar(unit))
+    }
+
+    private static func flankingClass(at location: Int, in source: NSString) -> FlankingClass {
+        guard location < source.length else { return .whitespace }
+        let unit = source.character(at: location)
+        if UTF16.isLeadSurrogate(unit), location + 1 < source.length {
+            let trail = source.character(at: location + 1)
+            if UTF16.isTrailSurrogate(trail) {
+                return flankingClass(of: UTF16.decode(UTF16.EncodedScalar([unit, trail])))
+            }
+        }
+        return flankingClass(of: Unicode.Scalar(unit))
+    }
+
+    private static func flankingClass(of scalar: Unicode.Scalar?) -> FlankingClass {
+        guard let scalar else { return .other }
+        if scalar.isASCII {
+            let value = UInt16(scalar.value)
+            // CommonMark whitespace: no vertical tab.
+            if value == 32 || value == 9 || value == 10 || value == 12 || value == 13 {
+                return .whitespace
+            }
+            return isASCIIPunctuation(value) ? .punctuation : .other
+        }
+        switch scalar.properties.generalCategory {
+        case .spaceSeparator:
+            return .whitespace
+        case .connectorPunctuation, .dashPunctuation, .openPunctuation,
+             .closePunctuation, .initialPunctuation, .finalPunctuation,
+             .otherPunctuation, .mathSymbol, .currencySymbol, .modifierSymbol,
+             .otherSymbol:
+            return .punctuation
+        default:
+            return .other
+        }
     }
 
     private static func fontRuns(
@@ -1259,25 +1465,50 @@ enum MarkdownSyntax {
                 return false
             }
         }
-        let boundaries = Set(
-            fontSpans.flatMap { span in
-                [span.range.location, NSMaxRange(span.range)]
+        // Syntax inside a code span keeps the code's font.
+        let codeRanges = fontSpans.filter { $0.role == .code }.map(\.range)
+            .sorted { $0.location < $1.location }
+        // Count open spans per kind instead of rescanning the open spans at
+        // each boundary, so deeply nested emphasis stays linear.
+        var events: [(location: Int, delta: Int, kind: Int)] = []
+        for span in fontSpans {
+            let kind: Int
+            switch span.role {
+            case .strong: kind = 0
+            case .emphasis: kind = 1
+            case .code: kind = 2
+            case let .heading(level): kind = 2 + min(max(level, 1), 6)
+            default: continue
             }
-        ).sorted()
+            if span.role != .code,
+               let code = containingRange(span.range.location, in: codeRanges),
+               code != span.range, NSMaxRange(span.range) <= NSMaxRange(code) {
+                continue
+            }
+            events.append((span.range.location, 1, kind))
+            events.append((NSMaxRange(span.range), -1, kind))
+        }
+        events.sort { $0.location < $1.location }
 
         var runs: [MarkdownFontRun] = []
-        var active: [MarkdownStyleSpan] = []
-        var nextSpan = fontSpans.startIndex
-        for (start, end) in zip(boundaries, boundaries.dropFirst()) {
-            guard start < end else { continue }
-            active.removeAll { NSMaxRange($0.range) <= start }
-            while nextSpan < fontSpans.endIndex,
-                  fontSpans[nextSpan].range.location <= start {
-                active.append(fontSpans[nextSpan])
-                nextSpan += 1
+        var open = Array(repeating: 0, count: 9)
+        var index = events.startIndex
+        while index < events.endIndex {
+            let start = events[index].location
+            while index < events.endIndex, events[index].location == start {
+                open[events[index].kind] += events[index].delta
+                index += 1
             }
+            guard index < events.endIndex else { break }
+            let end = events[index].location
             let range = NSRange(location: start, length: end - start)
-            let style = fontStyle(for: active)
+            var traits: MarkdownFontTraits = []
+            if open[0] > 0 { traits.insert(.bold) }
+            if open[1] > 0 { traits.insert(.italic) }
+            if open[2] > 0 { traits.insert(.monospaced) }
+            let headingLevel = (1...6).first { open[2 + $0] > 0 }
+            if headingLevel != nil { traits.insert(.bold) }
+            let style = (traits: traits, headingLevel: headingLevel)
             guard !style.traits.isEmpty || style.headingLevel != nil else {
                 continue
             }
@@ -1304,41 +1535,6 @@ enum MarkdownSyntax {
             }
         }
         return runs
-    }
-
-    private static func fontStyle(
-        for spans: [MarkdownStyleSpan]
-    ) -> (traits: MarkdownFontTraits, headingLevel: Int?) {
-        let codeRanges = spans.compactMap { span -> NSRange? in
-            guard span.role == .code else { return nil }
-            return span.range
-        }
-        var traits: MarkdownFontTraits = []
-        var headingLevel: Int?
-        for span in spans {
-            let isSyntaxInsideCode = codeRanges.contains { codeRange in
-                codeRange != span.range
-                    && NSLocationInRange(span.range.location, codeRange)
-                    && NSMaxRange(span.range) <= NSMaxRange(codeRange)
-            }
-            guard !isSyntaxInsideCode else { continue }
-
-            switch span.role {
-            case let .heading(level):
-                traits.insert(.bold)
-                headingLevel = min(headingLevel ?? level, level)
-            case .strong:
-                traits.insert(.bold)
-            case .emphasis:
-                traits.insert(.italic)
-            case .code:
-                traits.insert(.monospaced)
-            case .highlight, .strikethrough, .link, .listMarker, .taskMarker,
-                    .blockquote, .blockquoteMarker, .rule, .escape:
-                break
-            }
-        }
-        return (traits, headingLevel)
     }
 
     private static func codeBlockParagraphs(
@@ -1725,17 +1921,6 @@ enum MarkdownSyntax {
         return NSRange(location: location, length: markerEnd - location)
     }
 
-    private static func delimiterStrengths(
-        for length: Int,
-        closing: Bool
-    ) -> [Int] {
-        var strengths = Array(repeating: 2, count: length / 2)
-        if length.isMultiple(of: 2) { return strengths }
-        if closing { strengths.insert(1, at: 0) }
-        else { strengths.append(1) }
-        return strengths
-    }
-
     private static func repeatedLength(
         of character: unichar,
         at location: Int,
@@ -1808,16 +1993,6 @@ enum MarkdownSyntax {
     private static func isWhitespace(_ character: unichar) -> Bool {
         guard let scalar = UnicodeScalar(character) else { return false }
         return CharacterSet.whitespacesAndNewlines.contains(scalar)
-    }
-
-    private static func isWordCharacter(
-        at location: Int,
-        in source: NSString
-    ) -> Bool {
-        let range = source.rangeOfComposedCharacterSequence(at: location)
-        return source.substring(with: range).unicodeScalars.allSatisfy {
-            CharacterSet.alphanumerics.contains($0)
-        }
     }
 
     private static func skipHorizontalWhitespace(
@@ -1902,12 +2077,15 @@ private enum ASCII {
     static let plus: unichar = 43
     static let hyphen: unichar = 45
     static let period: unichar = 46
+    static let openingParenthesis: unichar = 40
     static let closingParenthesis: unichar = 41
+    static let lessThan: unichar = 60
     static let greaterThan: unichar = 62
     static let equals: unichar = 61
     static let zero: unichar = 48
     static let nine: unichar = 57
     static let backslash: unichar = 92
+    static let closingBracket: unichar = 93
     static let underscore: unichar = 95
     static let backtick: unichar = 96
     static let tilde: unichar = 126

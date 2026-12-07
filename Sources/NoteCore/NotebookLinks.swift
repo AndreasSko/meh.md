@@ -13,15 +13,19 @@ public struct NotebookLinkOccurrence: Sendable, Equatable {
     public let label: String?
     public let kind: NotebookLinkKind
     public let isEmbed: Bool
+    /// False for a paint-only Markdown link still being typed.
+    public let isComplete: Bool
 
     public init(range: NSRange, destinationRange: NSRange, destination: String,
-                label: String?, kind: NotebookLinkKind, isEmbed: Bool) {
+                label: String?, kind: NotebookLinkKind, isEmbed: Bool,
+                isComplete: Bool = true) {
         self.range = range
         self.destinationRange = destinationRange
         self.destination = destination
         self.label = label
         self.kind = kind
         self.isEmbed = isEmbed
+        self.isComplete = isComplete
     }
 }
 
@@ -129,8 +133,11 @@ public enum NotebookLinkParser {
                 guard available(cursor), units[cursor] == 62 else { i += 1; continue }
                 cursor += 1
             }
+            let afterDestination = cursor
             while available(cursor), units[cursor] == 32 || units[cursor] == 9 { cursor += 1 }
             if available(cursor), [UInt16(34), 39, 40].contains(units[cursor]) {
+                // A title needs a space after an angle-bracket destination.
+                guard !angled || cursor > afterDestination else { i += 1; continue }
                 let quote = units[cursor] == 40 ? UInt16(41) : units[cursor]
                 cursor += 1
                 while available(cursor), units[cursor] != 10 {
@@ -151,7 +158,7 @@ public enum NotebookLinkParser {
                 range: NSRange(location: start, length: upper - start),
                 destinationRange: destinationRange, destination: source.substring(with: destinationRange),
                 label: source.substring(with: NSRange(location: i + 1, length: closing - i - 1)),
-                kind: .markdown, isEmbed: embed
+                kind: .markdown, isEmbed: embed, isComplete: complete
             ))
             if complete, !embed, label == nil {
                 label = (closing, upper)

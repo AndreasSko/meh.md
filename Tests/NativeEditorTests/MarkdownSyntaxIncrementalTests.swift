@@ -68,6 +68,53 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
         }
     }
 
+    func testEmphasisFollowsCommonMarkDelimiterRules() {
+        let cases: [(String, [String])] = [
+            // Punctuation inside the run's neighbours decides who can open.
+            ("a*\"foo\"*", []),
+            ("*€*charlie", []),
+            ("*(*foo*)*", ["em *(*foo*)*", "em *foo*"]),
+            ("snake_case_name", []),
+            // Leftover markers stay literal, and the inner ones match.
+            ("**foo*", ["em *foo*"]),
+            ("*foo**", ["em *foo*"]),
+            ("***foo***", ["em ***foo***", "strong **foo**"]),
+            ("***foo** bar*", ["em ***foo** bar*", "strong **foo**"]),
+            ("foo***bar***baz", ["em ***bar***", "strong **bar**"]),
+            // The "rule of 3": runs of 1 and 2 that can both open and close.
+            ("*foo**bar**baz*", ["em *foo**bar**baz*", "strong **bar**"]),
+            ("a**b****c", []),
+            // A closer drops the openers between it and its match.
+            ("*foo _bar* baz_", ["em *foo _bar*"]),
+            // Links: the label is parsed alone, the destination not at all.
+            ("*[foo*](/u)", []),
+            ("*foo [*bar*](/u)*", ["em *foo [*bar*](/u)*", "em *bar*"]),
+            ("[a *b](c*)", []),
+            ("*see https://example.com/a*b*", ["em *see https://example.com/a*b*"]),
+            // A title right after `<…>` makes the link invalid.
+            ("*[x*](<u>\"t\")", ["em *[x*"]),
+            // CommonMark whitespace leaves out the vertical tab.
+            ("T *\u{000B}a*", ["em *\u{000B}a*"]),
+            // Deep nesting stays exact.
+            (String(repeating: "*", count: 40) + "x" + String(repeating: "*", count: 40),
+             (0..<20).map { depth in
+                 "strong " + String(repeating: "*", count: 40 - 2 * depth) + "x"
+                     + String(repeating: "*", count: 40 - 2 * depth)
+             }),
+        ]
+        for (text, expected) in cases {
+            let source = text as NSString
+            let spans = MarkdownSyntax.parse(text).spans.compactMap { span -> String? in
+                switch span.role {
+                case .emphasis: return "em " + source.substring(with: span.range)
+                case .strong: return "strong " + source.substring(with: span.range)
+                default: return nil
+                }
+            }
+            XCTAssertEqual(spans.sorted(), expected.sorted(), text)
+        }
+    }
+
     func testUnclosedBoldInLargeNoteStopsAtParagraphBoundary() throws {
         let previous = "Intro\n\nfirst\nsecond\n\n"
             + String(repeating: "Unrelated paragraph.\n\n", count: 24_000)
@@ -242,6 +289,13 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
             "**first\n# Heading\nsecond**\n\nTail",
             "**first\n- second**\n\nTail",
             "`a`\n```\nb\n```\n`c`",
+            "a*\"foo\"* (*x*)\n***foo** bar*\nTail",
+            "*foo _bar* baz_\n*[a*](/u) [b](/*c*)\nTail",
+            "before `\n*![x*](/u) end\nTail",
+            "before `\n\n*[x*](/u) end\nTail",
+            "a `\nb` *[x*](/u)\n*[y*](/v)\nTail",
+            "before `\n",
+            "a \\```\n*[x*](/u) b\nTail",
         ]
         for previous in samples {
             let previousResult = MarkdownSyntax.parse(previous)
@@ -250,7 +304,7 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
                 offsets.append(offsets.last! + scalar.utf16.count)
             }
             for index in offsets.indices {
-                for replacement in ["x", " ", "\n", "**", "`", "", "\n~~~\n"] {
+                for replacement in ["x", " ", "\n", "**", "`", "", "\n~~~\n", "_", "\""] {
                     let end = offsets[min(index + 1, offsets.count - 1)]
                     let edit = NSRange(location: offsets[index], length: end - offsets[index])
                     let text = (previous as NSString).replacingCharacters(in: edit, with: replacement)

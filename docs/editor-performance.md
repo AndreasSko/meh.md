@@ -545,6 +545,15 @@ paragraph in source and live-preview modes, on macOS and the iOS simulator.
 No separate multiline-rendering fix was needed. The semantic bug fixed here
 was matching emphasis across separate paragraphs or blocks.
 
+Within a paragraph, bold and italic markers now follow CommonMark's
+delimiter rules: punctuation next to a marker decides whether it can open or
+close, leftover markers stay literal, the "rule of 3" applies, and a closer
+drops the openers between it and its match, so styles nest but never cross.
+A Markdown link label matches only its own markers; its destination and
+plain web addresses take none. Wiki links are unchanged. The matcher stays one left-to-right pass. Each closer
+searches back only to where the last failed search for the same kind of run
+ended, so long paragraphs with many unmatched markers stay linear.
+
 The earlier synthetic fallback fixture had no blank lines: it was one giant
 paragraph. Such genuinely long inline context may still require a full parse.
 The extended native benchmark instead uses the existing short paragraphs and
