@@ -73,6 +73,10 @@ final class NotebookDragUITests: XCTestCase {
         collapse(destination, in: app)
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
 
+        #if targetEnvironment(simulator)
+        // The simulator can drop the first synthesized chord after the drag.
+        app.typeKey(.command, modifierFlags: [])
+        #endif
         app.typeKey("z", modifierFlags: .command)
         collapse(destination, in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 5))
