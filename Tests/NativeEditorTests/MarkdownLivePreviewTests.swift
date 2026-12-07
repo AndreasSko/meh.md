@@ -297,6 +297,51 @@ final class MarkdownLivePreviewTests: XCTestCase {
         XCTAssertEqual(color, NSColor.textColor)
     }
 
+    func testUnclosedBacktickPastALoneCarriageReturnStaysLiteral() {
+        // The parser reads this as one line; the editor as two paragraphs.
+        let text = "Use `draft\rNext line" as NSString
+        let snapshot = MarkdownLivePreviewSnapshot(
+            mode: .livePreview, selection: NSRange(location: 8, length: 0)
+        )
+        XCTAssertEqual(MarkdownLivePreview.unclosedCode(
+            in: text, result: MarkdownSyntax.parse(text as String), snapshot: snapshot
+        ), [])
+    }
+
+    func testUnclosedBacktickIsCodeOnlyOnTheEditedLine() throws {
+        for mode in MarkdownEditorMode.allCases {
+            let source = "Use `draft *here*\nNext line"
+            let textView = MarkdownTextView(usingTextLayoutManager: true)
+            textView.string = source
+            textView.setSelectedRange(NSRange(location: 8, length: 0))
+            MarkdownPresentation.configure(textView, mode: mode)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
+                styleMask: .borderless, backing: .buffered, defer: false
+            )
+            window.contentView = textView
+            XCTAssertTrue(window.makeFirstResponder(textView))
+            MarkdownPresentation.refresh(textView, mode: mode)
+
+            func isCode(_ word: String) throws -> Bool {
+                let location = (textView.string as NSString).range(of: word).location
+                let font = try XCTUnwrap(
+                    textView.textStorage?.attribute(.font, at: location, effectiveRange: nil) as? NSFont
+                )
+                return font.fontDescriptor.symbolicTraits.contains(.monoSpace)
+            }
+            XCTAssertTrue(try isCode("draft"), "\(mode)")
+            XCTAssertTrue(try isCode("here"), "\(mode)")
+
+            // Away from its line, the backtick is literal and `*here*` is
+            // emphasis again.
+            textView.setSelectedRange(NSRange(location: (source as NSString).length, length: 0))
+            MarkdownPresentation.refresh(textView, mode: mode)
+            XCTAssertFalse(try isCode("draft"), "\(mode)")
+            XCTAssertFalse(try isCode("here"), "\(mode)")
+        }
+    }
+
     func testListBulletPresentationKeepsSourceMarkerGeometry() throws {
         let source = "* item\n12. ordered\n> quote\nActive"
         let selection = (source as NSString).range(of: "Active")

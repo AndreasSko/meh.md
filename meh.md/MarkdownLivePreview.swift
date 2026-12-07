@@ -43,6 +43,8 @@ struct MarkdownLivePreviewSnapshot: Equatable {
 struct MarkdownLivePreviewRanges: Equatable {
     let collapsed: [NSRange]
     let transparent: [NSRange]
+    /// Unclosed backtick runs on the line being edited, shown as code.
+    var unclosedCode: [NSRange] = []
 }
 
 private final class MarkdownLivePreviewViewState: NSObject {
@@ -217,6 +219,34 @@ enum MarkdownLivePreview {
         )
     }
 
+    /// The unclosed backtick runs on the line being edited, in any mode,
+    /// so code you are typing looks like code before its closing run.
+    static func unclosedCode(
+        in text: NSString,
+        result: MarkdownSyntaxResult,
+        snapshot: MarkdownLivePreviewSnapshot
+    ) -> [NSRange] {
+        guard snapshot.isEditing, text.length > 0 else { return [] }
+        let active = activeParagraphRange(in: text, selection: snapshot.selection)
+        // Spans are sorted by location, so skip to the active line.
+        var low = 0
+        var high = result.spans.count
+        while low < high {
+            let middle = (low + high) / 2
+            if result.spans[middle].range.location < active.location { low = middle + 1 } else { high = middle }
+        }
+        var ranges: [NSRange] = []
+        for span in result.spans[low...] {
+            guard span.range.location < NSMaxRange(active) else { break }
+            // The parser ends a line only at a line feed; a run that goes
+            // past a lone carriage return stays literal.
+            if span.role == .unclosedCode, NSMaxRange(span.range) <= NSMaxRange(active) {
+                ranges.append(span.range)
+            }
+        }
+        return ranges
+    }
+
     static func activeParagraphRange(
         in text: NSString,
         selection: NSRange
@@ -292,7 +322,7 @@ enum MarkdownLivePreview {
             return linkMarkerRanges(for: span.range, in: source)
         case .escape:
             return [span.range]
-        case .listMarker, .taskMarker, .blockquote, .blockquoteMarker, .rule:
+        case .listMarker, .taskMarker, .blockquote, .blockquoteMarker, .rule, .unclosedCode:
             return []
         }
     }

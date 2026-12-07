@@ -168,7 +168,9 @@ def normalized_records(snapshot, src):
     records = defaultdict(list)
     for name, pair in snapshot["spans"]:
         a, b = pair
-        if name == "highlight":
+        # Highlights aren't CommonMark; an unclosed backtick run is literal
+        # text that only the line being edited shows as code.
+        if name in ("highlight", "unclosedCode"):
             continue
         if name == "code" and any(k == "codeBlock" and x[0] == a
                                   for k, x, _ in snapshot["paragraphs"]):

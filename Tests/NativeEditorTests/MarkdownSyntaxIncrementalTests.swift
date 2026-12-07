@@ -304,6 +304,7 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
             "> > *a\n> b\nc* d\n- > *e\n> f*\nTail",
             "> q\nA | B\n--- | ---\nC | D\n\nA | B\n--- | ---\nTail",
             "~~~\nb\u{2028}~~~\n*x*\n~~~\nTail",
+            "Use `draft *a*\n`b` ``c\nTail",
         ]
         for previous in samples {
             let previousResult = MarkdownSyntax.parse(previous)

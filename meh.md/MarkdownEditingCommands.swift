@@ -575,7 +575,7 @@ enum MarkdownEditingRules {
         } else {
             let containedInCode = MarkdownSyntax.spans(in: source as String)
                 .contains { span in
-                    guard span.role == .code,
+                    guard span.role == .code || span.role == .unclosedCode,
                           selection.location >= span.range.location,
                           NSMaxRange(selection) <= NSMaxRange(span.range) else {
                         return false
@@ -1729,8 +1729,9 @@ private extension MarkdownEditingRules {
         _ selection: NSRange, source: NSString,
         syntaxResult: MarkdownSyntaxResult? = nil
     ) -> Bool {
+        // The caret's line shows an unclosed backtick run as code too.
         let spans = (syntaxResult?.spans ?? MarkdownSyntax.spans(in: source as String)).filter {
-            $0.role == .code
+            $0.role == .code || $0.role == .unclosedCode
         }
         if selection.length == 0 {
             return spans.contains {

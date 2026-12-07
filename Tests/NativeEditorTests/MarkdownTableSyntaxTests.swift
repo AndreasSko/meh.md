@@ -48,6 +48,12 @@ final class MarkdownTableSyntaxTests: XCTestCase {
         XCTAssertTrue(MarkdownSyntax.parse("| Name |\n    ---\n").tables.isEmpty)
     }
 
+    func testUnclosedBacktickInACellCanShowAsCode() {
+        let text = "| Value |\n| --- |\n| `draft |"
+        let unclosed = MarkdownSyntax.parse(text).spans.filter { $0.role == .unclosedCode }
+        XCTAssertEqual(unclosed.map { (text as NSString).substring(with: $0.range) }, ["`draft"])
+    }
+
     func testNonTablesAndCodeAreExcluded() {
         let samples = [
             "a | b\n--- | no\n",
@@ -83,7 +89,7 @@ final class MarkdownTableSyntaxTests: XCTestCase {
             .map { source.substring(with: $0.range) }, ["==mark=="])
         XCTAssertEqual(parsed.spans.filter { $0.role == .code }
             .map { source.substring(with: $0.range) },
-            ["`code`", "`a", "`"])
+            ["`code`"])
         XCTAssertEqual(parsed.spans.filter { $0.role == .link }
             .map { source.substring(with: $0.range) }, ["[link](url)"])
         XCTAssertFalse(parsed.spans.contains {

@@ -8,6 +8,10 @@ enum MarkdownStyleRole: Equatable {
     case highlight
     case strikethrough
     case code
+    /// A backtick run with no closing run on its line, up to the line end.
+    /// It is literal text, as in CommonMark; the editor shows it as code
+    /// only on the line being edited, where the closing run may follow.
+    case unclosedCode
     case link
     case listMarker
     case taskMarker(checked: Bool)
@@ -113,7 +117,7 @@ enum MarkdownSyntax {
         )
         let fences = fencedCodeRanges(in: source, lines: lines, roles: linkContext.lineRoles)
         let fenced = fences.ranges
-        let inline = inlineCodeRanges(in: source, excluding: fenced)
+        let (inline, unclosed) = inlineCodeRanges(in: source, excluding: fenced)
         let codeRanges = (fenced + inline).sorted { left, right in
             if left.location == right.location {
                 return left.length > right.length
@@ -122,7 +126,7 @@ enum MarkdownSyntax {
         }
         var spans = codeRanges.map {
             MarkdownStyleSpan(range: $0, role: .code)
-        }
+        } + unclosed.map { MarkdownStyleSpan(range: $0, role: .unclosedCode) }
 
         // A pipe line that continues a quote's paragraph is not a table.
         let lazyQuoteLines = Set(linkContext.lineRoles.lazy
@@ -209,7 +213,8 @@ enum MarkdownSyntax {
         var codeLines = Set<Int>()
         for (offset, role) in linkContext.lineRoles where role.isCode { codeLines.insert(offset) }
         let pendingCode = linesAfterOpenBacktick(
-            in: source, lines: lines, codeLines: codeLines, inline: inline
+            in: source, lines: lines, codeLines: codeLines,
+            inline: (inline + unclosed).sorted { $0.location < $1.location }
         )
         let canRestartAtEnd = emphasis.atEnd && !fences.hasOpenFence
             && !linkContext.hasOpenComment && !pendingCode.atEnd
@@ -326,8 +331,9 @@ enum MarkdownSyntax {
 
     private static func inlineSpans(in text: String) -> [MarkdownStyleSpan] {
         let source = contiguousSource(text)
-        let code = inlineCodeRanges(in: source, excluding: [])
+        let (code, unclosed) = inlineCodeRanges(in: source, excluding: [])
         var spans = code.map { MarkdownStyleSpan(range: $0, role: .code) }
+            + unclosed.map { MarkdownStyleSpan(range: $0, role: .unclosedCode) }
         let links = appendLinkSpans(in: source, excluding: code, spans: &spans,
                                     allowFrontmatter: false, readsBlocks: false)
         _ = appendEmphasisSpans(
@@ -408,8 +414,31 @@ enum MarkdownSyntax {
         )
         guard previousResult.restartContexts.count == previousResult.restartOffsets.count
         else { return nil }
+        // A backtick can close or reopen a code span that starts on an
+        // earlier line of its paragraph, since the link parser reads code
+        // spans across lines. Reparse that paragraph from its start.
+        var affectedStart = oldAffected.location
+        var affectedEnd = NSMaxRange(oldAffected)
+        if previousSource.substring(with: previousEditedRange).contains("`")
+            || source.substring(with: editedRange).contains("`") {
+            func isBlank(_ line: NSRange) -> Bool {
+                previousSource.substring(with: line)
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            while affectedStart > 0 {
+                let line = previousSource.lineRange(
+                    for: NSRange(location: affectedStart - 1, length: 0))
+                if isBlank(line) { break }
+                affectedStart = line.location
+            }
+            while affectedEnd < previousSource.length {
+                let line = previousSource.lineRange(for: NSRange(location: affectedEnd, length: 0))
+                if isBlank(line) { break }
+                affectedEnd = NSMaxRange(line)
+            }
+        }
         let startIndex = previousResult.restartOffsets.lastIndex(where: {
-            $0 <= oldAffected.location
+            $0 <= affectedStart
         })
         let start = startIndex.map { previousResult.restartOffsets[$0] } ?? 0
         let startContext = startIndex.map { previousResult.restartContexts[$0] } ?? .init()
@@ -423,7 +452,7 @@ enum MarkdownSyntax {
             candidates.append(previousSource.length)
         }
         var replacement: (old: NSRange, new: NSRange, syntax: MarkdownSyntaxResult)?
-        var minimumEnd = start
+        var minimumEnd = max(start, affectedEnd)
         for oldEnd in candidates {
             guard oldEnd >= minimumEnd || oldEnd == previousSource.length else {
                 continue
@@ -780,8 +809,9 @@ enum MarkdownSyntax {
     private static func inlineCodeRanges(
         in source: NSString,
         excluding excluded: [NSRange]
-    ) -> [NSRange] {
+    ) -> (closed: [NSRange], unclosed: [NSRange]) {
         var ranges: [NSRange] = []
+        var unclosed: [NSRange] = []
         var location = 0
         while location < source.length {
             if let range = containingRange(location, in: excluded) {
@@ -818,13 +848,18 @@ enum MarkdownSyntax {
                 }
                 closing += closingLength
             }
-            let end = matchedEnd ?? lineEnd
-            ranges.append(
-                NSRange(location: location, length: end - location)
-            )
-            location = max(end, location + markerLength)
+            guard let end = matchedEnd else {
+                // A later run can still close; the first one covers the line.
+                if unclosed.last.map({ NSMaxRange($0) != lineEnd }) ?? true {
+                    unclosed.append(NSRange(location: location, length: lineEnd - location))
+                }
+                location += markerLength
+                continue
+            }
+            ranges.append(NSRange(location: location, length: end - location))
+            location = end
         }
-        return ranges
+        return (ranges, unclosed)
     }
 
     private static func appendLineSpans(
@@ -1542,6 +1577,39 @@ enum MarkdownSyntax {
         }
     }
 
+    /// `result` with these unclosed backtick runs shown as code, for the
+    /// line being edited.
+    static func showingUnclosedCode(
+        _ ranges: [NSRange], in result: MarkdownSyntaxResult
+    ) -> MarkdownSyntaxResult {
+        guard !ranges.isEmpty else { return result }
+        let shown = Set(ranges.map { [$0.location, $0.length] })
+        let spans = result.spans.compactMap { span -> MarkdownStyleSpan? in
+            if span.role == .unclosedCode {
+                return shown.contains([span.range.location, span.range.length])
+                    ? MarkdownStyleSpan(range: span.range, role: .code) : span
+            }
+            // Inside the code shown, Markdown is literal, as in a closed span.
+            switch span.role {
+            case .strong, .emphasis, .highlight, .strikethrough, .link, .escape:
+                return ranges.contains {
+                    $0.location <= span.range.location && NSMaxRange(span.range) <= NSMaxRange($0)
+                } ? nil : span
+            default:
+                return span
+            }
+        }
+        var shownResult = MarkdownSyntaxResult(
+            spans: spans, fontRuns: fontRuns(for: spans),
+            paragraphRuns: result.paragraphRuns, restartOffsets: result.restartOffsets,
+            canRestartAtEnd: result.canRestartAtEnd
+        )
+        shownResult.restartContexts = result.restartContexts
+        shownResult.tables = result.tables
+        shownResult.linkContextRanges = result.linkContextRanges
+        return shownResult
+    }
+
     private static func fontRuns(
         for spans: [MarkdownStyleSpan]
     ) -> [MarkdownFontRun] {
@@ -1550,7 +1618,7 @@ enum MarkdownSyntax {
             case .heading, .strong, .emphasis, .code:
                 return true
             case .highlight, .strikethrough, .link, .listMarker, .taskMarker,
-                    .blockquote, .blockquoteMarker, .rule, .escape:
+                    .blockquote, .blockquoteMarker, .rule, .escape, .unclosedCode:
                 return false
             }
         }

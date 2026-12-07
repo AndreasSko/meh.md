@@ -148,6 +148,30 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
         XCTAssertFalse(MarkdownSyntax.parse("- > *a\n- b*").spans.contains { $0.role == .emphasis })
     }
 
+    func testUnclosedBacktickIsLiteralText() {
+        let text = "Use `draft *here*\n`a` and ``b\n"
+        let source = text as NSString
+        let result = MarkdownSyntax.parse(text)
+        func ranges(_ role: MarkdownStyleRole) -> [String] {
+            result.spans.filter { $0.role == role }.map { source.substring(with: $0.range) }
+        }
+        XCTAssertEqual(ranges(.code), ["`a`"])
+        XCTAssertEqual(ranges(.unclosedCode), ["`draft *here*", "``b"])
+        XCTAssertEqual(ranges(.emphasis), ["*here*"])
+        let shown = MarkdownSyntax.showingUnclosedCode(
+            [source.range(of: "`draft *here*")], in: result
+        )
+        XCTAssertEqual(shown.spans.filter { $0.role == .code }.map { source.substring(with: $0.range) },
+                       ["`draft *here*", "`a`"])
+        // Shown as code, the run's Markdown is literal.
+        XCTAssertFalse(shown.spans.contains { $0.role == .emphasis })
+        let decorated = "Use `~~gone~~ ==hi== [a](b)" as NSString
+        let decoratedResult = MarkdownSyntax.parse(decorated as String)
+        let run = try? XCTUnwrap(decoratedResult.spans.first { $0.role == .unclosedCode }?.range)
+        XCTAssertEqual(MarkdownSyntax.showingUnclosedCode([run ?? NSRange()], in: decoratedResult)
+            .spans.map(\.role), [.code])
+    }
+
     func testLazyLinesStayInTheirQuote() {
         let text = "> Quoted *a\ncontinued* here\n\nAfter"
         let source = text as NSString

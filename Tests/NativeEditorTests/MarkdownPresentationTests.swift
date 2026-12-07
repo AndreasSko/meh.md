@@ -207,9 +207,13 @@ final class MarkdownPresentationTests: XCTestCase {
 
         XCTAssertTrue(result.spans.contains { $0.role == .heading(level: 1) })
         assertRole(.link, covers: "draft", in: source, result: result)
-        assertRole(.code, covers: "literal", in: source, result: result)
-        assertNoRole(.strong, covers: "literal", in: source, result: result)
-        XCTAssertFalse(result.spans.contains { $0.role == .strong })
+        // An unclosed backtick is literal, so `**literal**` is strong; the
+        // editor shows the run as code only while its line is edited.
+        assertRole(.unclosedCode, covers: "literal", in: source, result: result)
+        assertRole(.strong, covers: "literal", in: source, result: result)
+        XCTAssertFalse(result.spans.contains {
+            $0.role == .strong && (source as NSString).substring(with: $0.range).contains("open")
+        })
         XCTAssertTrue(result.spans.contains { $0.role == .listMarker })
     }
 
