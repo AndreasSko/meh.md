@@ -5,6 +5,20 @@ import XCTest
 
 @MainActor
 final class NotebookLinkNavigationHistoryTests: XCTestCase {
+    func testSavedInsertionPositionRequiresTheDisplayedRevision() throws {
+        let history = NotebookLinkNavigationHistory()
+        let position = Data([1])
+        let revision = Data([2])
+        history.recordDeparture(.init(noteID: UUID(), position: position, editorRevision: revision))
+
+        let target = try XCTUnwrap(history.backTarget)
+        XCTAssertEqual(target.position(matching: revision), position)
+        XCTAssertNil(target.position(matching: Data([3])))
+        XCTAssertEqual(target.position, position)
+        let unversioned = NotebookLinkNavigationHistory.Visit(noteID: target.noteID, position: position)
+        XCTAssertNil(unversioned.position(matching: revision))
+    }
+
     func testBackAndForwardPreserveRepeatedNoteVisitsAndPositions() {
         let history = NotebookLinkNavigationHistory()
         let note = UUID()

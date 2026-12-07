@@ -35,7 +35,8 @@ final class NotebookNavigationState {
     /// the selection leaves the snippet.
     private(set) var snippetReturn: NotebookSnippetReturn?
     /// A snippet to insert once its note's editor is ready again.
-    @ObservationIgnored var pendingSnippetInsertion: NotebookSnippetReturn?
+    @ObservationIgnored var pendingSnippetInsertion:
+        (request: NotebookSnippetReturn, target: NotebookLinkNavigationHistory.Visit)?
     private(set) var selectedSession: NoteSession?
     private(set) var lastNoteID: UUID?
     private(set) var restorationMessage: String?

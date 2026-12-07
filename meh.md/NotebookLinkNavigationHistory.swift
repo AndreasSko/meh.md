@@ -8,10 +8,18 @@ public final class NotebookLinkNavigationHistory {
     public struct Visit: Equatable, Sendable {
         public let noteID: UUID
         public let position: Data?
+        private let editorRevision: Data?
 
-        public init(noteID: UUID, position: Data? = nil) {
+        public init(noteID: UUID, position: Data? = nil, editorRevision: Data? = nil) {
             self.noteID = noteID
             self.position = position
+            self.editorRevision = editorRevision
+        }
+
+        // Scrolling can restore an approximate position after an edit, but
+        // an operation that writes at the saved range needs the exact revision.
+        func position(matching revision: Data) -> Data? {
+            editorRevision == revision ? position : nil
         }
     }
 
