@@ -316,13 +316,14 @@ enum MarkdownLivePreview {
             return pairedMarkerRanges(for: span.range, length: 1)
         case .highlight, .strikethrough:
             return pairedMarkerRanges(for: span.range, length: 2)
-        case .code:
-            return inlineCodeMarkerRanges(for: span.range, in: source)
+        case .codeMarker:
+            return [span.range]
         case .link:
             return linkMarkerRanges(for: span.range, in: source)
         case .escape:
             return [span.range]
-        case .listMarker, .taskMarker, .blockquote, .blockquoteMarker, .rule, .unclosedCode:
+        case .code, .listMarker, .taskMarker, .blockquote, .blockquoteMarker, .rule,
+                .unclosedCode:
             return []
         }
     }
@@ -371,28 +372,6 @@ enum MarkdownLivePreview {
             NSRange(location: range.location, length: length),
             NSRange(location: NSMaxRange(range) - length, length: length),
         ]
-    }
-
-    private static func inlineCodeMarkerRanges(
-        for range: NSRange,
-        in source: NSString
-    ) -> [NSRange] {
-        guard source.range(of: "\n", options: [], range: range).location
-                == NSNotFound else { return [] }
-        let marker = source.character(at: range.location)
-        guard marker == 96 || marker == 126 else { return [] }
-        var length = 1
-        while length < range.length,
-              source.character(at: range.location + length) == marker {
-            length += 1
-        }
-        guard range.length >= length * 2 else { return [] }
-        let closing = NSRange(
-            location: NSMaxRange(range) - length,
-            length: length
-        )
-        guard source.character(at: closing.location) == marker else { return [] }
-        return [NSRange(location: range.location, length: length), closing]
     }
 
     private static func linkMarkerRanges(

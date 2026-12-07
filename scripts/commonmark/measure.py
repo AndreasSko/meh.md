@@ -169,8 +169,9 @@ def normalized_records(snapshot, src):
     for name, pair in snapshot["spans"]:
         a, b = pair
         # Highlights aren't CommonMark; an unclosed backtick run is literal
-        # text that only the line being edited shows as code.
-        if name in ("highlight", "unclosedCode"):
+        # text that only the line being edited shows as code. Code markers
+        # sit inside the code spans that are compared.
+        if name in ("highlight", "unclosedCode", "codeMarker"):
             continue
         if name == "code" and any(k == "codeBlock" and x[0] == a
                                   for k, x, _ in snapshot["paragraphs"]):
@@ -294,6 +295,14 @@ def expected_records(case, src, tree):
                         raise ValueError("code interior does not bracket matching backticks")
                     a, b = left.start(), b + len(right[0])
                     literal.append((a, b))
+                    # The editor styles a span over several lines line by
+                    # line, after each line's container markers.
+                    while (newline := src.text.find(b"\n", a, b)) != -1:
+                        end = newline - (src.text[newline-1:newline] == b"\r")
+                        add(kind, a, end)
+                        a = newline + 1
+                        while a < b and src.text[a:a+1] in (b" ", b"\t", b">"):
+                            a += 1
                 else:
                     delim = b"~" if tag == "strikethrough" else src.text[a:a+1]
                     width = 2 if tag == "strong" else 1

@@ -1593,19 +1593,21 @@ private extension MarkdownEditingRules {
         return nil
     }
 
+    /// The inline code span around `selection`, from its opening run to its
+    /// closing run, which can be on a later line of the paragraph.
     static func inlineCodeSpan(
         containing selection: NSRange,
         in source: NSString
     ) -> NSRange? {
-        MarkdownSyntax.spans(in: source as String).first { span in
-            guard span.role == .code,
-                  selection.location >= span.range.location,
-                  NSMaxRange(selection) <= NSMaxRange(span.range),
-                  !containsLineBreak(source.substring(with: span.range)) else {
-                return false
-            }
-            return inlineCodeContent(in: span.range, source: source) != nil
-        }?.range
+        // Spans don't overlap, so their markers alternate opening, closing.
+        let markers = MarkdownSyntax.spans(in: source as String)
+            .filter { $0.role == .codeMarker }.map(\.range)
+        return stride(from: 0, to: markers.count - 1, by: 2).lazy.map { index in
+            NSRange(location: markers[index].location,
+                    length: NSMaxRange(markers[index + 1]) - markers[index].location)
+        }.first { span in
+            selection.location >= span.location && NSMaxRange(selection) <= NSMaxRange(span)
+        }
     }
 
     static func inlineCodeContent(

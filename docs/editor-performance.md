@@ -611,8 +611,13 @@ blocks once. Both passes split lines only at LF, CRLF and CR, so U+2028
 stays inside a line in both. On the 500 KB parser benchmark this took a
 full parse from 78 ms to about 56 ms.
 
-A backtick without a closing run on its line is literal text, as in
-CommonMark. The editor shows it as code only on the line with the caret,
+A code span can go on to the next lines of its paragraph, as in
+CommonMark; the editor styles it one line at a time, after each line's
+quote markers. A backtick run without a closing run in its paragraph is
+literal text. Each line end is found once, and a run length that found no
+closer is not searched again in the same paragraph, so a long line with
+one stray backtick stays linear. The editor shows a stray run as code only
+on the line with the caret,
 by swapping in a copy of the parse result where that run is code; the
 cached result stays as parsed. An edit that adds or removes a backtick
 reparses its whole paragraph, because the link parser pairs backticks

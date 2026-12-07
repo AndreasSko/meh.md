@@ -1932,7 +1932,7 @@ enum MarkdownPresentation {
             ]
         case .blockquoteMarker:
             return [.foregroundColor: tertiaryTextColor]
-        case .heading, .strong, .emphasis, .unclosedCode:
+        case .heading, .strong, .emphasis, .unclosedCode, .codeMarker:
             return [:]
         }
     }
@@ -2610,7 +2610,7 @@ struct MarkdownRenderingPresentation {
             case .listMarker, .taskMarker, .rule, .escape: 5
             case .blockquote: 6
             case .blockquoteMarker: 7
-            case .heading, .strong, .emphasis, .unclosedCode: nil
+            case .heading, .strong, .emphasis, .unclosedCode, .codeMarker: nil
             }
         }
 

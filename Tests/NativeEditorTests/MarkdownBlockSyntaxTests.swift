@@ -55,7 +55,7 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
         let text = "1) first\n\\*literal\\* `\\*code\\*` \\a\n## Title ##"
         XCTAssertEqual(roles(in: text, MarkdownSyntax.parse(text)), [
             "listMarker=1)", "escape=\\", "escape=\\", "code=`\\*code\\*`",
-            "heading(level: 2)=## Title ##",
+            "codeMarker=`", "codeMarker=`", "heading(level: 2)=## Title ##",
         ])
         let selection = NSRange(location: 0, length: 0)
         XCTAssertEqual(hidden(in: text, selection: selection), ["\\", "\\", "`", "`", "## ", " ##"])
@@ -149,7 +149,7 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
     }
 
     func testUnclosedBacktickIsLiteralText() {
-        let text = "Use `draft *here*\n`a` and ``b\n"
+        let text = "Use `draft *here*\n\n`a` and ``b\n"
         let source = text as NSString
         let result = MarkdownSyntax.parse(text)
         func ranges(_ role: MarkdownStyleRole) -> [String] {
@@ -196,6 +196,52 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
         XCTAssertEqual(ranges(.listMarker), ["10.", "-"])
         XCTAssertEqual(ranges(.heading(level: 1)), ["*first", "second*"])
         XCTAssertEqual(ranges(.emphasis), ["*first\n> second*"])
+    }
+
+    func testCodeSpanContinuesOnTheNextLineOfItsParagraph() {
+        let text = "Use `first\nsecond` end\n\n> Quote `a\n> b` c\n\n`open\n\nclose`\n"
+        let source = text as NSString
+        let result = MarkdownSyntax.parse(text)
+        func ranges(_ role: MarkdownStyleRole) -> [String] {
+            result.spans.filter { $0.role == role }.map { source.substring(with: $0.range) }
+        }
+        XCTAssertEqual(ranges(.code), ["`first", "second`", "`a", "b`"])
+        XCTAssertEqual(ranges(.unclosedCode), ["`open", "`"])
+    }
+
+    func testCodeSpanOverLinesKeepsItsMarkersAndLineStyles() {
+        let text = "Use ``one\n`literal`` end\n\n> Start `a\nend`\n> ===\n"
+        let source = text as NSString
+        let result = MarkdownSyntax.parse(text)
+        func ranges(_ role: MarkdownStyleRole) -> [String] {
+            result.spans.filter { $0.role == role }.map { source.substring(with: $0.range) }
+        }
+        // The backtick that starts the second line is code, not a marker.
+        XCTAssertEqual(ranges(.codeMarker), ["``", "``", "`", "`"])
+        XCTAssertEqual(hidden(in: text, selection: NSRange(location: source.length, length: 0))
+            .filter { $0.contains("`") }, ["``", "``", "`", "`"])
+        XCTAssertEqual(result.spans.first { $0.role == .codeMarker && $0.range.location > 4 }?.range,
+                       NSRange(location: source.range(of: "`` end").location, length: 2))
+        // A line that a code span goes on to still reads as a quote heading.
+        XCTAssertEqual(ranges(.heading(level: 1)), ["Start `a", "end`"])
+        let end = source.range(of: "end`").location
+        XCTAssertEqual(result.paragraphRuns.first { $0.range.location == end }?.kind, .blockquote)
+    }
+
+    func testBacktickRunsWithoutPartnersStayFast() {
+        var text = ""
+        for length in 1...256 { text += String(repeating: "`", count: length) + " x " }
+        text += String(repeating: "word ", count: 65_536)
+        func seconds(_ text: String) -> TimeInterval {
+            let start = Date()
+            _ = MarkdownSyntax.parse(text)
+            return Date().timeIntervalSince(start)
+        }
+        XCTAssertEqual(MarkdownSyntax.parse(text).spans.filter { $0.role == .unclosedCode }.count, 1)
+        // Searching the rest of the paragraph for each run length took 40
+        // times as long as the same note without backticks; now it's 4.
+        let plain = seconds(text.replacingOccurrences(of: "`", with: "'"))
+        XCTAssertLessThan(seconds(text), plain * 20)
     }
 
     func testLazyLinesStayInTheirQuote() {

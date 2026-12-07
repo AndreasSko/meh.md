@@ -76,6 +76,16 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         )
     }
 
+    func testInlineCodeRemovesASpanOverTwoLines() throws {
+        let text = "Use ``one\n`literal`` end"
+        try assertChange(
+            .inlineCode, text: text,
+            selection: (text as NSString).range(of: "literal"),
+            equals: "Use one\n`literal end",
+            selected: NSRange(location: 4, length: 12)
+        )
+    }
+
     func testTaskListConvertsListItemsInPlace() throws {
         try assertChange(
             .taskList,
