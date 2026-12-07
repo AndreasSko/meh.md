@@ -1617,6 +1617,42 @@ enum MarkdownPresentation {
             return NSIntersectionRange($0.range, visibleRange).length > 0
                 || NSLocationInRange($0.range.location, visibleRange)
         }.sorted { $0.range.location < $1.range.location }
+        func quoteMarker(in run: MarkdownParagraphRun) -> MarkdownStyleSpan? {
+            result.spans.first(where: {
+                $0.role == .blockquoteMarker
+                    && NSLocationInRange($0.range.location, run.range)
+            })
+        }
+        var sortedRuns: [MarkdownParagraphRun]?
+        /// A lazy quote line has no `>` of its own. It takes the bar of the
+        /// quote line it continues.
+        func lazyQuoteAnchor(for run: MarkdownParagraphRun) -> MarkdownParagraphRun? {
+            let allRuns = sortedRuns ?? result.paragraphRuns.sorted {
+                $0.range.location < $1.range.location
+            }
+            sortedRuns = allRuns
+            var low = allRuns.startIndex
+            var high = allRuns.endIndex
+            while low < high {
+                let middle = (low + high) / 2
+                if allRuns[middle].range.location < run.range.location {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+            var index = low
+            var next = run
+            while index > allRuns.startIndex {
+                index -= 1
+                let previous = allRuns[index]
+                guard previous.kind == .blockquote,
+                      NSMaxRange(previous.range) == next.range.location else { return nil }
+                if !previous.isLazyQuote { return previous }
+                next = previous
+            }
+            return nil
+        }
         let decoratedRuns = runs.compactMap { run -> DecoratedRun? in
             let kind: BlockDecoration.Kind = run.kind == .blockquote
                 ? .blockquote
@@ -1628,10 +1664,8 @@ enum MarkdownPresentation {
                 left = 0
                 markerColumn = nil
             case .blockquote:
-                guard let marker = result.spans.first(where: {
-                    $0.role == .blockquoteMarker
-                        && NSLocationInRange($0.range.location, run.range)
-                }) else { return nil }
+                let anchor = run.isLazyQuote ? lazyQuoteAnchor(for: run) : run
+                guard let anchor, let marker = quoteMarker(in: anchor) else { return nil }
                 let markerIsVisible = visibleRange.map {
                     NSIntersectionRange(marker.range, $0).length > 0
                 } ?? true
@@ -1645,14 +1679,14 @@ enum MarkdownPresentation {
                 } else {
                     left = quoteMarkerFallbackX(
                         markerLocation: marker.range.location,
-                        paragraph: run,
+                        paragraph: anchor,
                         text: source,
                         contentManager: contentManager,
                         lineFragmentPadding: lineFragmentPadding
                     )
                 }
                 markerColumn = sourceColumn(
-                    from: run.range.location,
+                    from: anchor.range.location,
                     to: marker.range.location,
                     in: source
                 )
@@ -2084,6 +2118,22 @@ enum MarkdownPresentation {
                 font: bodyFont
             )
             style.firstLineHeadIndent = 0
+        case .blockquote where run.isLazyQuote:
+            // A lazy line lines up with the quote text it continues, less
+            // the spaces or `>` it already starts with.
+            let indent = prefixWidth(for: run, in: text, font: bodyFont)
+            var start = run.range.location
+            let end = NSMaxRange(run.range)
+            while start < end, [9, 32, 62].contains(text.character(at: start)) { start += 1 }
+            let own = MarkdownParagraphRun(
+                range: run.range, kind: run.kind, contentColumn: run.contentColumn,
+                contentPrefixRange: NSRange(
+                    location: run.range.location, length: start - run.range.location
+                )
+            )
+            style.headIndent = indent
+            style.firstLineHeadIndent = max(0, indent - prefixWidth(for: own, in: text, font: bodyFont))
+            style.paragraphSpacing = em * 0.3
         case .blockquote:
             style.headIndent = prefixWidth(
                 for: run,
@@ -3418,6 +3468,15 @@ final class MarkdownSyntaxCache: NSObject {
                 kind = .codeBlock
                 markerRange = nil
                 markerColumn = nil
+            } else if paragraph.isLazyQuote {
+                // A lazy quote line continues the quote group above it.
+                guard let previous = groups.last, previous.kind == .blockquote,
+                      let last = previous.runs.last,
+                      NSMaxRange(last.paragraph.range) == paragraph.range.location
+                else { continue }
+                kind = .blockquote
+                markerRange = nil
+                markerColumn = previous.markerColumn
             } else {
                 guard markerIndex < markers.endIndex,
                       NSLocationInRange(

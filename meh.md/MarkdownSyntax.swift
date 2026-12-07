@@ -50,7 +50,13 @@ struct MarkdownParagraphRun: Equatable {
     let range: NSRange
     let kind: MarkdownParagraphKind
     let contentColumn: Int
+    /// A lazy quote line has no prefix of its own. It borrows the prefix of
+    /// the quote line it continues, which then starts before `range`.
     let contentPrefixRange: NSRange
+
+    var isLazyQuote: Bool {
+        kind == .blockquote && contentPrefixRange.location < range.location
+    }
 }
 
 enum MarkdownTableAlignment: Equatable {
@@ -101,7 +107,11 @@ enum MarkdownSyntax {
         blockContext: NotebookLinkParser.BlockContext = .init()
     ) -> MarkdownSyntaxResult {
         let source = contiguousSource(text)
-        let fences = fencedCodeRanges(in: source)
+        let lines = lineRanges(in: source)
+        let linkContext = NotebookLinkParser.incrementalContext(
+            in: text, allowFrontmatter: isDocumentStart, context: blockContext
+        )
+        let fences = fencedCodeRanges(in: source, lines: lines, roles: linkContext.lineRoles)
         let fenced = fences.ranges
         let inline = inlineCodeRanges(in: source, excluding: fenced)
         let codeRanges = (fenced + inline).sorted { left, right in
@@ -114,18 +124,19 @@ enum MarkdownSyntax {
             MarkdownStyleSpan(range: $0, role: .code)
         }
 
-        let lines = lineRanges(in: source)
-        let tables = tableRanges(in: source, lines: lines, fenced: fenced)
+        // A pipe line that continues a quote's paragraph is not a table.
+        let lazyQuoteLines = Set(linkContext.lineRoles.lazy
+            .filter { $0.role.isLazy && $0.role.quotes > 0 }.map(\.offset))
+        let tables = tableRanges(
+            in: source, lines: lines, fenced: fenced, lazyQuoteLines: lazyQuoteLines
+        )
         let tableLines = tables.flatMap { table in
             [table.header.range, table.delimiterRange] + table.rows.map(\.range)
         }
         var paragraphRuns = codeBlockParagraphs(
-            in: fenced,
+            in: fences.blocks,
             lines: lines,
             source: source
-        )
-        let linkContext = NotebookLinkParser.incrementalContext(
-            in: text, allowFrontmatter: isDocumentStart, context: blockContext
         )
         let rules = appendRuleSpans(
             in: source, lines: lines, fenced: fenced, tableLines: tableLines,
@@ -137,11 +148,12 @@ enum MarkdownSyntax {
             excluding: codeRanges,
             tableLines: tableLines,
             ruleLines: rules.lines,
+            roles: linkContext.lineRoles,
             spans: &spans,
             paragraphRuns: &paragraphRuns
         )
         let links = appendLinkSpans(in: source, excluding: codeRanges, spans: &spans,
-                                    allowFrontmatter: isDocumentStart, context: blockContext)
+                                    blocks: linkContext)
         appendEscapeSpans(
             in: source, excluding: [codeRanges, linkContext.ranges, links.addresses],
             spans: &spans
@@ -152,7 +164,7 @@ enum MarkdownSyntax {
             links: links.emphasisLinks,
             blockBoundaries: emphasisBlockBoundaries(
                 in: source, lines: lines, spans: spans, fenced: fenced,
-                tableLines: tableLines
+                tableLines: tableLines, roles: linkContext.lineRoles
             ),
             spans: &spans
         )
@@ -194,11 +206,14 @@ enum MarkdownSyntax {
             }
             return left.range.location < right.range.location
         }
+        var codeLines = Set<Int>()
+        for (offset, role) in linkContext.lineRoles where role.isCode { codeLines.insert(offset) }
         let pendingCode = linesAfterOpenBacktick(
-            in: source, lines: lines, fenced: fenced, inline: inline
+            in: source, lines: lines, codeLines: codeLines, inline: inline
         )
         let canRestartAtEnd = emphasis.atEnd && !fences.hasOpenFence
             && !linkContext.hasOpenComment && !pendingCode.atEnd
+            && linkContext.lineContexts.last?.context.isInQuoteParagraph != true
         // Text above an underline belongs to its heading, so an incremental
         // parse must not restart inside one or at its first line.
         let setextHeadings = rules.headings
@@ -220,6 +235,20 @@ enum MarkdownSyntax {
         if canRestartAtEnd, restartOffsets.last != source.length {
             restartOffsets.append(source.length)
         }
+        // Restart offsets follow line feeds, so each one starts a line.
+        // A line inside a fence can't restart: an edit there can move where
+        // the fence ends, which the code before it would not see. Nor can a
+        // line that may continue a quote: as a lazy line it borrows the
+        // quote's prefix from the line above.
+        var line = 0
+        var restartContexts: [NotebookLinkParser.BlockContext] = []
+        restartOffsets = restartOffsets.filter { offset in
+            while linkContext.lineContexts[line].offset < offset { line += 1 }
+            let context = linkContext.lineContexts[line].context
+            guard !context.isInFence, !context.isInQuoteParagraph else { return false }
+            restartContexts.append(context)
+            return true
+        }
         var result = MarkdownSyntaxResult(
             spans: spans,
             fontRuns: fontRuns(for: spans),
@@ -229,12 +258,7 @@ enum MarkdownSyntax {
         )
         result.tables = tables
         result.linkContextRanges = linkContext.ranges
-        // Restart offsets follow line feeds, so each one starts a line.
-        var line = 0
-        result.restartContexts = restartOffsets.map { offset in
-            while linkContext.lineContexts[line].offset < offset { line += 1 }
-            return linkContext.lineContexts[line].context
-        }
+        result.restartContexts = restartContexts
         return result
     }
 
@@ -244,7 +268,7 @@ enum MarkdownSyntax {
     /// Only lines with an inline code range can open one, which keeps notes
     /// without backticks from scanning every character.
     private static func linesAfterOpenBacktick(
-        in source: NSString, lines: [NSRange], fenced: [NSRange], inline: [NSRange]
+        in source: NSString, lines: [NSRange], codeLines: Set<Int>, inline: [NSRange]
     ) -> (lines: Set<Int>, atEnd: Bool) {
         var result = Set<Int>()
         // The length of an unclosed backtick run, which a run of the same
@@ -262,7 +286,7 @@ enum MarkdownSyntax {
             if opener != nil { result.insert(line.location) }
             let end = contentEnd(for: line, in: source)
             if skipHorizontalWhitespace(from: line.location, before: end, in: source) == end
-                || isContained(line.location, in: fenced) {
+                || codeLines.contains(line.location) {
                 opener = nil
                 continue
             }
@@ -699,44 +723,58 @@ enum MarkdownSyntax {
         return left.range.location < right.range.location
     }
 
+    /// Fenced code as the link parser's block context reads it, so both
+    /// agree on fences in list items and quotes. A fence outside quotes
+    /// covers whole lines, `blocks` lists those. Inside a quote, each line's
+    /// code starts after its `>` markers.
     private static func fencedCodeRanges(
-        in source: NSString
-    ) -> (ranges: [NSRange], hasOpenFence: Bool) {
-        let lines = lineRanges(in: source)
+        in source: NSString,
+        lines: [NSRange],
+        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)]
+    ) -> (ranges: [NSRange], blocks: [NSRange], hasOpenFence: Bool) {
         var ranges: [NSRange] = []
-        var hasOpenFence = false
-        var lineIndex = 0
-        while lineIndex < lines.count {
-            let line = lines[lineIndex]
-            guard let fence = openingFence(in: source, line: line) else {
-                lineIndex += 1
-                continue
+        var blocks: [NSRange] = []
+        var openStart: Int?
+        var lastEnd = 0
+        func close() {
+            guard let start = openStart else { return }
+            let range = NSRange(location: start, length: lastEnd - start)
+            ranges.append(range)
+            blocks.append(range)
+            openStart = nil
+        }
+        var roleIndex = roles.startIndex
+        for line in lines {
+            while roleIndex < roles.endIndex, roles[roleIndex].offset < line.location {
+                roleIndex += 1
             }
-
-            var end = source.length
-            var closingLineIndex: Int?
-            if lineIndex + 1 < lines.count {
-                for candidateIndex in (lineIndex + 1)..<lines.count {
-                    let candidate = lines[candidateIndex]
-                    if isClosingFence(
-                        in: source,
-                        line: candidate,
-                        marker: fence.marker,
-                        minimumLength: fence.length
-                    ) {
-                        end = NSMaxRange(candidate)
-                        closingLineIndex = candidateIndex
-                        break
+            let role = roleIndex < roles.endIndex && roles[roleIndex].offset == line.location
+                ? roles[roleIndex].role : NotebookLinkParser.BlockLineRole()
+            if role.kind == .openingFence || !role.isFenced { close() }
+            guard role.isFenced else { continue }
+            if role.quotes > 0 {
+                var start = min(line.location + role.contentOffset, NSMaxRange(line))
+                let end = contentEnd(for: line, in: source)
+                // A fence that opens a quote, as in `- > ```, starts after
+                // markers that `contentOffset` doesn't cover.
+                if role.kind == .openingFence {
+                    while start < end, source.character(at: start) != ASCII.backtick,
+                          source.character(at: start) != ASCII.tilde {
+                        start += 1
                     }
                 }
+                if end > start { ranges.append(NSRange(location: start, length: end - start)) }
+                continue
             }
-            ranges.append(
-                NSRange(location: line.location, length: end - line.location)
-            )
-            hasOpenFence = closingLineIndex == nil
-            lineIndex = (closingLineIndex ?? (lines.count - 1)) + 1
+            if openStart == nil { openStart = line.location }
+            lastEnd = NSMaxRange(line)
+            if role.kind == .closingFence { close() }
         }
-        return (ranges, hasOpenFence)
+        let hasOpenFence = openStart != nil
+            || roles.last.map { $0.role.isFenced && $0.role.kind != .closingFence } ?? false
+        if openStart != nil { lastEnd = source.length }
+        close()
+        return (ranges, blocks, hasOpenFence)
     }
 
     private static func inlineCodeRanges(
@@ -794,10 +832,22 @@ enum MarkdownSyntax {
         excluding codeRanges: [NSRange],
         tableLines: [NSRange],
         ruleLines: [Int: MarkdownParagraphRun?],
+        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = [],
         spans: inout [MarkdownStyleSpan],
         paragraphRuns: inout [MarkdownParagraphRun]
     ) {
+        var roleIndex = roles.startIndex
+        // The prefix and content column of the quote line just above.
+        var quote: (prefix: NSRange, column: Int)?
         for line in lineRanges(in: source) {
+            while roleIndex < roles.endIndex, roles[roleIndex].offset < line.location {
+                roleIndex += 1
+            }
+            let lazyQuotes = roleIndex < roles.endIndex
+                && roles[roleIndex].offset == line.location
+                && roles[roleIndex].role.isLazy ? roles[roleIndex].role.quotes : 0
+            let quoteAbove = quote
+            quote = nil
             if let run = ruleLines[line.location] {
                 if let run { paragraphRuns.append(run) }
                 continue
@@ -826,6 +876,8 @@ enum MarkdownSyntax {
             var quoteMarkers: [NSRange] = []
             var previousContainerWasList = false
             while location < contentEnd {
+                // Code in a quote starts after its `>`; the rest is literal.
+                if !quoteMarkers.isEmpty, isContained(location, in: codeRanges) { break }
                 if !previousContainerWasList,
                    let marker = listMarker(
                        at: location,
@@ -896,7 +948,14 @@ enum MarkdownSyntax {
                         )
                     )
                 }
-                paragraphRuns.append(
+                // A lazy line with fewer `>` than its quotes keeps the
+                // inner quote's alignment.
+                let run = if quoteMarkers.count < lazyQuotes, let quoteAbove {
+                    MarkdownParagraphRun(
+                        range: paragraphRange, kind: .blockquote,
+                        contentColumn: quoteAbove.column, contentPrefixRange: quoteAbove.prefix
+                    )
+                } else {
                     MarkdownParagraphRun(
                         range: paragraphRange,
                         kind: .blockquote,
@@ -910,7 +969,24 @@ enum MarkdownSyntax {
                             length: location - line.location
                         )
                     )
-                )
+                }
+                paragraphRuns.append(run)
+                quote = (run.contentPrefixRange, run.contentColumn)
+                hasParagraphRole = true
+            } else if listContentStart == nil, lazyQuotes > 0, let quoteAbove {
+                // A lazy line continues the quote above it without a `>`
+                // and lines up with its text.
+                spans.append(MarkdownStyleSpan(
+                    range: NSRange(location: line.location, length: contentEnd - line.location),
+                    role: .blockquote
+                ))
+                paragraphRuns.append(MarkdownParagraphRun(
+                    range: paragraphRange,
+                    kind: .blockquote,
+                    contentColumn: quoteAbove.column,
+                    contentPrefixRange: quoteAbove.prefix
+                ))
+                quote = quoteAbove
                 hasParagraphRole = true
             } else if let listContentStart {
                 paragraphRuns.append(
@@ -935,7 +1011,8 @@ enum MarkdownSyntax {
                 || listContentStart != nil
             if location < contentEnd,
                (hasContainerPrefix || directIndentColumn <= 3),
-               source.character(at: location) == ASCII.hash {
+               source.character(at: location) == ASCII.hash,
+               !isContained(location, in: codeRanges) {
                 let markerLength = repeatedLength(
                     of: ASCII.hash,
                     at: location,
@@ -1160,14 +1237,17 @@ enum MarkdownSyntax {
         spans: inout [MarkdownStyleSpan],
         allowFrontmatter: Bool = true,
         context: NotebookLinkParser.BlockContext = .init(),
-        readsBlocks: Bool = true
+        readsBlocks: Bool = true,
+        blocks: NotebookLinkParser.IncrementalContext? = nil
     ) -> (addresses: [NSRange], emphasisLinks: [EmphasisLink]) {
         var addresses: [NSRange] = []
         var emphasisLinks: [EmphasisLink] = []
-        for link in NotebookLinkParser.parse(source as String, includingIncomplete: true,
-                                              allowFrontmatter: allowFrontmatter,
-                                              context: context,
-                                              readsBlocks: readsBlocks) {
+        let links = blocks.map {
+            NotebookLinkParser.parse(source as String, includingIncomplete: true, excluding: $0)
+        } ?? NotebookLinkParser.parse(source as String, includingIncomplete: true,
+                                      allowFrontmatter: allowFrontmatter, context: context,
+                                      readsBlocks: readsBlocks)
+        for link in links {
             guard !isContained(link.range.location, in: codeRanges) else { continue }
             switch link.kind {
             case .url:
@@ -1226,9 +1306,18 @@ enum MarkdownSyntax {
         lines: [NSRange],
         spans: [MarkdownStyleSpan],
         fenced: [NSRange],
-        tableLines: [NSRange]
+        tableLines: [NSRange],
+        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = []
     ) -> Set<Int> {
         var boundaries = Set(fenced.flatMap { [$0.location, NSMaxRange($0)] })
+        // Entering or leaving a block quote ends the paragraph. A lazy line
+        // keeps its quotes, so emphasis may continue onto it.
+        var quotes = roles.first?.role.quotes ?? 0
+        for (offset, role) in roles
+        where role.quotes != quotes || role.opensQuote || role.isBlank {
+            boundaries.insert(offset)
+            quotes = role.quotes
+        }
         for line in tableLines {
             boundaries.insert(line.location)
             boundaries.insert(NSMaxRange(line))
@@ -1571,7 +1660,8 @@ enum MarkdownSyntax {
     private static func tableRanges(
         in source: NSString,
         lines: [NSRange],
-        fenced: [NSRange]
+        fenced: [NSRange],
+        lazyQuoteLines: Set<Int>
     ) -> [MarkdownTable] {
         guard lines.count >= 2 else { return [] }
         var tables: [MarkdownTable] = []
@@ -1580,6 +1670,7 @@ enum MarkdownSyntax {
             let headerLine = lines[index]
             let delimiterLine = lines[index + 1]
             guard isTopLevelTableLine(headerLine, in: source),
+                  !lazyQuoteLines.contains(headerLine.location),
                   !isNestedListContinuation(
                       at: index, lines: lines, source: source
                   ),

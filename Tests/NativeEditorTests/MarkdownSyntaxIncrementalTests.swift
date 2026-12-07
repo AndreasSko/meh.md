@@ -296,6 +296,14 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
             "a `\nb` *[x*](/u)\n*[y*](/v)\nTail",
             "before `\n",
             "a \\```\n*[x*](/u) b\nTail",
+            "> *q\nlazy* x\n> ```\n> *c*\n> ```\nTail",
+            "- a\n  ```\n  *c*\n- *b*\n> - d\n>   e*\nTail",
+            "- > *q\nlazy* x\n  > ```\n  > *c*\n- > *d*\nTail",
+            "`open\ntail\n`end\n[Live](a.md)`",
+            "`<!--\n\n~~~\n*x*\n~~~\nTail",
+            "> > *a\n> b\nc* d\n- > *e\n> f*\nTail",
+            "> q\nA | B\n--- | ---\nC | D\n\nA | B\n--- | ---\nTail",
+            "~~~\nb\u{2028}~~~\n*x*\n~~~\nTail",
         ]
         for previous in samples {
             let previousResult = MarkdownSyntax.parse(previous)
@@ -304,7 +312,7 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
                 offsets.append(offsets.last! + scalar.utf16.count)
             }
             for index in offsets.indices {
-                for replacement in ["x", " ", "\n", "**", "`", "", "\n~~~\n", "_", "\""] {
+                for replacement in ["x", " ", "\n", "**", "`", "", "\n~~~\n", "_", "\"", "> ", "```"] {
                     let end = offsets[min(index + 1, offsets.count - 1)]
                     let edit = NSRange(location: offsets[index], length: end - offsets[index])
                     let text = (previous as NSString).replacingCharacters(in: edit, with: replacement)
@@ -313,14 +321,16 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
                         editedRange: NSRange(location: edit.location, length: replacement.utf16.count),
                         changeInLength: replacement.utf16.count - edit.length
                     )
-                    // An edit that underlines the line above it reparses fully.
-                    if incremental == nil,
-                       MarkdownSyntax.parse(text).spans.contains(where: { $0.role == .rule }) {
-                        continue
+                    // An edit that underlines the line above it or reaches a
+                    // table reparses fully.
+                    if incremental == nil {
+                        let full = MarkdownSyntax.parse(text)
+                        if full.spans.contains(where: { $0.role == .rule })
+                            || !full.tables.isEmpty || !previousResult.tables.isEmpty { continue }
                     }
-                    let update = try XCTUnwrap(incremental)
-                    XCTAssertEqual(update.result, MarkdownSyntax.parse(text),
-                                   "source=\(previous.debugDescription), edit=\(edit), replacement=\(replacement.debugDescription)")
+                    let message = "source=\(previous.debugDescription), edit=\(edit), replacement=\(replacement.debugDescription)"
+                    let update = try XCTUnwrap(incremental, message)
+                    XCTAssertEqual(update.result, MarkdownSyntax.parse(text), message)
                 }
             }
         }

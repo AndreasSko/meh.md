@@ -19,8 +19,10 @@ final class MarkdownParagraphGapTests: XCTestCase {
         for style in styles.dropLast() {
             XCTAssertEqual(style.paragraphSpacing, 0)
         }
+        // `Tail` continues the quote lazily, as in CommonMark, so it ends
+        // with the quote's spacing rather than body text's.
         XCTAssertEqual(try XCTUnwrap(styles.last).paragraphSpacing,
-                       6.3, accuracy: 0.001)
+                       4.5, accuracy: 0.001)
         XCTAssertEqual(styles[0].lineSpacing, 1.8, accuracy: 0.001)
         XCTAssertEqual(styles[1].lineSpacing, 0)
         XCTAssertGreaterThan(styles[2].headIndent, 0)
