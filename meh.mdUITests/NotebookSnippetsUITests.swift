@@ -115,8 +115,11 @@ final class NotebookSnippetsUITests: XCTestCase {
             .waitForExistence(timeout: 5))
         editor.typeText("\n")
         XCTAssertEqual(editor.value as? String, "{{title}}")
-        XCTAssertTrue(app.keyboards.firstMatch.exists,
+        assertKeyboardFocus(on: editor)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
                       "Accepting a variable with Return should keep editing active")
+        editor.typeText("!")
+        XCTAssertEqual(editor.value as? String, "{{title}}!")
     }
 
     func testVariableCompletionForNoteAndFolderSnippets() throws {
