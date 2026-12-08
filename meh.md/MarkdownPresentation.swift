@@ -499,11 +499,13 @@ enum MarkdownPresentation {
         snapshot: MarkdownLivePreviewSnapshot, fontSize: Double, fontFamily: EditorFontFamily
     ) -> NSRange? {
         let markdownView = textView as? MarkdownTextView
-        var occurrences: [NotebookLinkOccurrence]?
+        var occurrences: [NotebookLinkOccurrence] = []
         // Parsed once per edit and shared with link hovering.
-        if text.contains("![") {
+        if snapshot.mode == .livePreview,
+           markdownView?.markdownLinkNavigation?.embedContent != nil,
+           MarkdownEmbeds.hasMarker(in: text) {
             #if os(macOS)
-            occurrences = textView.textStorage.map(syntaxCache.noteLinks(in:))
+            occurrences = textView.textStorage.map(syntaxCache.noteLinks(in:)) ?? []
             #else
             occurrences = syntaxCache.noteLinks(in: textView.textStorage)
             #endif
@@ -2784,7 +2786,7 @@ final class MarkdownSyntaxCache: NSObject {
     /// Finds the embed lines and what they show. Returns the lines whose
     /// blocks changed, to lay out again.
     func prepareEmbeds(
-        text: String, occurrences: [NotebookLinkOccurrence]?, livePreview: Bool,
+        text: String, occurrences: [NotebookLinkOccurrence], livePreview: Bool,
         resolve: ((NotebookLinkOccurrence) -> MarkdownEmbedContent?)?,
         available: CGFloat, maxHeight: CGFloat, scale: CGFloat, bodyFont: PlatformFont
     ) -> NSRange? {

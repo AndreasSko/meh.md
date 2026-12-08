@@ -146,7 +146,13 @@ extension MarkdownEditorNavigation {
     /// Shows embeds again after a file arrived, moved or was renamed.
     func refreshEmbeds() {
         for view in linkInsertionViews.compactMap(\.view) {
-            view.markdownSyntaxCache.presentationRefresh?()
+            let cache = view.markdownSyntaxCache
+            guard let refresh = cache.presentationRefresh,
+                  let storage = view.textStorage as NSTextStorage?,
+                  !cache.embedBlocks.isEmpty ||
+                    MarkdownEmbeds.hasMarker(in: cache.textSnapshot(in: storage))
+            else { continue }
+            refresh()
         }
     }
 }
