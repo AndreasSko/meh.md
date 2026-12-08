@@ -57,6 +57,43 @@ final class NotebookReferenceLinkTests: XCTestCase {
         ])
     }
 
+    func testDeeplyNestedLinksStayFast() {
+        let depth = 4_000
+        let text = String(repeating: "[a ", count: depth) + "x" + String(repeating: "](u)", count: depth)
+        let start = Date()
+        XCTAssertEqual(NotebookLinkParser.parse(text).count, 1)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+        let angles = String(repeating: "[a", count: depth) + String(repeating: "<b>", count: depth)
+            + "x" + String(repeating: "]", count: depth) + "(u)"
+        let angleStart = Date()
+        _ = NotebookLinkParser.parse(angles)
+        XCTAssertLessThan(Date().timeIntervalSince(angleStart), 1)
+    }
+
+    func testAnInnerLinkWins() {
+        XCTAssertEqual(shown("[a [b](in.md) c](out.md) and ![x [y](in.md)](pic.png)"), [
+            "inline [b](in.md) -> in.md",
+            "inline ![x [y](in.md)](pic.png) -> pic.png",
+            "inline [y](in.md) -> in.md",
+        ])
+        XCTAssertEqual(shown("[a [b] c][b]\n\n[b]: ref.md"), [
+            "reference [b] -> ref.md",
+            "reference [b] -> ref.md",
+            "definition [b]: ref.md -> ref.md",
+        ])
+        XCTAssertEqual(shown("[a <https://x.example> b](out.md)"), [
+            "inline [a <https://x.example> b](out.md) -> out.md",
+        ])
+        // A space in a bare destination works only in this editor, so that
+        // link doesn't win over a CommonMark one around it.
+        XCTAssertEqual(shown("[outer [b](one(two three))](out.md)"), [
+            "inline [outer [b](one(two three))](out.md) -> out.md",
+        ])
+        XCTAssertEqual(shown("[outer [b](<one two>)](out.md)"), [
+            "inline [b](<one two>) -> one two",
+        ])
+    }
+
     func testFootnotesCodeAndInlineLinksAreNotReferences() {
         let text = """
         A note[^1], `[a]` and [a](inline.md).

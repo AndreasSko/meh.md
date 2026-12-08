@@ -130,10 +130,13 @@ public enum NotebookLinkParser {
         var result: [NotebookLinkOccurrence] = []
         var i = 0
         var nextDefinition = 0
-        // A link's label may hold images, as in `[![](tram.jpg)](https://…)`;
-        // nothing else in it is a link. `end` is the label's closing bracket.
-        var label: (end: Int, resume: Int)?
-        func fits(_ upper: Int) -> Bool { label.map { upper <= $0.end } ?? true }
+        // The labels being read, innermost last; `end` is a label's closing
+        // bracket. A label may hold images, as in `[![](tram.jpg)](https://…)`,
+        // and an image's label links. A link in a link's label wins over
+        // it, at any depth, as in CommonMark: the outer one is then text.
+        var scopes: [(index: Int, end: Int, upper: Int, embed: Bool)] = []
+        var dropped = Set<Int>()
+        func fits(_ upper: Int) -> Bool { scopes.last.map { upper <= $0.end } ?? true }
         func escaped(_ offset: Int) -> Bool {
             var cursor = offset - 1
             var count = 0
@@ -142,6 +145,21 @@ public enum NotebookLinkParser {
         }
         func available(_ offset: Int) -> Bool {
             offset < units.count && !blocked[offset]
+        }
+        // Each `[` with the `]` that closes it on its line, and each `<`,
+        // found once so nested labels don't read their text again.
+        var closings: [Int: Int] = [:]
+        var angles: [Int] = []
+        var openings: [Int] = []
+        for offset in units.indices {
+            switch units[offset] {
+            case 10: openings.removeAll(keepingCapacity: true)
+            case 91 where !blocked[offset] && !escaped(offset): openings.append(offset)
+            case 93 where !blocked[offset] && !escaped(offset):
+                if let opening = openings.popLast() { closings[opening] = offset }
+            case 60 where !blocked[offset] && !escaped(offset): angles.append(offset)
+            default: break
+            }
         }
         /// The destination and end of `(destination "title")` after the
         /// label's closing bracket, and whether its `)` is there yet.
@@ -229,9 +247,9 @@ public enum NotebookLinkParser {
             return (definition, upper)
         }
         while i < units.count {
-            if let current = label, i >= current.end {
-                i = current.resume
-                label = nil
+            if let scope = scopes.last, i >= scope.end {
+                scopes.removeLast()
+                i = dropped.contains(scope.index) ? scope.end + 1 : scope.upper
                 continue
             }
             while nextDefinition < definitions.count,
@@ -241,19 +259,18 @@ public enum NotebookLinkParser {
                 i = NSMaxRange(definitions[nextDefinition].range)
                 continue
             }
-            if available(i), !escaped(i), label == nil || units[i] == 60,
+            if available(i), !escaped(i), scopes.isEmpty || units[i] == 60,
                let link = autolink(at: i, in: source, units: units, available: available) {
                 // Inside a label, `<https://…>` is still one address, so
                 // an image written in it is part of the address.
-                if label == nil { result.append(link) }
+                if scopes.isEmpty { result.append(link) }
                 i = NSMaxRange(link.range)
                 continue
             }
             guard available(i), units[i] == 91, !escaped(i) else { i += 1; continue }
             let embed = i > 0 && units[i - 1] == 33 && !escaped(i - 1)
-            guard embed || label == nil else { i += 1; continue }
             let start = embed ? i - 1 : i
-            if available(i + 1), units[i + 1] == 91 {
+            if embed || scopes.isEmpty, available(i + 1), units[i + 1] == 91 {
                 var end = i + 2
                 var pipe: Int?
                 while end < units.count, units[end] != 10 {
@@ -279,21 +296,19 @@ public enum NotebookLinkParser {
                 }
             }
             // Inline Markdown links: nested label brackets and destination parentheses.
-            var closing = i + 1
-            var depth = 1
-            while closing < units.count, units[closing] != 10 {
-                if !blocked[closing] && !escaped(closing) {
-                    if units[closing] == 91 { depth += 1 }
-                    if units[closing] == 93 { depth -= 1; if depth == 0 { break } }
-                }
-                closing += 1
-            }
+            guard let closing = closings[i] else { i += 1; continue }
             // An autolink that starts in the text and ends after it wins.
-            guard depth == 0, !(i + 1..<closing).contains(where: { offset in
-                units[offset] == 60 && available(offset) && !escaped(offset)
-                    && autolink(at: offset, in: source, units: units, available: available)
-                        .map { NSMaxRange($0.range) > closing + 1 } == true
-            }) else { i += 1; continue }
+            // It holds no `<`, so only the last one in the text can start it.
+            var low = 0
+            var high = angles.count
+            while low < high {
+                let middle = (low + high) / 2
+                if angles[middle] < closing { low = middle + 1 } else { high = middle }
+            }
+            guard low == 0 || angles[low - 1] <= i
+                    || autolink(at: angles[low - 1], in: source, units: units, available: available)
+                        .map({ NSMaxRange($0.range) > closing + 1 }) != true
+            else { i += 1; continue }
             let text = source.substring(with: NSRange(location: i + 1, length: closing - i - 1))
             let link: NotebookLinkOccurrence
             if let (destinationRange, upper, complete) = inline(after: closing) {
@@ -314,15 +329,31 @@ public enum NotebookLinkParser {
             }
             let upper = NSMaxRange(link.range)
             guard fits(upper) else { i += 1; continue }
+            // A space in a bare destination is this editor's leniency, so
+            // such a link doesn't win over a CommonMark link around it.
+            if !embed, !scopes.isEmpty, link.form != .reference,
+               link.destinationRange.location > 0, units[link.destinationRange.location - 1] != 60,
+               units[link.destinationRange.location..<NSMaxRange(link.destinationRange)]
+                .contains(where: { $0 == 32 || $0 == 9 }) {
+                i += 1
+                continue
+            }
             result.append(link)
-            if link.isComplete, !embed, label == nil {
-                label = (closing, upper)
+            if link.isComplete {
+                // The scopes around a dropped one are dropped already.
+                if !embed {
+                    for scope in scopes.reversed() where !scope.embed {
+                        guard dropped.insert(scope.index).inserted else { break }
+                    }
+                }
+                scopes.append((result.count - 1, closing, upper, embed))
                 i += 1
             } else {
                 i = upper
             }
         }
-        return result
+        if dropped.isEmpty { return result }
+        return result.enumerated().filter { !dropped.contains($0.offset) }.map(\.element)
     }
 
     /// A `[label]: destination "title"` definition on one line, after the

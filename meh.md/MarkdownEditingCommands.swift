@@ -2076,6 +2076,10 @@ extension MarkdownEditingRules {
         let source = label as NSString
         let embeds = NotebookLinkParser.parse(label, allowFrontmatter: false, readsBlocks: false,
                                               definitions: definitions).filter(\.isEmbed).map(\.range)
+            // An image may hold another one; the outer one stays whole.
+            .reduce(into: [NSRange]()) { outer, range in
+                if outer.last.map({ range.location >= NSMaxRange($0) }) ?? true { outer.append(range) }
+            }
         var result = ""
         var location = 0
         for embed in embeds + [NSRange(location: source.length, length: 0)] {
