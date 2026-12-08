@@ -3,10 +3,11 @@ import MehWidgetData
 import SwiftUI
 import UIKit
 
+/// The row state the table compares to pick rows to reconfigure. Rows read
+/// their preview themselves, so loading previews doesn't reconfigure them.
 struct NotebookRecentUIKitItem: Equatable, Identifiable {
     let id: UUID
     let title: String
-    let preview: String
     let isCurrent: Bool
     let isPinned: Bool
     let canPin: Bool
@@ -201,8 +202,11 @@ struct NotebookRecentUIKitList<RowContent: View>: UIViewRepresentable {
             let rows = table.indexPathsForVisibleRows?.map(\.row) ?? []
             guard let first = rows.min(), let last = rows.max() else { return }
             // Visible index paths can briefly belong to the old snapshot.
-            let lower = min(items.count, max(0, first - 4))
-            let upper = min(items.count, max(lower, last + 9))
+            // The range moves in steps of 8 rows, so scrolling restarts
+            // preview loading only every few rows rather than on each one.
+            let step = 8
+            let lower = min(items.count, max(0, (first - 4) / step * step))
+            let upper = min(items.count, max(lower, (last + 9 + step - 1) / step * step))
             let ids = Array(items[lower..<upper].map(\.id))
             guard ids != reportedIDs else { return }
             reportedIDs = ids
@@ -351,7 +355,9 @@ final class RecentTableView: UITableView {
 
     override var contentSize: CGSize {
         didSet {
-            if heldHeight == nil, oldValue.height != contentSize.height {
+            // Scrolling replaces estimated row heights. A viewport has no
+            // intrinsic height, so that must not relayout the sidebar.
+            if !usesViewport, heldHeight == nil, oldValue.height != contentSize.height {
                 invalidateIntrinsicContentSize()
             }
         }
