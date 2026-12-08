@@ -54,9 +54,11 @@ extension NotebookSceneState {
         }
         navigation.requestLink = { [weak self, weak navigation] text, range in
             guard let self, let selectedID, !busy else { return }
-            // A plain address is text here: wrapping it keeps the address.
+            // A plain address is text here: wrapping it keeps the address,
+            // and so is a definition, which its references need.
             let existing = NotebookLinkParser.parse(text).first {
-                !$0.isEmbed && $0.kind != .url && (NSIntersectionRange($0.range, range).length > 0
+                !$0.isEmbed && $0.kind != .url && $0.form != .definition
+                    && (NSIntersectionRange($0.range, range).length > 0
                     || NSLocationInRange(range.location, $0.range))
             }
             let selectedText = (text as NSString).substring(with: range)
@@ -422,7 +424,8 @@ extension NotebookSceneState {
                          defaultLabel: String = "Link") {
         guard selectedID == request.sourceID else { return }
         let label = MarkdownEditingRules.escapedLinkLabel(
-            request.label.isEmpty ? defaultLabel : request.label)
+            request.label.isEmpty ? defaultLabel : request.label,
+            definitions: NotebookLinkParser.incrementalContext(in: request.text).definitions)
         let safeDestination = destination
             .replacingOccurrences(of: "(", with: "%28")
             .replacingOccurrences(of: ")", with: "%29")
@@ -622,6 +625,8 @@ extension NotebookSceneState {
     private func currentBacklinkRange(_ occurrence: NotebookLinkOccurrence,
                                       sourceID: UUID, targetID: UUID, text: String) -> NSRange? {
         let current = NotebookLinkParser.parse(text).filter {
+            // Backlinks list references, not the definitions they use.
+            guard $0.form != .definition else { return false }
             if case .resolved(let resolved, _) = NotebookLinkResolver.resolve(
                 $0, sourceID: sourceID, notes: replica.linkNotes) { return resolved == targetID }
             return false

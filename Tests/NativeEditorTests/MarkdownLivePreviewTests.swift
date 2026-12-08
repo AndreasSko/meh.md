@@ -93,6 +93,40 @@ final class MarkdownLivePreviewTests: XCTestCase {
         )
     }
 
+    func testReferencesShowOnlyTheirTextAndDefinitionsStayAsWritten() {
+        let source = "[the plan][plan], [plan][] and [Plan]\n\n[plan]: Plan.md \"Plan\""
+        let result = MarkdownSyntax.parse(source)
+        let snapshot = MarkdownLivePreviewSnapshot(
+            mode: .livePreview,
+            selection: NSRange(location: 0, length: 0),
+            isEditing: false
+        )
+        let hidden = MarkdownLivePreview.hiddenRanges(
+            in: source, result: result, snapshot: snapshot
+        ).map { (source as NSString).substring(with: $0) }
+        XCTAssertEqual(hidden, ["[", "][plan]", "[", "][]", "[", "]"])
+        // The definition's destination is the link there.
+        XCTAssertEqual(result.spans.filter { $0.role == .link }.map {
+            (source as NSString).substring(with: $0.range)
+        }, ["[the plan][plan]", "[plan][]", "[Plan]", "Plan.md"])
+    }
+
+    func testDefinitionsKeepTheirBracketsAndBackticks() {
+        let source = "[r]: <[Road]> \"use `code` ~~old~~ ==new== \\*literal\\*\"\n[s]: [[Street]]"
+        let result = MarkdownSyntax.parse(source)
+        let snapshot = MarkdownLivePreviewSnapshot(
+            mode: .livePreview,
+            selection: NSRange(location: 0, length: 0),
+            isEditing: false
+        )
+        XCTAssertEqual(MarkdownLivePreview.hiddenRanges(
+            in: source, result: result, snapshot: snapshot
+        ), [])
+        XCTAssertFalse(result.spans.contains {
+            [.code, .codeMarker, .highlight, .strikethrough, .escape].contains($0.role)
+        })
+    }
+
     func testCaretAfterTrailingNewlineDoesNotRevealPreviousParagraph() {
         let source = "**finished**\n"
         let selection = NSRange(

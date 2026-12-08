@@ -30,9 +30,10 @@ public enum NotebookLinkRewriter {
         target: (UUID) -> NotebookLinkNote?,
         reaches: (NotebookLinkOccurrence, NotebookLinkResolution) -> Bool
     ) -> [NotebookLinkRewrite] {
-        var rewrites: [(index: Int, rewrite: NotebookLinkRewrite)] = []
+        var rewrites: [NotebookLinkRewrite] = []
         let occurrences = NotebookLinkParser.parse(text)
-        for (index, occurrence) in occurrences.enumerated() {
+        // A reference changes with its definition.
+        for occurrence in occurrences where occurrence.form != .reference {
             guard let (targetID, fragment) = meant(occurrence),
                   let targetNote = target(targetID) else { continue }
             let expected = NotebookLinkResolution.resolved(noteID: targetID, fragment: fragment)
@@ -74,20 +75,35 @@ public enum NotebookLinkRewriter {
                 // `Target.md` stays without `./`, as written.
                 destination.removeFirst(2)
             }
-            rewrites.append((index, NotebookLinkRewrite(
+            // An image that uses the same definition reaches a file, which
+            // may not have moved with the note: it must reach it still.
+            if occurrence.form == .definition {
+                let images = occurrences.filter {
+                    $0.form == .reference && $0.isEmbed
+                        && $0.destinationRange.location == occurrence.destinationRange.location
+                }
+                guard images.allSatisfy({ image in
+                    guard let (id, fragment) = meant(image) else { return false }
+                    return reaches(NotebookLinkOccurrence(
+                        range: image.range, destinationRange: image.destinationRange,
+                        destination: destination, label: image.label,
+                        kind: image.kind, isEmbed: true), .resolved(noteID: id, fragment: fragment))
+                }) else { continue }
+            }
+            rewrites.append(NotebookLinkRewrite(
                 range: occurrence.destinationRange, destination: destination,
-                targetID: targetID, linkLocation: occurrence.range.location)))
+                targetID: targetID, linkLocation: occurrence.range.location))
         }
-        if keepsLinks(text, occurrences, rewrites) { return rewrites.map(\.rewrite) }
+        if keepsLinks(text, occurrences, rewrites) { return rewrites }
         // Some new destinations change how the note reads, alone or together,
         // such as two names with a backtick making a code span. Keep the
         // others; those links keep their old destination, which still
         // opens the note here.
-        var kept: [(index: Int, rewrite: NotebookLinkRewrite)] = []
+        var kept: [NotebookLinkRewrite] = []
         for rewrite in rewrites where keepsLinks(text, occurrences, kept + [rewrite]) {
             kept.append(rewrite)
         }
-        return kept.map(\.rewrite)
+        return kept
     }
 
     /// Whether the text still has the same links after the rewrites: a
@@ -95,20 +111,22 @@ public enum NotebookLinkRewriter {
     /// the note into a comment or code.
     private static func keepsLinks(
         _ text: String, _ occurrences: [NotebookLinkOccurrence],
-        _ rewrites: [(index: Int, rewrite: NotebookLinkRewrite)]
+        _ rewrites: [NotebookLinkRewrite]
     ) -> Bool {
         guard !rewrites.isEmpty else { return true }
         let next = NSMutableString(string: text)
         // By place, since an image's link comes before the image in a
         // linked image but its destination comes after.
-        for (_, rewrite) in rewrites.sorted(by: { $0.rewrite.range.location > $1.rewrite.range.location }) {
+        for rewrite in rewrites.sorted(by: { $0.range.location > $1.range.location }) {
             next.replaceCharacters(in: rewrite.range, with: rewrite.destination)
         }
         let after = NotebookLinkParser.parse(next as String)
         guard after.count == occurrences.count else { return false }
         let old = text as NSString
+        // By the old destination's place, which a definition shares with
+        // its references.
         let written = Dictionary(uniqueKeysWithValues: rewrites.map {
-            ($0.index, $0.rewrite.destination)
+            ($0.range.location, $0.destination)
         })
         // A linked image's new destination sits inside its link's label.
         func label(of link: NotebookLinkOccurrence) -> String? {
@@ -116,7 +134,7 @@ public enum NotebookLinkRewriter {
             let range = NSRange(location: link.range.location + (link.isEmbed ? 2 : 1),
                                 length: label.utf16.count)
             let edited = NSMutableString(string: label)
-            for (_, rewrite) in rewrites.sorted(by: { $0.rewrite.range.location > $1.rewrite.range.location })
+            for rewrite in rewrites.sorted(by: { $0.range.location > $1.range.location })
             where NSIntersectionRange(rewrite.range, range) == rewrite.range {
                 edited.replaceCharacters(in: NSRange(location: rewrite.range.location - range.location,
                                                      length: rewrite.range.length),
@@ -124,9 +142,10 @@ public enum NotebookLinkRewriter {
             }
             return edited as String
         }
-        for (position, (before, now)) in zip(occurrences, after).enumerated() {
-            let expected = written[position] ?? old.substring(with: before.destinationRange)
-            guard now.kind == before.kind, now.label == label(of: before),
+        for (before, now) in zip(occurrences, after) {
+            let expected = written[before.destinationRange.location]
+                ?? old.substring(with: before.destinationRange)
+            guard now.kind == before.kind, now.form == before.form, now.label == label(of: before),
                   now.isEmbed == before.isEmbed,
                   next.substring(with: now.destinationRange) == expected else { return false }
         }

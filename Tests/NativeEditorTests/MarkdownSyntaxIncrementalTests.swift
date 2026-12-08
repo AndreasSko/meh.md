@@ -373,6 +373,54 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
     }
 
     @discardableResult
+    func testBackticksAroundACommentFollowTheLinkParser() throws {
+        // The link parser skips the comment, so its backticks pair with
+        // runs on the next line, which the styling pairs differently.
+        for (previous, location, length, replacement) in [
+            ("]<!--`-->`\n<!--`", 1, 1, ""),
+            ("<!--`-->`[](\n`", 5, 0, ""),
+            ("<!--``-->``\n```", 13, 0, "\""),
+            ("<!--```-->```\n\n", 14, 1, ""),
+            ("<!--`-->`\n\n", 10, 0, "\""),
+        ] {
+            let text = (previous as NSString).replacingCharacters(
+                in: NSRange(location: location, length: length), with: replacement)
+            let update = MarkdownSyntax.incrementallyParse(
+                text, previousText: previous, previousResult: MarkdownSyntax.parse(previous),
+                editedRange: NSRange(location: location, length: replacement.utf16.count),
+                changeInLength: replacement.utf16.count - length)
+            if let update { XCTAssertEqual(update.result, MarkdownSyntax.parse(text), previous) }
+        }
+        // Past the paragraph that holds them, typing stays local.
+        let note = "<!--`-->`x`\n\n" + String(repeating: "Ordinary paragraph.\n\n", count: 40) + "Tail"
+        let update = try check(previous: note, target: "Tail", replacement: "Tails")
+        XCTAssertLessThan(update.invalidatedRange.length, 64)
+    }
+
+    func testDefinitionEditsRestyleReferencesElsewhere() throws {
+        let filler = String(repeating: "Ordinary paragraph.\n\n", count: 400)
+        let note = "See [plan] and [map][].\n\n" + filler + "[plan]: Plan.md\n"
+        // Adding, removing or renaming a definition changes references far
+        // away, so those edits parse the whole note.
+        for (target, replacement) in [("[plan]: Plan.md", "[plans]: Plan.md"),
+                                      ("[plan]: Plan.md", "[plan] Plan.md"),
+                                      ("Plan.md\n", "Plan.md\n[map]: Map.png\n"),
+                                      ("Ordinary paragraph.\n\n[plan]", "Ordinary paragraph.\n[plan]")] {
+            let edit = (note as NSString).range(of: target)
+            let text = (note as NSString).replacingCharacters(in: edit, with: replacement)
+            let update = MarkdownSyntax.incrementallyParse(
+                text, previousText: note, previousResult: MarkdownSyntax.parse(note),
+                editedRange: NSRange(location: edit.location, length: replacement.utf16.count),
+                changeInLength: replacement.utf16.count - edit.length)
+            XCTAssertNil(update, replacement)
+        }
+        // Other edits stay local and see definitions outside what they parse.
+        let update = try check(previous: note, target: "See [plan]", replacement: "See [Plan]")
+        XCTAssertLessThan(update.invalidatedRange.length, 256)
+        _ = try check(previous: note, target: "[plan]: Plan.md", replacement: "[plan]: Plans.md")
+        _ = try check(previous: note, target: "and [map][]", replacement: "and [plan][]")
+    }
+
     private func check(
         previous: String, target: String, replacement: String,
         file: StaticString = #filePath, line: UInt = #line

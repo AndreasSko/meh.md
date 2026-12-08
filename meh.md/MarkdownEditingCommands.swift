@@ -638,7 +638,9 @@ enum MarkdownEditingRules {
         guard !containsLineBreak(source.substring(with: selection)) else {
             return nil
         }
-        let label = escapedLinkLabel(source.substring(with: selection))
+        let label = escapedLinkLabel(
+            source.substring(with: selection),
+            definitions: NotebookLinkParser.incrementalContext(in: source as String).definitions)
         let replacement = "[\(label)](https://)"
         return MarkdownEditingChange(
             range: selection,
@@ -698,7 +700,7 @@ enum MarkdownEditingRules {
                   NSIntersectionRange($0.range, selection).length > 0
                       && !($0.isEmbed && NSUnionRange($0.range, selection) == selection)
               }) else { return nil }
-        let replacement = "[\(escapedLinkLabel(label))]\(destination)"
+        let replacement = "[\(escapedLinkLabel(label, definitions: NotebookLinkParser.incrementalContext(in: text).definitions))]\(destination)"
         let link = NSRange(location: selection.location,
                            length: replacement.utf16.count)
         let probe = source.replacingCharacters(
@@ -2068,9 +2070,12 @@ private extension MarkdownEditingRules {
 extension MarkdownEditingRules {
     /// Escapes brackets so the label stays one, but keeps images such as
     /// `![](tram.jpg)` as they are, since a link may show an image.
-    static func escapedLinkLabel(_ label: String) -> String {
+    /// `definitions` are the note's, for images like `![map][image]`.
+    static func escapedLinkLabel(_ label: String,
+                                 definitions: [NotebookLinkOccurrence] = []) -> String {
         let source = label as NSString
-        let embeds = NotebookLinkParser.parse(label, allowFrontmatter: false, readsBlocks: false).filter(\.isEmbed).map(\.range)
+        let embeds = NotebookLinkParser.parse(label, allowFrontmatter: false, readsBlocks: false,
+                                              definitions: definitions).filter(\.isEmbed).map(\.range)
         var result = ""
         var location = 0
         for embed in embeds + [NSRange(location: source.length, length: 0)] {
