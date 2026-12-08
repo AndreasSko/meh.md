@@ -373,6 +373,30 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
     }
 
     @discardableResult
+    func testBackticksAroundACommentFollowTheLinkParser() throws {
+        // The link parser skips the comment, so its backticks pair with
+        // runs on the next line, which the styling pairs differently.
+        for (previous, location, length, replacement) in [
+            ("]<!--`-->`\n<!--`", 1, 1, ""),
+            ("<!--`-->`[](\n`", 5, 0, ""),
+            ("<!--``-->``\n```", 13, 0, "\""),
+            ("<!--```-->```\n\n", 14, 1, ""),
+            ("<!--`-->`\n\n", 10, 0, "\""),
+        ] {
+            let text = (previous as NSString).replacingCharacters(
+                in: NSRange(location: location, length: length), with: replacement)
+            let update = MarkdownSyntax.incrementallyParse(
+                text, previousText: previous, previousResult: MarkdownSyntax.parse(previous),
+                editedRange: NSRange(location: location, length: replacement.utf16.count),
+                changeInLength: replacement.utf16.count - length)
+            if let update { XCTAssertEqual(update.result, MarkdownSyntax.parse(text), previous) }
+        }
+        // Past the paragraph that holds them, typing stays local.
+        let note = "<!--`-->`x`\n\n" + String(repeating: "Ordinary paragraph.\n\n", count: 40) + "Tail"
+        let update = try check(previous: note, target: "Tail", replacement: "Tails")
+        XCTAssertLessThan(update.invalidatedRange.length, 64)
+    }
+
     func testDefinitionEditsRestyleReferencesElsewhere() throws {
         let filler = String(repeating: "Ordinary paragraph.\n\n", count: 400)
         let note = "See [plan] and [map][].\n\n" + filler + "[plan]: Plan.md\n"

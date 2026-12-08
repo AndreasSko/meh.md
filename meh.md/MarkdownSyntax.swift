@@ -241,13 +241,23 @@ enum MarkdownSyntax {
             inline: (inline + unclosed).sorted { $0.location < $1.location }
         )
         let canRestartAtEnd = emphasis.atEnd && !fences.hasOpenFence
+            && !linkContext.codeSpans.contains { NSMaxRange($0) == source.length }
             && !linkContext.hasOpenComment && !pendingCode.atEnd
             && linkContext.lineContexts.last?.context.isInQuoteParagraph != true
         // Text above an underline belongs to its heading, so an incremental
         // parse must not restart inside one or at its first line.
         let setextHeadings = (rules.headings + containerHeadings).sorted { $0.location < $1.location }
         var setextIndex = setextHeadings.startIndex
+        // The farthest end of the link parser's code spans that start
+        // before the offset; the offsets come in order.
+        var codeSpanIndex = 0
+        var codeSpanEnd = -1
         var restartOffsets = emphasis.offsets.filter { offset in
+            while codeSpanIndex < linkContext.codeSpans.count,
+                  linkContext.codeSpans[codeSpanIndex].location < offset {
+                codeSpanEnd = max(codeSpanEnd, NSMaxRange(linkContext.codeSpans[codeSpanIndex]))
+                codeSpanIndex += 1
+            }
             if pendingCode.lines.contains(offset)
                 || pendingCode.atEnd && offset == source.length { return false }
             while setextIndex < setextHeadings.endIndex,
@@ -260,6 +270,9 @@ enum MarkdownSyntax {
             }
             return !(linkContext.hasOpenComment && offset == source.length)
                 && !linkContext.ranges.contains { $0.location < offset && offset < NSMaxRange($0) }
+                // The link parser can read backticks around a comment
+                // differently from the styling, so its own code spans count.
+                && offset > codeSpanEnd
         }
         if canRestartAtEnd, restartOffsets.last != source.length {
             restartOffsets.append(source.length)

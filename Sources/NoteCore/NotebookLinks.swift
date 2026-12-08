@@ -756,7 +756,7 @@ public enum NotebookLinkParser {
             text, allowFrontmatter: allowFrontmatter, context: context, readsBlocks: readsBlocks,
             contextRanges: &result.ranges, hasOpenComment: &result.hasOpenComment,
             lineContexts: &result.lineContexts, lineRoles: &result.lineRoles,
-            definitions: &result.definitions
+            definitions: &result.definitions, codeSpans: &result.codeSpans
         )
         return result
     }
@@ -768,6 +768,10 @@ public enum NotebookLinkParser {
         public internal(set) var lineRoles: [(offset: Int, role: BlockLineRole)] = []
         /// The link reference definitions, in order.
         public internal(set) var definitions: [NotebookLinkOccurrence] = []
+        /// Code spans over more than one line, and how far a backtick run
+        /// that nothing closes yet could reach. An edit can't restart in
+        /// either: a backtick typed below may close or open them.
+        public internal(set) var codeSpans: [NSRange] = []
         /// UTF-16 units that hold no links: code, comments, frontmatter.
         var blocked: [Bool] = []
     }
@@ -1245,10 +1249,11 @@ public enum NotebookLinkParser {
         var lines: [(offset: Int, context: BlockContext)] = []
         var roles: [(offset: Int, role: BlockLineRole)] = []
         var definitions: [NotebookLinkOccurrence] = []
+        var codeSpans: [NSRange] = []
         return excludedUnits(text, allowFrontmatter: allowFrontmatter, context: context,
                              readsBlocks: readsBlocks, contextRanges: &ranges,
                              hasOpenComment: &open, lineContexts: &lines, lineRoles: &roles,
-                             definitions: &definitions)
+                             definitions: &definitions, codeSpans: &codeSpans)
     }
 
     /// Calls `body` with each line and its range including the line break.
@@ -1275,7 +1280,8 @@ public enum NotebookLinkParser {
         contextRanges: inout [NSRange], hasOpenComment: inout Bool,
         lineContexts: inout [(offset: Int, context: BlockContext)],
         lineRoles: inout [(offset: Int, role: BlockLineRole)],
-        definitions: inout [NotebookLinkOccurrence]
+        definitions: inout [NotebookLinkOccurrence],
+        codeSpans: inout [NSRange]
     ) -> [Bool] {
         var roles: [(offset: Int, role: BlockLineRole)] = []
         defer { lineRoles = roles }
@@ -1345,6 +1351,7 @@ public enum NotebookLinkParser {
         while true {
             blocked = blockLevel
             contextRanges.removeSubrange(contextCount...)
+            codeSpans = []
             hasOpenComment = false
             // A definition's title is text: `<!--` or a backtick there starts nothing.
             for definition in definitions { mark(definition.range) }
@@ -1368,7 +1375,9 @@ public enum NotebookLinkParser {
                 while cursor + run < units.count && units[cursor + run] == 96 { run += 1 }
                 var end = cursor + run
                 var found: Int?
+                var breaksLine = false
                 while end < units.count && !blocked[end] {
+                    if units[end] == 10 || units[end] == 13 { breaksLine = true }
                     // A code span cannot bridge separate paragraphs.
                     if units[end] == 10 {
                         var next = end + 1
@@ -1381,6 +1390,13 @@ public enum NotebookLinkParser {
                         if closingRun == run { found = end + run; break }
                         end += closingRun
                     } else { end += 1 }
+                }
+                // An open run reaches the line that ends it too: text typed
+                // on that blank line may close it.
+                let reach = found ?? min(end + 1, units.count)
+                if found == nil, end < units.count, units[end] == 10 || units[end] == 13 { breaksLine = true }
+                if breaksLine || reach == units.count {
+                    codeSpans.append(NSRange(location: cursor, length: reach - cursor))
                 }
                 if let found { mark(NSRange(location: cursor, length: found - cursor)); cursor = found }
                 else { cursor += run }
