@@ -255,11 +255,15 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
             state.reset()
             let previewPoint = target.rowID.flatMap { state.rowFrame(for: $0)?.center }
                 ?? point
+            // The list moves its rows while the preview lands. At full size
+            // the preview would fade out over whichever row now sits there,
+            // so it shrinks away into the target instead.
+            let previewTarget = UIDragPreviewTarget(
+                container: window, center: previewPoint,
+                transform: CGAffineTransform(scaleX: 0.01, y: 0.01)
+            )
             for item in coordinator.items {
-                coordinator.drop(
-                    item.dragItem,
-                    to: UIDragPreviewTarget(container: window, center: previewPoint)
-                )
+                coordinator.drop(item.dragItem, to: previewTarget)
             }
             // List can lift one native item per selected row. Each provider
             // must carry this gesture's token; the captured roots move once.
