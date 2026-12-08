@@ -6,6 +6,19 @@ public enum NotebookLinkKind: String, Sendable, Equatable {
     case wiki, markdown, url
 }
 
+/// Where a Markdown link writes its destination.
+public enum NotebookLinkForm: Sendable, Equatable {
+    /// In the link itself, as in `[text](destination)`, and for every wiki
+    /// link and address.
+    case inline
+    /// In a definition elsewhere in the note, as in `[text][label]`,
+    /// `[label][]` or `[label]`. `destinationRange` is the definition's.
+    case reference
+    /// `[label]: destination` gives a label its destination; `label` is
+    /// the label as written.
+    case definition
+}
+
 public struct NotebookLinkOccurrence: Sendable, Equatable {
     public let range: NSRange
     public let destinationRange: NSRange
@@ -15,10 +28,11 @@ public struct NotebookLinkOccurrence: Sendable, Equatable {
     public let isEmbed: Bool
     /// False for a paint-only Markdown link still being typed.
     public let isComplete: Bool
+    public let form: NotebookLinkForm
 
     public init(range: NSRange, destinationRange: NSRange, destination: String,
                 label: String?, kind: NotebookLinkKind, isEmbed: Bool,
-                isComplete: Bool = true) {
+                isComplete: Bool = true, form: NotebookLinkForm = .inline) {
         self.range = range
         self.destinationRange = destinationRange
         self.destination = destination
@@ -26,35 +40,96 @@ public struct NotebookLinkOccurrence: Sendable, Equatable {
         self.kind = kind
         self.isEmbed = isEmbed
         self.isComplete = isComplete
+        self.form = form
     }
+
+    /// The text that opens the link: all of it, or a definition's destination.
+    public var openingRange: NSRange { form == .definition ? destinationRange : range }
 }
 
 /// A local, rebuildable interpretation of literal Markdown, using UTF-16 ranges.
 /// Incomplete occurrences are opt-in for paint-only typing styles; consumers
 /// resolving, indexing, or rewriting links must use the complete default.
 public enum NotebookLinkParser {
+    /// `definitions` adds definitions from outside `text`, in its
+    /// coordinates, for references in `text`; the first one of a label wins.
     public static func parse(_ text: String, includingIncomplete: Bool = false,
                              allowFrontmatter: Bool = true,
                              context: BlockContext = BlockContext(),
-                             readsBlocks: Bool = true) -> [NotebookLinkOccurrence] {
+                             readsBlocks: Bool = true,
+                             definitions: [NotebookLinkOccurrence] = []) -> [NotebookLinkOccurrence] {
         parse(text, includingIncomplete: includingIncomplete,
-              blocked: excludedUnits(text, allowFrontmatter: allowFrontmatter, context: context,
-                                     readsBlocks: readsBlocks))
+              excluding: incrementalContext(in: text, allowFrontmatter: allowFrontmatter,
+                                            context: context, readsBlocks: readsBlocks),
+              definitions: definitions)
     }
 
-    /// Parses with the code and comment units of an ``incrementalContext(in:allowFrontmatter:context:)``
+    /// Parses with the code and comment units of an ``incrementalContext(in:allowFrontmatter:context:readsBlocks:)``
     /// for the same text, so the block pass runs once.
     public static func parse(_ text: String, includingIncomplete: Bool = false,
-                             excluding context: IncrementalContext) -> [NotebookLinkOccurrence] {
-        parse(text, includingIncomplete: includingIncomplete, blocked: context.blocked)
+                             excluding context: IncrementalContext,
+                             definitions: [NotebookLinkOccurrence] = []) -> [NotebookLinkOccurrence] {
+        parse(text, includingIncomplete: includingIncomplete, excluding: context,
+              labels: Labels(context.definitions + definitions))
+    }
+
+    /// Parses with `labels` built once for many texts, such as table cells.
+    /// They must include the definitions in `text` itself.
+    public static func parse(_ text: String, includingIncomplete: Bool = false,
+                             excluding context: IncrementalContext,
+                             labels: Labels) -> [NotebookLinkOccurrence] {
+        parse(text, includingIncomplete: includingIncomplete, blocked: context.blocked,
+              definitions: context.definitions, labels: labels.definitions)
+    }
+
+    /// The definition each normalized label stands for: the first one.
+    public struct Labels {
+        let definitions: [String: NotebookLinkOccurrence]
+
+        public init(_ definitions: [NotebookLinkOccurrence]) {
+            var labels: [String: NotebookLinkOccurrence] = [:]
+            for definition in definitions.sorted(by: { $0.range.location < $1.range.location }) {
+                if let label = definition.label {
+                    labels[normalizedLabel(label)] = labels[normalizedLabel(label)] ?? definition
+                }
+            }
+            self.definitions = labels
+        }
+    }
+
+    /// How CommonMark matches a reference to its definition: without case,
+    /// with runs of whitespace as one space.
+    public static func normalizedLabel(_ label: String) -> String {
+        label.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" })
+            .joined(separator: " ").folding(options: .caseInsensitive, locale: nil)
+    }
+
+    private static func isASCIIPunctuation(_ unit: UInt16) -> Bool {
+        (33...47).contains(unit) || (58...64).contains(unit)
+            || (91...96).contains(unit) || (123...126).contains(unit)
+    }
+
+    /// A link label: up to 999 characters, not blank, with no unescaped
+    /// brackets. `[^1]` is a footnote, not a label.
+    private static func isLabel(_ units: ArraySlice<UInt16>) -> Bool {
+        guard units.count <= 999, units.first != 94,
+              units.contains(where: { ![UInt16(32), 9, 10, 13].contains($0) }) else { return false }
+        var escaped = false
+        for unit in units {
+            if !escaped, unit == 91 || unit == 93 { return false }
+            escaped = !escaped && unit == 92
+        }
+        return true
     }
 
     private static func parse(_ text: String, includingIncomplete: Bool,
-                              blocked: [Bool]) -> [NotebookLinkOccurrence] {
+                              blocked: [Bool], definitions: [NotebookLinkOccurrence],
+                              labels: [String: NotebookLinkOccurrence]) -> [NotebookLinkOccurrence] {
         let source = text as NSString
         let units = Array(text.utf16)
         var result: [NotebookLinkOccurrence] = []
         var i = 0
+        var nextDefinition = 0
         // A link's label may hold images, as in `[![](tram.jpg)](https://…)`;
         // nothing else in it is a link. `end` is the label's closing bracket.
         var label: (end: Int, resume: Int)?
@@ -68,10 +143,102 @@ public enum NotebookLinkParser {
         func available(_ offset: Int) -> Bool {
             offset < units.count && !blocked[offset]
         }
+        /// The destination and end of `(destination "title")` after the
+        /// label's closing bracket, and whether its `)` is there yet.
+        func inline(after closing: Int) -> (destination: NSRange, upper: Int, complete: Bool)? {
+            guard available(closing + 1), units[closing + 1] == 40 else { return nil }
+            var cursor = closing + 2
+            while available(cursor), units[cursor] == 32 || units[cursor] == 9 { cursor += 1 }
+            let angled = available(cursor) && units[cursor] == 60
+            if angled { cursor += 1 }
+            let destinationStart = cursor
+            var parentheses = 0
+            while available(cursor), units[cursor] != 10 {
+                let unit = units[cursor]
+                if !escaped(cursor) {
+                    if angled && unit == 62 { break }
+                    if !angled {
+                        if unit == 40 { parentheses += 1 }
+                        if unit == 41 { if parentheses == 0 { break }; parentheses -= 1 }
+                        if parentheses == 0 && (unit == 32 || unit == 9) { break }
+                    }
+                }
+                cursor += 1
+            }
+            let destinationEnd = cursor
+            if angled {
+                guard available(cursor), units[cursor] == 62 else { return nil }
+                cursor += 1
+            }
+            let afterDestination = cursor
+            while available(cursor), units[cursor] == 32 || units[cursor] == 9 { cursor += 1 }
+            if available(cursor), [UInt16(34), 39, 40].contains(units[cursor]) {
+                // A title needs a space after an angle-bracket destination.
+                guard !angled || cursor > afterDestination else { return nil }
+                let quote = units[cursor] == 40 ? UInt16(41) : units[cursor]
+                cursor += 1
+                while available(cursor), units[cursor] != 10 {
+                    if units[cursor] == quote && !escaped(cursor) { break }
+                    cursor += 1
+                }
+                guard available(cursor), units[cursor] == quote else { return nil }
+                cursor += 1
+                while available(cursor), units[cursor] == 32 || units[cursor] == 9 { cursor += 1 }
+            }
+            let complete = available(cursor) && units[cursor] == 41
+            let atLineEnd = cursor == units.count || (cursor < units.count && units[cursor] == 10)
+            guard complete || (includingIncomplete && atLineEnd) else { return nil }
+            return (NSRange(location: destinationStart, length: destinationEnd - destinationStart),
+                    complete ? cursor + 1 : cursor, complete)
+        }
+        /// The definition and end of `[label]`, `[]` or nothing after the
+        /// text's closing bracket, as a full, collapsed or shortcut reference.
+        /// `[ ]` or `[x]` after a list marker, then a space: a task's box.
+        func isTaskBox(at opening: Int, closing: Int) -> Bool {
+            guard closing - opening == 2, [UInt16(32), 120, 88].contains(units[opening + 1]),
+                  closing + 1 == units.count || [UInt16(32), 9, 10, 13].contains(units[closing + 1])
+            else { return false }
+            var start = opening
+            while start > 0, units[start - 1] != 10, units[start - 1] != 13 { start -= 1 }
+            return source.substring(with: NSRange(location: start, length: opening - start))
+                .range(of: #"^(?:[ \t]*(?:>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+))*(?:[-+*]|\d{1,9}[.)])[ \t]+$"#,
+                       options: .regularExpression) != nil
+        }
+        func reference(at opening: Int, closing: Int) -> (definition: NotebookLinkOccurrence, upper: Int)? {
+            var key = opening + 1..<closing
+            var upper = closing + 1
+            if available(closing + 1), units[closing + 1] == 91 {
+                // A label is plain text: backticks in it start no code span.
+                // Like link text, it ends with its line.
+                var end = closing + 2
+                while end < units.count, units[end] != 93, units[end] != 91,
+                      units[end] != 10, units[end] != 13 {
+                    // A backslash escapes the next character, not a line break.
+                    let next = end + 1 < units.count ? units[end + 1] : 10
+                    end += units[end] == 92 && next != 10 && next != 13 ? 2 : 1
+                }
+                if end < units.count, !blocked[end], units[end] == 93 {
+                    if end > closing + 2 { key = closing + 2..<end }
+                    upper = end + 1
+                }
+            }
+            guard isLabel(units[key]), !isTaskBox(at: opening, closing: closing),
+                  let definition = labels[normalizedLabel(source.substring(
+                      with: NSRange(location: key.lowerBound, length: key.count)))]
+            else { return nil }
+            return (definition, upper)
+        }
         while i < units.count {
             if let current = label, i >= current.end {
                 i = current.resume
                 label = nil
+                continue
+            }
+            while nextDefinition < definitions.count,
+                  definitions[nextDefinition].range.location < i { nextDefinition += 1 }
+            if nextDefinition < definitions.count, definitions[nextDefinition].range.location == i {
+                result.append(definitions[nextDefinition])
+                i = NSMaxRange(definitions[nextDefinition].range)
                 continue
             }
             if available(i), !escaped(i), label == nil || units[i] == 60,
@@ -121,58 +288,34 @@ public enum NotebookLinkParser {
                 }
                 closing += 1
             }
-            guard depth == 0, available(closing + 1), units[closing + 1] == 40 else { i += 1; continue }
-            var cursor = closing + 2
-            while available(cursor), units[cursor] == 32 || units[cursor] == 9 { cursor += 1 }
-            let angled = available(cursor) && units[cursor] == 60
-            if angled { cursor += 1 }
-            let destinationStart = cursor
-            var parentheses = 0
-            while available(cursor), units[cursor] != 10 {
-                let unit = units[cursor]
-                if !escaped(cursor) {
-                    if angled && unit == 62 { break }
-                    if !angled {
-                        if unit == 40 { parentheses += 1 }
-                        if unit == 41 { if parentheses == 0 { break }; parentheses -= 1 }
-                        if parentheses == 0 && (unit == 32 || unit == 9) { break }
-                    }
-                }
-                cursor += 1
+            // An autolink that starts in the text and ends after it wins.
+            guard depth == 0, !(i + 1..<closing).contains(where: { offset in
+                units[offset] == 60 && available(offset) && !escaped(offset)
+                    && autolink(at: offset, in: source, units: units, available: available)
+                        .map { NSMaxRange($0.range) > closing + 1 } == true
+            }) else { i += 1; continue }
+            let text = source.substring(with: NSRange(location: i + 1, length: closing - i - 1))
+            let link: NotebookLinkOccurrence
+            if let (destinationRange, upper, complete) = inline(after: closing) {
+                link = .init(
+                    range: NSRange(location: start, length: upper - start),
+                    destinationRange: destinationRange,
+                    destination: source.substring(with: destinationRange),
+                    label: text, kind: .markdown, isEmbed: embed, isComplete: complete)
+            } else if !labels.isEmpty, let (definition, upper) = reference(at: i, closing: closing) {
+                link = .init(
+                    range: NSRange(location: start, length: upper - start),
+                    destinationRange: definition.destinationRange,
+                    destination: definition.destination,
+                    label: text, kind: .markdown, isEmbed: embed, form: .reference)
+            } else {
+                i += 1
+                continue
             }
-            let destinationEnd = cursor
-            if angled {
-                guard available(cursor), units[cursor] == 62 else { i += 1; continue }
-                cursor += 1
-            }
-            let afterDestination = cursor
-            while available(cursor), units[cursor] == 32 || units[cursor] == 9 { cursor += 1 }
-            if available(cursor), [UInt16(34), 39, 40].contains(units[cursor]) {
-                // A title needs a space after an angle-bracket destination.
-                guard !angled || cursor > afterDestination else { i += 1; continue }
-                let quote = units[cursor] == 40 ? UInt16(41) : units[cursor]
-                cursor += 1
-                while available(cursor), units[cursor] != 10 {
-                    if units[cursor] == quote && !escaped(cursor) { break }
-                    cursor += 1
-                }
-                guard available(cursor), units[cursor] == quote else { i += 1; continue }
-                cursor += 1
-                while available(cursor), units[cursor] == 32 || units[cursor] == 9 { cursor += 1 }
-            }
-            let complete = available(cursor) && units[cursor] == 41
-            let atLineEnd = cursor == units.count || (cursor < units.count && units[cursor] == 10)
-            guard complete || (includingIncomplete && atLineEnd) else { i += 1; continue }
-            let upper = complete ? cursor + 1 : cursor
+            let upper = NSMaxRange(link.range)
             guard fits(upper) else { i += 1; continue }
-            let destinationRange = NSRange(location: destinationStart, length: destinationEnd - destinationStart)
-            result.append(.init(
-                range: NSRange(location: start, length: upper - start),
-                destinationRange: destinationRange, destination: source.substring(with: destinationRange),
-                label: source.substring(with: NSRange(location: i + 1, length: closing - i - 1)),
-                kind: .markdown, isEmbed: embed, isComplete: complete
-            ))
-            if complete, !embed, label == nil {
+            result.append(link)
+            if link.isComplete, !embed, label == nil {
                 label = (closing, upper)
                 i += 1
             } else {
@@ -180,6 +323,92 @@ public enum NotebookLinkParser {
             }
         }
         return result
+    }
+
+    /// A `[label]: destination "title"` definition on one line, after the
+    /// line's container markers from `start`. Its range ends after the
+    /// title or destination; only spaces may follow on the line.
+    private static func definition(
+        in source: NSString, units: [UInt16], from start: Int, to end: Int
+    ) -> NotebookLinkOccurrence? {
+        func spaces(_ cursor: inout Int) {
+            while cursor < end, units[cursor] == 32 || units[cursor] == 9 { cursor += 1 }
+        }
+        var opening = start
+        // List markers and quote markers this line opens.
+        while true {
+            spaces(&opening)
+            guard opening < end else { return nil }
+            if units[opening] == 62 { opening += 1; continue }
+            var marker = opening
+            if [UInt16(45), 42, 43].contains(units[marker]) {
+                marker += 1
+            } else {
+                while marker < end, marker - opening < 9, (48...57).contains(units[marker]) { marker += 1 }
+                guard marker > opening, marker < end, units[marker] == 46 || units[marker] == 41 else { break }
+                marker += 1
+            }
+            guard marker < end, units[marker] == 32 || units[marker] == 9 else { break }
+            opening = marker
+        }
+        guard units[opening] == 91 else { return nil }
+        var closing = opening + 1
+        while closing < end, units[closing] != 93, units[closing] != 91 {
+            closing += units[closing] == 92 ? 2 : 1
+        }
+        guard closing + 1 < end, units[closing] == 93, units[closing + 1] == 58,
+              isLabel(units[opening + 1..<closing]) else { return nil }
+        var cursor = closing + 2
+        spaces(&cursor)
+        guard cursor < end else { return nil }
+        let destinationStart: Int
+        let destinationEnd: Int
+        if units[cursor] == 60 {
+            cursor += 1
+            destinationStart = cursor
+            while cursor < end, units[cursor] != 62, units[cursor] != 60 {
+                cursor += units[cursor] == 92 ? 2 : 1
+            }
+            guard cursor < end, units[cursor] == 62 else { return nil }
+            destinationEnd = cursor
+            cursor += 1
+        } else {
+            destinationStart = cursor
+            var parentheses = 0
+            while cursor < end, units[cursor] > 32, units[cursor] != 127 {
+                // A backslash escapes punctuation only, never a space.
+                if units[cursor] == 92, cursor + 1 < end, isASCIIPunctuation(units[cursor + 1]) {
+                    cursor += 2; continue
+                }
+                if units[cursor] == 40 { parentheses += 1 }
+                if units[cursor] == 41 { if parentheses == 0 { break }; parentheses -= 1 }
+                cursor += 1
+            }
+            cursor = min(cursor, end)
+            guard cursor > destinationStart, parentheses == 0 else { return nil }
+            destinationEnd = cursor
+        }
+        var upper = cursor
+        spaces(&cursor)
+        if cursor < end {
+            guard cursor > upper, [UInt16(34), 39, 40].contains(units[cursor]) else { return nil }
+            let quote = units[cursor] == 40 ? UInt16(41) : units[cursor]
+            cursor += 1
+            while cursor < end, units[cursor] != quote {
+                if quote == 41, units[cursor] == 40 { return nil }
+                cursor += units[cursor] == 92 ? 2 : 1
+            }
+            guard cursor < end else { return nil }
+            cursor += 1
+            upper = cursor
+            spaces(&cursor)
+            guard cursor >= end else { return nil }
+        }
+        let destination = NSRange(location: destinationStart, length: destinationEnd - destinationStart)
+        return .init(range: NSRange(location: opening, length: upper - opening),
+                     destinationRange: destination, destination: source.substring(with: destination),
+                     label: source.substring(with: NSRange(location: opening + 1, length: closing - opening - 1)),
+                     kind: .markdown, isEmbed: false, form: .definition)
     }
 
     /// A CommonMark `<scheme:...>` or `<name@example.com>` autolink, or a
@@ -426,18 +655,31 @@ public enum NotebookLinkParser {
 
     private static func headingEntries(in text: String) -> [(title: String, level: Int, range: NSRange)] {
         let source = text as NSString
-        let blocked = excludedUnits(text)
+        let context = incrementalContext(in: text)
+        let blocked = context.blocked
+        /// A title reads its references with the note's definitions.
+        func referencesAsText(_ title: String) -> String {
+            context.definitions.isEmpty ? title : plainLinks(title, definitions: context.definitions)
+        }
         var lines: [(String, NSRange)] = []
         source.enumerateSubstrings(in: NSRange(location: 0, length: source.length), options: .byLines) { line, range, _, _ in
             lines.append((line ?? "", range))
         }
+        // A definition leaves no paragraph text for an underline, as in
+        // the editor.
+        let definitionLines = Set(context.definitions.map {
+            source.lineRange(for: NSRange(location: $0.range.location, length: 0)).location
+        })
         func isExcluded(_ index: Int) -> Bool {
             let location = lines[index].1.location
             return location < blocked.count && blocked[location]
         }
+        func endsParagraph(_ index: Int) -> Bool {
+            isExcluded(index) || definitionLines.contains(lines[index].1.location)
+        }
         let setext = Dictionary(
             MarkdownSetextHeadings.find(in: source, lines: lines.map(\.1),
-                                        isExcluded: isExcluded)
+                                        isExcluded: endsParagraph)
                 .map { ($0.paragraph.lowerBound, $0) },
             uniquingKeysWith: { first, _ in first }
         )
@@ -450,7 +692,7 @@ public enum NotebookLinkParser {
                 let title = paragraph.map { $0.0.trimmingCharacters(in: .whitespaces) }
                     .joined(separator: " ")
                 let end = NSMaxRange(paragraph.last!.1)
-                result.append((title, heading.level,
+                result.append((referencesAsText(title), heading.level,
                                NSRange(location: range.location, length: end - range.location)))
                 continue
             }
@@ -461,7 +703,7 @@ public enum NotebookLinkParser {
                   trimmed.dropFirst(prefix.count).first?.isWhitespace == true else { continue }
             let title = trimmed.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
                 .replacingOccurrences(of: #"\s+#+\s*$"#, with: "", options: .regularExpression)
-            result.append((title, prefix.count, range))
+            result.append((referencesAsText(title), prefix.count, range))
         }
         return result
     }
@@ -476,14 +718,19 @@ public enum NotebookLinkParser {
 
     /// Links as their labels. An image in a link's label sits inside the
     /// link, so only the outer link is replaced, by its own plain label.
-    private static func plainLinks(_ text: String) -> String {
+    private static func plainLinks(_ text: String,
+                                   definitions: [NotebookLinkOccurrence] = []) -> String {
         let source = NSMutableString(string: text)
         var outer: [NotebookLinkOccurrence] = []
-        for link in parse(text) where outer.last.map({ NSMaxRange(link.range) > NSMaxRange($0.range) }) ?? true {
+        // Its text is inline content: `[API]: Overview` is not a definition.
+        for link in parse(text, allowFrontmatter: false, readsBlocks: false,
+                          definitions: definitions) where outer.last.map({ NSMaxRange(link.range) > NSMaxRange($0.range) }) ?? true {
             outer.append(link)
         }
         for link in outer.reversed() {
-            let label = link.label.map { link.kind == .markdown ? plainLinks($0) : $0 }
+            let label = link.label.map {
+                link.kind == .markdown ? plainLinks($0, definitions: definitions) : $0
+            }
             source.replaceCharacters(in: link.range, with: label ?? link.destination)
         }
         return source as String
@@ -501,13 +748,15 @@ public enum NotebookLinkParser {
     /// never restart inside frontmatter or a multiline HTML comment. A
     /// substring that starts at a line resumes from that line's context.
     public static func incrementalContext(
-        in text: String, allowFrontmatter: Bool = true, context: BlockContext = BlockContext()
+        in text: String, allowFrontmatter: Bool = true, context: BlockContext = BlockContext(),
+        readsBlocks: Bool = true
     ) -> IncrementalContext {
         var result = IncrementalContext()
         result.blocked = excludedUnits(
-            text, allowFrontmatter: allowFrontmatter, context: context,
+            text, allowFrontmatter: allowFrontmatter, context: context, readsBlocks: readsBlocks,
             contextRanges: &result.ranges, hasOpenComment: &result.hasOpenComment,
-            lineContexts: &result.lineContexts, lineRoles: &result.lineRoles
+            lineContexts: &result.lineContexts, lineRoles: &result.lineRoles,
+            definitions: &result.definitions
         )
         return result
     }
@@ -517,6 +766,8 @@ public enum NotebookLinkParser {
         public internal(set) var hasOpenComment = false
         public internal(set) var lineContexts: [(offset: Int, context: BlockContext)] = []
         public internal(set) var lineRoles: [(offset: Int, role: BlockLineRole)] = []
+        /// The link reference definitions, in order.
+        public internal(set) var definitions: [NotebookLinkOccurrence] = []
         /// UTF-16 units that hold no links: code, comments, frontmatter.
         var blocked: [Bool] = []
     }
@@ -993,9 +1244,11 @@ public enum NotebookLinkParser {
         var open = false
         var lines: [(offset: Int, context: BlockContext)] = []
         var roles: [(offset: Int, role: BlockLineRole)] = []
+        var definitions: [NotebookLinkOccurrence] = []
         return excludedUnits(text, allowFrontmatter: allowFrontmatter, context: context,
                              readsBlocks: readsBlocks, contextRanges: &ranges,
-                             hasOpenComment: &open, lineContexts: &lines, lineRoles: &roles)
+                             hasOpenComment: &open, lineContexts: &lines, lineRoles: &roles,
+                             definitions: &definitions)
     }
 
     /// Calls `body` with each line and its range including the line break.
@@ -1021,7 +1274,8 @@ public enum NotebookLinkParser {
         _ text: String, allowFrontmatter: Bool, context: BlockContext, readsBlocks: Bool = true,
         contextRanges: inout [NSRange], hasOpenComment: inout Bool,
         lineContexts: inout [(offset: Int, context: BlockContext)],
-        lineRoles: inout [(offset: Int, role: BlockLineRole)]
+        lineRoles: inout [(offset: Int, role: BlockLineRole)],
+        definitions: inout [NotebookLinkOccurrence]
     ) -> [Bool] {
         var roles: [(offset: Int, role: BlockLineRole)] = []
         defer { lineRoles = roles }
@@ -1063,6 +1317,15 @@ public enum NotebookLinkParser {
             let role = state.read(value, trimmed: trimmed)
             roles.append((enclosing.location, role))
             if role.isCode { mark(enclosing) }
+            // A definition starts a paragraph and ends it: the next line
+            // can be another definition but not an underline.
+            if state.paragraph, !role.isCode, !role.continuesParagraph, !role.isLazy,
+               let definition = definition(
+                   in: source, units: units, from: enclosing.location + role.contentOffset,
+                   to: enclosing.location + (value as NSString).length) {
+                definitions.append(definition)
+                state.paragraph = false
+            }
         }
         lines.append((source.length, state))
         lineContexts = lines
@@ -1077,40 +1340,59 @@ public enum NotebookLinkParser {
             while previous >= 0 && units[previous] == 92 { count += 1; previous -= 1 }
             return count % 2 == 1
         }
-        var cursor = 0
-        while cursor < units.count {
-            guard !blocked[cursor], !escaped(cursor) else { cursor += 1; continue }
-            if cursor + 3 < units.count, units[cursor] == 60,
-               units[cursor + 1] == 33, units[cursor + 2] == 45, units[cursor + 3] == 45 {
-                let end = source.range(of: "-->", range: NSRange(location: cursor + 4, length: source.length - cursor - 4))
-                let upper = end.location == NSNotFound ? source.length : NSMaxRange(end)
-                let range = NSRange(location: cursor, length: upper - cursor)
-                contextRanges.append(range)
-                hasOpenComment = end.location == NSNotFound
-                mark(range); cursor = upper
-                continue
-            }
-            guard units[cursor] == 96 else { cursor += 1; continue }
-            var run = 1
-            while cursor + run < units.count && units[cursor + run] == 96 { run += 1 }
-            var end = cursor + run
-            var found: Int?
-            while end < units.count && !blocked[end] {
-                // A code span cannot bridge separate paragraphs.
-                if units[end] == 10 {
-                    var next = end + 1
-                    while next < units.count && [UInt16(32), 9, 13].contains(units[next]) { next += 1 }
-                    if next < units.count && units[next] == 10 { break }
+        let blockLevel = blocked
+        let contextCount = contextRanges.count
+        while true {
+            blocked = blockLevel
+            contextRanges.removeSubrange(contextCount...)
+            hasOpenComment = false
+            // A definition's title is text: `<!--` or a backtick there starts nothing.
+            for definition in definitions { mark(definition.range) }
+            var cursor = 0
+            var comments: [NSRange] = []
+            while cursor < units.count {
+                guard !blocked[cursor], !escaped(cursor) else { cursor += 1; continue }
+                if cursor + 3 < units.count, units[cursor] == 60,
+                   units[cursor + 1] == 33, units[cursor + 2] == 45, units[cursor + 3] == 45 {
+                    let end = source.range(of: "-->", range: NSRange(location: cursor + 4, length: source.length - cursor - 4))
+                    let upper = end.location == NSNotFound ? source.length : NSMaxRange(end)
+                    let range = NSRange(location: cursor, length: upper - cursor)
+                    contextRanges.append(range)
+                    comments.append(range)
+                    hasOpenComment = end.location == NSNotFound
+                    mark(range); cursor = upper
+                    continue
                 }
-                if units[end] == 96 {
-                    var closingRun = 1
-                    while end + closingRun < units.count && units[end + closingRun] == 96 { closingRun += 1 }
-                    if closingRun == run { found = end + run; break }
-                    end += closingRun
-                } else { end += 1 }
+                guard units[cursor] == 96 else { cursor += 1; continue }
+                var run = 1
+                while cursor + run < units.count && units[cursor + run] == 96 { run += 1 }
+                var end = cursor + run
+                var found: Int?
+                while end < units.count && !blocked[end] {
+                    // A code span cannot bridge separate paragraphs.
+                    if units[end] == 10 {
+                        var next = end + 1
+                        while next < units.count && [UInt16(32), 9, 13].contains(units[next]) { next += 1 }
+                        if next < units.count && units[next] == 10 { break }
+                    }
+                    if units[end] == 96 {
+                        var closingRun = 1
+                        while end + closingRun < units.count && units[end + closingRun] == 96 { closingRun += 1 }
+                        if closingRun == run { found = end + run; break }
+                        end += closingRun
+                    } else { end += 1 }
+                }
+                if let found { mark(NSRange(location: cursor, length: found - cursor)); cursor = found }
+                else { cursor += run }
             }
-            if let found { mark(NSRange(location: cursor, length: found - cursor)); cursor = found }
-            else { cursor += run }
+            // A comment that runs across lines hides the definitions in it.
+            // Their titles are then no longer text, so scan again without them.
+            let count = definitions.count
+            definitions.removeAll { definition in
+                comments.contains { $0.location < definition.range.location
+                    && definition.range.location < NSMaxRange($0) }
+            }
+            if definitions.count == count { break }
         }
         return blocked
     }
@@ -1633,7 +1915,8 @@ public struct NotebookLinkIndex: Sendable {
         let lookup = NotebookLinkResolver.Lookup(notes: notes)
         for sourceID in texts.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
             guard let text = texts[sourceID] else { continue }
-            for occurrence in NotebookLinkParser.parse(text) {
+            // A definition links through its references, if any.
+            for occurrence in NotebookLinkParser.parse(text) where occurrence.form != .definition {
                 guard case .resolved(let destinationID, _) = lookup.resolve(occurrence, sourceID: sourceID), destinationID != sourceID else { continue }
                 let source = text as NSString
                 let lineRange = source.lineRange(for: occurrence.range)
