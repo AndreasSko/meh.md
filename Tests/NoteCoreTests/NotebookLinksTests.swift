@@ -82,6 +82,47 @@ final class NotebookLinksTests: XCTestCase {
         XCTAssertEqual(NotebookLinkParser.parse(unclosed).map(\.destination), ["Map.md"])
     }
 
+    func testBlockQuotesHoldTheirCode() {
+        for (text, expected) in [
+            // Code inside a quote counts from after the `>`.
+            ("> ```\n> [Literal](X.md)\n> ```\n> [Quoted](A.md)\n", ["A.md"]),
+            (">     [Literal](X.md)\n", []),
+            ("> - item\n>   ~~~\n>   [Literal](X.md)\n", []),
+            // A fence ends with its quote; the text after it is prose.
+            ("> ```\n[Read](Map.md)\n", ["Map.md"]),
+            ("> ```\n> code\n\n    [Literal](X.md)\n[Read](Map.md)\n", ["Map.md"]),
+            // A lazy line continues the quote's paragraph, so it is not code.
+            ("> text\n    [Read](Map.md)\n", ["Map.md"]),
+            ("- text\n    [Read](Map.md)\n", ["Map.md"]),
+            // A quote can interrupt a paragraph and start code after it.
+            ("Intro\n>     [Literal](X.md)\n", []),
+            // A backtick fence's info string can't hold backticks.
+            ("``` `js`\n[Read](Map.md)\n", ["Map.md"]),
+            // A list item can open a quote that holds code.
+            ("- > ```\n  > [Literal](X.md)\n  > ```\n- [Read](Map.md)\n", ["Map.md"]),
+            ("- >     [Literal](X.md)\n", []),
+            ("- > ```\n[Read](Map.md)\n", ["Map.md"]),
+            // A comment ends with its quote, so a fence after it holds code.
+            ("> <!--\n~~~\n--> [Code](a.md)\n~~~\n", []),
+            // A tab after `>` keeps its extra columns as indentation.
+            (">\t  ~~~\n> [Live](a.md)\n", ["a.md"]),
+            // A list item's indent counts from its quote's content.
+            (" > - item\n >   ~~~\n>   [Literal](X.md)\n >   ~~~\n", []),
+            // A fence closer may sit up to three columns past its `>`.
+            (">~~~\n>    ~~~\n> [Live](a.md)\n", ["a.md"]),
+            // A blank line that ends an empty child keeps its parent open.
+            ("- > -\n\n  ~~~\n[Live](a.md)\n", ["a.md"]),
+            ("- > -\n\n\n  ~~~\n[Live](a.md)\n", ["a.md"]),
+            // A quote's content starts one column past `>`, not at the item.
+            ("- >   - item\n  >     ~~~\n  >   [Live](a.md)\n", ["a.md"]),
+            // Without its `>`, an item starts a list, even one that can't
+            // interrupt a paragraph.
+            ("> text\n2. item\n   ~~~\n[Live](a.md)\n~~~\n", ["a.md"]),
+        ] {
+            XCTAssertEqual(NotebookLinkParser.parse(text).map(\.destination), expected, text)
+        }
+    }
+
     func testCodeCanStartOnTheListMarkerLine() {
         for text in [
             "-     code\n      [Literal](X.md)\n",

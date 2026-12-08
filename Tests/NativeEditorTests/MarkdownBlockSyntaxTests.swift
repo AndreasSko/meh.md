@@ -93,6 +93,100 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
         XCTAssertEqual(hidden(in: text, selection: NSRange(location: 1, length: 0)), ["<", ">"])
     }
 
+    func testCodeInsideQuotesAndListsStaysLiteral() {
+        func code(in text: String) -> [String] {
+            let source = text as NSString
+            return MarkdownSyntax.parse(text).spans.filter { $0.role == .code }
+                .map { source.substring(with: $0.range) }
+        }
+        func hasEmphasis(_ text: String) -> Bool {
+            MarkdownSyntax.parse(text).spans.contains { $0.role == .emphasis }
+        }
+        // In a quote, each line's code starts after its `>`, and the
+        // lines keep their quote styling.
+        let quoted = "> Before\n> ```\n> let *x* = 1\n> ```\n> After *y*"
+        XCTAssertEqual(code(in: quoted), ["```", "let *x* = 1", "```"])
+        let result = MarkdownSyntax.parse(quoted)
+        XCTAssertEqual(result.paragraphRuns.filter { $0.kind == .blockquote }.count, 5)
+        XCTAssertFalse(result.paragraphRuns.contains { $0.kind == .codeBlock })
+        XCTAssertEqual(result.spans.filter { $0.role == .emphasis }.count, 1)
+
+        // Deeper list items keep whole-line code blocks.
+        let nested = "- a\n  - b\n    ```\n    *x*\n    ```\n"
+        XCTAssertEqual(code(in: nested), ["    ```\n    *x*\n    ```"])
+        XCTAssertFalse(hasEmphasis(nested))
+        // A fence ends with its list item or quote.
+        XCTAssertTrue(hasEmphasis("- a\n  ```\n  code\n- *b*"))
+        XCTAssertTrue(hasEmphasis("> ```\n> code\n\n*b*"))
+        // A backtick fence's info string can't hold backticks.
+        XCTAssertTrue(hasEmphasis("``` `js`\n*b*"))
+    }
+
+    func testQuotesInListItemsHoldTheirCode() {
+        let text = "- > ```\n  > *code*\n  > ```\n- *b*"
+        let source = text as NSString
+        let result = MarkdownSyntax.parse(text)
+        let code = result.spans.filter { $0.role == .code }.map { source.substring(with: $0.range) }
+        XCTAssertEqual(code, ["```", "*code*", "```"])
+        XCTAssertEqual(result.spans.filter { $0.role == .emphasis }
+            .map { source.substring(with: $0.range) }, ["*b*"])
+        // A task inside quoted code stays literal text.
+        XCTAssertFalse(MarkdownSyntax.parse("> ~~~\n> - [ ] literal\n> ~~~\n").spans.contains {
+            if case .taskMarker = $0.role { return true } else { return false }
+        })
+        // A heading inside quoted code stays literal text.
+        XCTAssertFalse(MarkdownSyntax.parse("> ~~~\n> # heading\n> ~~~").spans.contains {
+            if case .heading = $0.role { return true } else { return false }
+        })
+        // A new quote or a blank quote line ends emphasis; one quote doesn't.
+        for (text, matches) in [("- > *a\n> b*", false), ("> *a\n>\n> b*", false),
+                                ("> *a\n> b*", true)] {
+            XCTAssertEqual(MarkdownSyntax.parse(text).spans.contains { $0.role == .emphasis },
+                           matches, text)
+        }
+        // Emphasis can't run from a list quote into the item after it.
+        XCTAssertFalse(MarkdownSyntax.parse("- > *a\n- b*").spans.contains { $0.role == .emphasis })
+    }
+
+    func testLazyLinesStayInTheirQuote() {
+        let text = "> Quoted *a\ncontinued* here\n\nAfter"
+        let source = text as NSString
+        let result = MarkdownSyntax.parse(text)
+        let quoteLines = result.paragraphRuns.filter { $0.kind == .blockquote }
+            .map { source.substring(with: $0.range) }
+        XCTAssertEqual(quoteLines, ["> Quoted *a\n", "continued* here\n"])
+        let lazy = source.range(of: "continued").location
+        let lazyRun = result.paragraphRuns.first { $0.range.location == lazy }
+        XCTAssertEqual(lazyRun?.isLazyQuote, true)
+        XCTAssertEqual(lazyRun.map { source.substring(with: $0.contentPrefixRange) }, "> ")
+        // A quote in a list item lends its whole prefix.
+        let nested = "- > Quoted\nmore" as NSString
+        let nestedRun = MarkdownSyntax.parse(nested as String).paragraphRuns.last
+        XCTAssertEqual(nestedRun?.isLazyQuote, true)
+        XCTAssertEqual(nestedRun.map { nested.substring(with: $0.contentPrefixRange) }, "- > ")
+        // A lazy line with only the outer `>` keeps the inner alignment.
+        let inner = "> > a\n> b\nc" as NSString
+        XCTAssertEqual(MarkdownSyntax.parse(inner as String).paragraphRuns.dropFirst()
+            .map { inner.substring(with: $0.contentPrefixRange) }, ["> > ", "> > "])
+        // Pipe lines that continue a quote stay in it; later ones are a table.
+        let piped = "> quoted\nA | B\n--- | ---\n\nC | D\n--- | ---"
+        let pipedResult = MarkdownSyntax.parse(piped)
+        XCTAssertEqual(pipedResult.paragraphRuns.filter { $0.kind == .blockquote }.count, 3)
+        XCTAssertEqual(pipedResult.tables.map { (piped as NSString).substring(with: $0.range) },
+                       ["C | D\n--- | ---"])
+        // U+2028 stays inside a line, so it can't close a fence.
+        let separated = "~~~\nb\u{2028}~~~\n*x*\n~~~\nTail"
+        XCTAssertEqual(MarkdownSyntax.parse(separated).spans.filter { $0.role == .emphasis }, [])
+        XCTAssertEqual(result.spans.filter { $0.role == .emphasis }
+            .map { source.substring(with: $0.range) }, ["*a\ncontinued*"])
+        // Text that starts or ends a quote is a separate paragraph.
+        for text in ["A *word\n> continues*", "> A *word\n\ncontinues*",
+                     "> A *word\n- continues*"] {
+            XCTAssertFalse(MarkdownSyntax.parse(text).spans.contains { $0.role == .emphasis },
+                           text)
+        }
+    }
+
     func testIncrementalEditsMatchFullParse() {
         let edits: [(String, String, String)] = [
             ("Intro\n\nTitle\nTail", "Tail", "==="),
@@ -108,6 +202,16 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
             ("Intro\n\n- a\n- b\n---\n\nTail", "- b", "- bb"),
             ("---\ntitle: x\n--\nBody\n---\n", "--\nBody", "---\nBody"),
             ("Text\n\\* one\nTail", "\\* one", "\\* two \\_"),
+            ("> a\nlazy *b*\n\nTail", "> a", "a"),
+            ("a\nlazy *b*\n\nTail", "a\n", "> a\n"),
+            ("> ```\n> *code*\n> ```\nTail *x*", "> ```\n> *code*", "> ```\n*code*"),
+            ("> ```\n> *code*\n\nTail *x*", "\n\nTail", "\n> Tail"),
+            ("- a\n  ```\n  code\n- *b*", "- *b*", "  *b*"),
+            ("> a\nlazy\nmore *b*\n\nTail", "> a", ">> a"),
+            ("- > a\nlazy *b*\n\nTail", "- > a", "- a"),
+            ("- > ```\n  > *c*\n  > ```\nTail *x*", "- > ```", "- ```"),
+            ("- a\nTail *x*", "- a", "- > ```"),
+            ("`open\ntail\n`end\n[Live](a.md)`", "tail", "> ~~~"),
         ]
         for (previous, target, replacement) in edits {
             let edit = (previous as NSString).range(of: target)

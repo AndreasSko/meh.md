@@ -37,10 +37,22 @@ public enum NotebookLinkParser {
                              allowFrontmatter: Bool = true,
                              context: BlockContext = BlockContext(),
                              readsBlocks: Bool = true) -> [NotebookLinkOccurrence] {
+        parse(text, includingIncomplete: includingIncomplete,
+              blocked: excludedUnits(text, allowFrontmatter: allowFrontmatter, context: context,
+                                     readsBlocks: readsBlocks))
+    }
+
+    /// Parses with the code and comment units of an ``incrementalContext(in:allowFrontmatter:context:)``
+    /// for the same text, so the block pass runs once.
+    public static func parse(_ text: String, includingIncomplete: Bool = false,
+                             excluding context: IncrementalContext) -> [NotebookLinkOccurrence] {
+        parse(text, includingIncomplete: includingIncomplete, blocked: context.blocked)
+    }
+
+    private static func parse(_ text: String, includingIncomplete: Bool,
+                              blocked: [Bool]) -> [NotebookLinkOccurrence] {
         let source = text as NSString
         let units = Array(text.utf16)
-        let blocked = excludedUnits(text, allowFrontmatter: allowFrontmatter, context: context,
-                                    readsBlocks: readsBlocks)
         var result: [NotebookLinkOccurrence] = []
         var i = 0
         // A link's label may hold images, as in `[![](tram.jpg)](https://…)`;
@@ -490,92 +502,197 @@ public enum NotebookLinkParser {
     /// substring that starts at a line resumes from that line's context.
     public static func incrementalContext(
         in text: String, allowFrontmatter: Bool = true, context: BlockContext = BlockContext()
-    ) -> (ranges: [NSRange], hasOpenComment: Bool, lineContexts: [(offset: Int, context: BlockContext)]) {
-        var ranges: [NSRange] = []
-        var open = false
-        var lines: [(offset: Int, context: BlockContext)] = []
-        _ = excludedUnits(text, allowFrontmatter: allowFrontmatter, context: context,
-                          contextRanges: &ranges, hasOpenComment: &open, lineContexts: &lines)
-        return (ranges, open, lines)
+    ) -> IncrementalContext {
+        var result = IncrementalContext()
+        result.blocked = excludedUnits(
+            text, allowFrontmatter: allowFrontmatter, context: context,
+            contextRanges: &result.ranges, hasOpenComment: &result.hasOpenComment,
+            lineContexts: &result.lineContexts, lineRoles: &result.lineRoles
+        )
+        return result
+    }
+
+    public struct IncrementalContext {
+        public internal(set) var ranges: [NSRange] = []
+        public internal(set) var hasOpenComment = false
+        public internal(set) var lineContexts: [(offset: Int, context: BlockContext)] = []
+        public internal(set) var lineRoles: [(offset: Int, role: BlockLineRole)] = []
+        /// UTF-16 units that hold no links: code, comments, frontmatter.
+        var blocked: [Bool] = []
     }
 
     /// The open blocks at a line start that decide whether an indented
-    /// line is code: list items, a paragraph, or a fence.
+    /// line is code: block quotes, list items, a paragraph, or a fence.
     public struct BlockContext: Equatable, Sendable {
         struct Fence: Equatable, Sendable {
             let marker: Character
             let run: Int
-            let base: Int
+            /// The containers that hold the fence; it ends with any of them.
+            let depth: Int
+        }
+
+        enum Container: Equatable, Sendable {
+            case quote
+            /// A list item and how far its content starts past the
+            /// enclosing container's content.
+            case item(Int)
         }
 
         var fence: Fence?
         var paragraph = false
-        /// Content columns of the open list items, innermost last.
-        var items: [Int] = []
+        /// The open block quotes and list items, outermost first.
+        private(set) var containers: [Container] = []
+        /// The quotes in `containers`, kept so deep nesting stays linear.
+        private(set) var quoteDepth = 0
         /// The innermost item has no content yet, so a blank line ends it.
         var emptyItem = false
-        /// Inside an HTML comment that started a line.
-        var comment = false
+        /// The containers that hold an open HTML comment; it ends with any
+        /// of them.
+        var comment: Int?
 
         public init() {}
+
+        public var isInFence: Bool { fence != nil }
+        /// The next line can continue a quoted paragraph, lazily or not.
+        public var isInQuoteParagraph: Bool { paragraph && quoteDepth > 0 }
+
+        private mutating func push(_ container: Container) {
+            containers.append(container)
+            if container == .quote { quoteDepth += 1 }
+        }
+
+        private mutating func close(from index: Int) {
+            for container in containers[index...] where container == .quote { quoteDepth -= 1 }
+            containers.removeSubrange(index...)
+        }
 
         /// Whether `line`, without its line break, and the text after it
         /// read the same after this context as after `other`. A blank line
         /// ends any paragraph, so then only the open blocks matter.
         public func resumes(like other: BlockContext, before line: String) -> Bool {
             self == other || paragraph != other.paragraph && emptyItem == other.emptyItem
-                && fence == other.fence && items == other.items
+                && fence == other.fence && comment == other.comment
+                && containers == other.containers
                 && line.trimmingCharacters(in: .whitespaces).isEmpty
         }
 
-        /// Moves past `line` and returns whether it is code.
-        mutating func read(_ line: BlockLine) -> Bool {
+        /// Moves past `value`, one line without its line break, and returns
+        /// how it reads. Containers match in order, as in CommonMark: a quote
+        /// needs its `>`, a list item enough indentation. A line that only
+        /// continues an open paragraph keeps the containers it misses.
+        /// `trimmed` is `value` without surrounding whitespace.
+        mutating func read(_ value: String, trimmed: String) -> BlockLineRole {
+            var role = BlockLineRole()
+            var prefix = Prefix(value, trimmed: trimmed)
+            var matched = 0
+            var base = 0
+            matching: for container in containers {
+                switch container {
+                case .quote:
+                    guard prefix.consumeQuoteMarker(base: base) else { break matching }
+                    base = prefix.column
+                    role.quotes += 1
+                case .item(let width):
+                    guard prefix.isBlank || prefix.indentation - base >= width else { break matching }
+                    base += width
+                }
+                matched += 1
+            }
+            role.contentOffset = prefix.offset
+
             if let open = fence {
-                // A fence also ends with the list item that holds it.
-                if line.marker == nil || line.indentation >= open.base {
-                    if line.indentation - open.base <= 3, line.marker == open.marker,
-                       line.run >= open.run, line.isBareRun { fence = nil }
-                    return true
+                if matched >= open.depth {
+                    let line = prefix.line
+                    if line.indentation - base <= 3, line.marker == open.marker,
+                       line.run >= open.run, line.isBareRun {
+                        fence = nil
+                        role.kind = .closingFence
+                    } else {
+                        role.kind = .fencedCode
+                    }
+                    return role
                 }
                 fence = nil
             }
-            if comment {
-                if line.trimmed.contains("-->") { comment = false }
-                return false
+            if let depth = comment {
+                if matched >= depth {
+                    if prefix.rest.contains("-->") { comment = nil }
+                    return role
+                }
+                comment = nil
             }
-            guard let marker = line.marker else {
+            let all = containers.count
+            var line = prefix.line
+            guard line.marker != nil else {
+                role.isBlank = true
+                close(from: matched)
                 paragraph = false
-                if emptyItem { items.removeLast(); emptyItem = false }
-                return false
+                // The empty item may already be gone with its containers.
+                if emptyItem, matched == all, case .item = containers.last {
+                    close(from: containers.count - 1)
+                }
+                emptyItem = false
+                return role
             }
             emptyItem = false
             var block = line.block
-            // A plain line right after paragraph text continues it, even
-            // when it is less indented than the list item it belongs to.
-            let open = items.count
-            var remaining = items
-            while let last = remaining.last, last > line.indentation { remaining.removeLast() }
+            var startsQuote = prefix.startsQuote(base: base)
             // A marker too indented to start a block continues the paragraph.
-            if paragraph, block != nil, line.indentation - (remaining.last ?? 0) > 3 { block = nil }
-            if block != nil || !paragraph { items = remaining }
-            let base = items.last ?? 0
-            if paragraph, items.count == open {
+            if paragraph, block != nil || startsQuote, line.indentation - base > 3 {
+                block = nil
+                startsQuote = false
+            }
+            if paragraph, matched == all {
                 if case .listItem(_, false, _) = block { block = nil }
                 // An underline ends the paragraph as a heading.
-                if (marker == "=" || marker == "-"), line.isBareRun,
+                if (line.marker == "=" || line.marker == "-"), line.isBareRun,
                    (0...3).contains(line.indentation - base) {
                     paragraph = false
-                    return false
+                    return role
                 }
             }
-            // Indented code needs four columns past the enclosing list
-            // item's content and cannot interrupt a paragraph.
-            if !paragraph, line.indentation - base >= 4 { return true }
-            guard line.indentation - base <= 3 else { paragraph = true; return false }
-            return enter(block, at: line.indentation, base: base)
+            // A plain line right after paragraph text continues it, even
+            // without the markers or indentation of its containers.
+            if paragraph, matched < all, block == nil, !startsQuote {
+                role.isLazy = true
+                role.quotes = quoteDepth
+                return role
+            }
+            if matched < all {
+                close(from: matched)
+                paragraph = false
+            }
+            if startsQuote {
+                paragraph = false
+                while prefix.consumeQuoteMarker(base: base) {
+                    push(.quote)
+                    role.opensQuote = true
+                    role.quotes += 1
+                    base = prefix.column
+                }
+                role.contentOffset = prefix.offset
+                line = prefix.line
+                guard line.marker != nil else { return role }
+                block = line.block
+            }
+            // Indented code needs four columns past the enclosing container's
+            // content and cannot interrupt a paragraph.
+            if !paragraph, line.indentation - base >= 4 {
+                role.kind = .indentedCode
+                return role
+            }
+            guard line.indentation - base <= 3 else { paragraph = true; return role }
+            let depth = quoteDepth
+            role.kind = enter(block, at: line.indentation, base: base)
+            // A list item can open a quote, as in `- > text`.
+            if quoteDepth > depth { role.opensQuote = true }
+            role.quotes = quoteDepth
+            return role
         }
 
-        private mutating func enter(_ block: BlockStart?, at column: Int, base: Int) -> Bool {
+        private mutating func enter(
+            _ block: BlockStart?, at column: Int, base: Int
+        ) -> BlockLineRole.Kind {
             switch block {
             case nil:
                 paragraph = true
@@ -586,19 +703,137 @@ public enum NotebookLinkParser {
                 paragraph = false
             case .htmlComment(let isClosed):
                 paragraph = false
-                comment = !isClosed
+                comment = isClosed ? nil : containers.count
             case .indentedCode:
                 paragraph = false
-                return true
+                return .indentedCode
             case .fence(let marker, let run):
-                fence = Fence(marker: marker, run: run, base: base)
+                fence = Fence(marker: marker, run: run, depth: containers.count)
                 paragraph = false
-                return true
+                return .openingFence
             case .listItem(let width, _, let content):
-                items.append(column + width)
+                push(.item(column + width - base))
                 return enter(content, at: column + width, base: column + width)
+            case .quote(let width, let content):
+                push(.quote)
+                paragraph = false
+                if case .blank = content { return .text }
+                // As when matching, the quote's content counts from one
+                // column past `>`, not from where its first block starts.
+                return enter(content, at: column + width, base: column + min(width, 2))
             }
-            return false
+            return .text
+        }
+    }
+
+    /// How one line reads in its block context.
+    public struct BlockLineRole: Equatable, Sendable {
+        public enum Kind: Equatable, Sendable {
+            case text
+            case openingFence
+            case fencedCode
+            case closingFence
+            case indentedCode
+        }
+
+        public internal(set) var kind = Kind.text
+        /// The block quotes that hold the line. A lazy line keeps the
+        /// quotes of the paragraph it continues.
+        public internal(set) var quotes = 0
+        /// The UTF-16 offset in the line after its quote markers.
+        public internal(set) var contentOffset = 0
+        /// The line continues a paragraph without its containers' markers.
+        public internal(set) var isLazy = false
+        /// The line starts a quote, which ends any paragraph before it.
+        public internal(set) var opensQuote = false
+        /// Nothing follows the line's container markers.
+        public internal(set) var isBlank = false
+
+        public init() {}
+
+        public var isCode: Bool { kind != .text }
+        public var isFenced: Bool {
+            kind == .openingFence || kind == .fencedCode || kind == .closingFence
+        }
+    }
+
+    /// The part of a line before its content, read one container at a time.
+    struct Prefix {
+        let value: String
+        /// `value` trimmed, while nothing is consumed yet.
+        private let trimmed: String
+        private(set) var index: String.Index
+        /// Visual column of `index`, with tabs to multiples of four.
+        private(set) var column = 0
+        private(set) var offset = 0
+
+        init(_ value: String, trimmed: String) {
+            self.value = value
+            self.trimmed = trimmed
+            index = value.startIndex
+        }
+
+        var rest: Substring { value[index...] }
+        var isBlank: Bool {
+            index == value.startIndex ? trimmed.isEmpty
+                : rest.allSatisfy { $0 == " " || $0 == "\t" }
+        }
+
+        var indentation: Int {
+            var column = self.column
+            for character in rest {
+                if character == " " { column += 1 }
+                else if character == "\t" { column += 4 - column % 4 }
+                else { break }
+            }
+            return column
+        }
+
+        var line: BlockLine {
+            index == value.startIndex
+                ? BlockLine(value[...], column: 0, trimmed: trimmed)
+                : BlockLine(rest, column: column, trimmed: rest.trimmingCharacters(in: .whitespaces))
+        }
+
+        /// A `>` at most three columns past `base`.
+        func startsQuote(base: Int) -> Bool {
+            if index == value.startIndex, trimmed.first != ">" { return false }
+            var copy = self
+            return copy.consumeQuoteMarker(base: base)
+        }
+
+        /// Consumes a `>` at most three columns past `base` and one space
+        /// after it.
+        mutating func consumeQuoteMarker(base: Int) -> Bool {
+            var cursor = index
+            var column = self.column
+            var offset = self.offset
+            while cursor < value.endIndex, value[cursor] == " " || value[cursor] == "\t" {
+                column += value[cursor] == "\t" ? 4 - column % 4 : 1
+                offset += 1
+                cursor = value.index(after: cursor)
+            }
+            guard column - base <= 3, cursor < value.endIndex, value[cursor] == ">" else {
+                return false
+            }
+            cursor = value.index(after: cursor)
+            column += 1
+            offset += 1
+            // One column after `>` belongs to it. A wider tab keeps its other
+            // columns as indentation, so the tab stays unconsumed.
+            if cursor < value.endIndex, value[cursor] == " " || value[cursor] == "\t" {
+                if value[cursor] == "\t", 4 - column % 4 > 1 {
+                    column += 1
+                } else {
+                    column += 1
+                    offset += 1
+                    cursor = value.index(after: cursor)
+                }
+            }
+            index = cursor
+            self.column = column
+            self.offset = offset
+            return true
         }
     }
 
@@ -609,19 +844,22 @@ public enum NotebookLinkParser {
         let isBareRun: Bool
         let block: BlockStart?
 
-        let trimmed: String
-
-        init(_ value: String, trimmed: String) {
-            let column = NotebookLinkParser.indentation(of: value)
-            self.trimmed = trimmed
+        /// `value` starts at visual column `column` of its line.
+        init(_ value: Substring, column: Int, trimmed: String) {
+            var indentation = column
+            for character in value {
+                if character == " " { indentation += 1 }
+                else if character == "\t" { indentation += 4 - indentation % 4 }
+                else { break }
+            }
             let marker = trimmed.first
             let run = marker.map { m in trimmed.prefix(while: { $0 == m }).count } ?? 0
-            indentation = column
+            self.indentation = indentation
             self.marker = marker
             self.run = run
             isBareRun = (run >= 3 || marker == "=" || marker == "-")
                 && trimmed.dropFirst(run).trimmingCharacters(in: .whitespaces).isEmpty
-            block = NotebookLinkParser.blockStart(trimmed, at: column)
+            block = NotebookLinkParser.blockStart(trimmed, at: indentation)
         }
     }
 
@@ -644,6 +882,8 @@ public enum NotebookLinkParser {
         /// `width` reaches the item's content. Only a nonempty bullet or
         /// a list starting at 1 can interrupt a paragraph.
         case listItem(width: Int, canInterrupt: Bool, content: BlockStart?)
+        /// `width` reaches the quote's content.
+        case quote(width: Int, content: BlockStart?)
     }
 
     /// Lines that end a paragraph. `trimmed` has no surrounding whitespace
@@ -652,7 +892,22 @@ public enum NotebookLinkParser {
         _ trimmed: S, at column: Int, depth: Int = 0
     ) -> BlockStart? {
         guard let marker = trimmed.first,
-              "`~#-*_+<".contains(marker) || marker.isASCII && marker.isNumber else { return nil }
+              "`~#-*_+<>".contains(marker) || marker.isASCII && marker.isNumber else { return nil }
+        if marker == ">" {
+            let rest = trimmed.dropFirst()
+            var contentColumn = column + 1
+            var index = rest.startIndex
+            while index < rest.endIndex, rest[index] == " " || rest[index] == "\t" {
+                contentColumn += rest[index] == "\t" ? 4 - contentColumn % 4 : 1
+                index = rest.index(after: index)
+            }
+            if index == rest.endIndex { return .quote(width: 2, content: .blank) }
+            // One space belongs to the marker; four more start indented code.
+            if contentColumn - column - 2 >= 4 { return .quote(width: 2, content: .indentedCode) }
+            let content = depth < 8
+                ? blockStart(rest[index...], at: contentColumn, depth: depth + 1) : nil
+            return .quote(width: contentColumn - column, content: content)
+        }
         // HTML blocks are not parsed here, but they also end a paragraph.
         // Autolinks such as <https://example.com> are inline text.
         if marker == "<" {
@@ -710,16 +965,39 @@ public enum NotebookLinkParser {
         var ranges: [NSRange] = []
         var open = false
         var lines: [(offset: Int, context: BlockContext)] = []
+        var roles: [(offset: Int, role: BlockLineRole)] = []
         return excludedUnits(text, allowFrontmatter: allowFrontmatter, context: context,
                              readsBlocks: readsBlocks, contextRanges: &ranges,
-                             hasOpenComment: &open, lineContexts: &lines)
+                             hasOpenComment: &open, lineContexts: &lines, lineRoles: &roles)
+    }
+
+    /// Calls `body` with each line and its range including the line break.
+    /// Lines end only at LF, CRLF or CR, as in CommonMark, so U+2028 stays
+    /// inside a line just as in the editor.
+    private static func forEachLine(
+        in source: NSString, units: [UInt16], _ body: (String, NSRange) -> Void
+    ) {
+        var start = 0
+        var end = 0
+        while start < units.count {
+            while end < units.count, units[end] != 10, units[end] != 13 { end += 1 }
+            var next = min(end + 1, units.count)
+            if end < units.count, units[end] == 13, next < units.count, units[next] == 10 { next += 1 }
+            body(source.substring(with: NSRange(location: start, length: end - start)),
+                 NSRange(location: start, length: next - start))
+            start = next
+            end = next
+        }
     }
 
     private static func excludedUnits(
         _ text: String, allowFrontmatter: Bool, context: BlockContext, readsBlocks: Bool = true,
         contextRanges: inout [NSRange], hasOpenComment: inout Bool,
-        lineContexts: inout [(offset: Int, context: BlockContext)]
+        lineContexts: inout [(offset: Int, context: BlockContext)],
+        lineRoles: inout [(offset: Int, role: BlockLineRole)]
     ) -> [Bool] {
+        var roles: [(offset: Int, role: BlockLineRole)] = []
+        defer { lineRoles = roles }
         let source = text as NSString
         let units = Array(text.utf16)
         var blocked = Array(repeating: false, count: units.count)
@@ -740,8 +1018,7 @@ public enum NotebookLinkParser {
             return line == "---" || line == "..."
         }
         var lines: [(offset: Int, context: BlockContext)] = []
-        source.enumerateSubstrings(in: NSRange(location: 0, length: source.length), options: .byLines) { line, _, enclosing, _ in
-            let value = line ?? ""
+        forEachLine(in: source, units: units) { value, enclosing in
             let trimmed = value.trimmingCharacters(in: .whitespaces)
             lines.append((enclosing.location, state))
             if allowFrontmatter && firstLine && trimmed == "---" && hasFrontmatterEnd { frontmatter = true; mark(enclosing); firstLine = false; return }
@@ -755,7 +1032,10 @@ public enum NotebookLinkParser {
                 return
             }
             // Table cells hold inline text only.
-            if readsBlocks, state.read(BlockLine(value, trimmed: trimmed)) { mark(enclosing) }
+            guard readsBlocks else { return }
+            let role = state.read(value, trimmed: trimmed)
+            roles.append((enclosing.location, role))
+            if role.isCode { mark(enclosing) }
         }
         lines.append((source.length, state))
         lineContexts = lines

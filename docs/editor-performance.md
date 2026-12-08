@@ -583,6 +583,34 @@ agreement, and a large-note check that unfinished bold reparses fewer than
 256 UTF-16 units. The benchmark now reports per-edit parse counts and formatted
 lengths so future changes can expose this specific fallback regression.
 
+## Shared block pass
+
+The editor's styling and the link parser used to decide separately where
+code blocks are, and disagreed on fences inside quotes and deeper list
+items. Now one pass, `NotebookLinkParser.BlockContext`, reads every line.
+It matches block quotes and list items in order, as CommonMark does,
+including a quote that opens inside a list item (`- > text`) and lazy lines
+that continue a paragraph without their container's markers. It reports a role for each line: plain text, a fence line, fenced
+or indented code, how many quotes hold it, and whether it is lazy.
+
+The editor takes its fenced code from these roles. Code inside a quote
+starts after the `>`, so the line keeps its quote styling. A lazy quote line
+borrows the prefix of the quote line above it, such as `> ` or `- > `, so it
+gets that line's bar and its text lines up exactly. Emphasis stops
+where a quote starts or ends. Top-level indented code stays plain text in
+the editor on purpose, since people indent prose; links in it are still not
+active, as before.
+
+Each restart offset carries the block context at its line, so an incremental
+parse resumes inside quotes and list items. It never restarts inside a fence:
+an edit there can move where the fence ends. Nor does it restart inside a
+quoted paragraph, where an edit can turn a line lazy and the prefix it borrows
+sits above the restart. The link spans reuse the
+editor's block pass instead of running their own, so a full parse reads the
+blocks once. Both passes split lines only at LF, CRLF and CR, so U+2028
+stays inside a line in both. On the 500 KB parser benchmark this took a
+full parse from 78 ms to about 56 ms.
+
 ## Historical mixed 50 KB calibration (superseded)
 
 The following describes the earlier calibration. Current typing limits are
