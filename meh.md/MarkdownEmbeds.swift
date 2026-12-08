@@ -52,15 +52,19 @@ struct MarkdownEmbedBlock: Equatable {
 }
 
 enum MarkdownEmbeds {
+    static func hasMarker(in text: String) -> Bool {
+        (text as NSString).range(of: "![").location != NSNotFound
+    }
+
     /// Embeds that are alone on their line, apart from up to three spaces
     /// of indentation, or that are all of a link's label there. Embeds
     /// inside a sentence, list or quote stay text.
     static func lines(
         in text: String, occurrences: [NotebookLinkOccurrence]? = nil
     ) -> [(line: NSRange, occurrence: NotebookLinkOccurrence, link: NotebookLinkOccurrence?)] {
-        guard text.contains("![") else { return [] }
+        let all = occurrences ?? (hasMarker(in: text) ? NotebookLinkParser.parse(text) : [])
+        guard !all.isEmpty else { return [] }
         let source = text as NSString
-        let all = occurrences ?? NotebookLinkParser.parse(text)
         var result: [(NSRange, NotebookLinkOccurrence, NotebookLinkOccurrence?)] = []
         for (index, embed) in all.enumerated() where embed.isEmbed {
             // The parser lists a link just before the image that is its label.
@@ -136,7 +140,7 @@ enum MarkdownEmbeds {
     }
 
     static func blocks(
-        in text: String, occurrences: [NotebookLinkOccurrence]? = nil,
+        in text: String, occurrences: [NotebookLinkOccurrence],
         resolve: (NotebookLinkOccurrence) -> MarkdownEmbedContent?,
         available: CGFloat, maxHeight: CGFloat, scale: CGFloat, bodyFont: PlatformFont
     ) -> [MarkdownEmbedBlock] {
