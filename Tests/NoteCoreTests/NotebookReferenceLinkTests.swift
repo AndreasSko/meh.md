@@ -57,6 +57,34 @@ final class NotebookReferenceLinkTests: XCTestCase {
         ])
     }
 
+    func testDefinitionsGoOnOverLines() {
+        let text = "[a]:\n  one.md\n  \"Title\nmore\"\n[b\nlabel]: two.md\n'Not a title' tail\n[c]: three.md\n\n[a] [b label] [c]"
+        XCTAssertEqual(shown(text), [
+            "definition [a]:\n  one.md\n  \"Title\nmore\" -> one.md",
+            "definition [b\nlabel]: two.md -> two.md",
+            "reference [a] -> one.md",
+            "reference [b label] -> two.md",
+        ])
+        // A title with text after it isn't part of the definition. It
+        // starts a paragraph, so `[c]: three.md` is text and `[c]` too.
+        XCTAssertEqual(NotebookLinkParser.headings(in: "[a]:\n  one.md\nTitle\n===\n\nNext\n---"), ["Title", "Next", "Title#Next"])
+        XCTAssertEqual(NotebookLinkParser.headings(in: "[a]:\n  one.md\n===\n\nNext\n---"), ["Next"])
+    }
+
+    func testADefinitionEndsWhereABlockInterruptsIt() {
+        // The fence is code, not the definition's destination.
+        XCTAssertEqual(shown("[x]:\n```\n[s](u.md)\n```\n\n[x]"), [])
+        XCTAssertEqual(NotebookLinkParser.headings(in: "[x]:\n---\n"), ["[x]:"])
+        XCTAssertEqual(shown("[x]:\n# a.md\n\n[x]\n\n[y]:\n> b.md\n\n[y]\n\n[z]:\n- c.md\n\n[z]"), [])
+        // A block tag ends the paragraph; another tag is a destination, and
+        // so are backticks that can't open a fence.
+        XCTAssertEqual(shown("[x]:\n<div>\n\n[x]"), [])
+        XCTAssertEqual(shown("[x]:\n<foo>\n\n[x]"), ["definition [x]:\n<foo> -> foo", "reference [x] -> foo"])
+        XCTAssertEqual(shown("[x]:\n```a`b\n\n[x]"), ["definition [x]:\n```a`b -> ```a`b", "reference [x] -> ```a`b"])
+        // An angle destination can't go on over lines, even after `\`.
+        XCTAssertEqual(shown("[x]: <a\\\nb>\n\n[x]"), [])
+    }
+
     func testDeeplyNestedLinksStayFast() {
         let depth = 4_000
         let text = String(repeating: "[a ", count: depth) + "x" + String(repeating: "](u)", count: depth)

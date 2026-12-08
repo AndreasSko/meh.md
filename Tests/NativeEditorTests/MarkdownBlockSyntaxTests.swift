@@ -308,6 +308,13 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
             ("- > ```\n  > *c*\n  > ```\nTail *x*", "- > ```", "- ```"),
             ("- a\nTail *x*", "- a", "- > ```"),
             ("`open\ntail\n`end\n[Live](a.md)`", "tail", "> ~~~"),
+            ("[a]:\n  one.md\n\n[a] *x*", "one.md", "one.md 'T'"),
+            ("[a]:\n  one.md\nTitle\n===\n", "  one.md", "  one.md \"t"),
+            ("[a]: one.md\n\"title\"\nText *x*", "\"title\"", "\"title"),
+            ("[a]:\n  one.md\n\n[a]", "[a]:\n", "[b]:\n"),
+            ("Intro\n[a]:\n  one.md\n===\n", "Intro\n", "Intro\n\n"),
+            ("[x]:\n```\n[s](u)\n```\n\n[x]", "[x]:", "[x]: a"),
+            ("[x]: a.md\n## One\n## Two *x*\n", "## Two", "## Two!"),
         ]
         for (previous, target, replacement) in edits {
             let edit = (previous as NSString).range(of: target)

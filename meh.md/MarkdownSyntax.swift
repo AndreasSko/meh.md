@@ -242,6 +242,7 @@ enum MarkdownSyntax {
         )
         let canRestartAtEnd = emphasis.atEnd && !fences.hasOpenFence
             && !linkContext.codeSpans.contains { NSMaxRange($0) == source.length }
+            && linkContext.definitionBlocks.last.map { NSMaxRange($0) != source.length } ?? true
             && !linkContext.hasOpenComment && !pendingCode.atEnd
             && linkContext.lineContexts.last?.context.isInQuoteParagraph != true
         // Text above an underline belongs to its heading, so an incremental
@@ -252,7 +253,13 @@ enum MarkdownSyntax {
         // before the offset; the offsets come in order.
         var codeSpanIndex = 0
         var codeSpanEnd = -1
+        // The first definition block that doesn't end before the offset.
+        var definitionIndex = 0
         var restartOffsets = emphasis.offsets.filter { offset in
+            let blocks = linkContext.definitionBlocks
+            while definitionIndex < blocks.count, NSMaxRange(blocks[definitionIndex]) < offset {
+                definitionIndex += 1
+            }
             while codeSpanIndex < linkContext.codeSpans.count,
                   linkContext.codeSpans[codeSpanIndex].location < offset {
                 codeSpanEnd = max(codeSpanEnd, NSMaxRange(linkContext.codeSpans[codeSpanIndex]))
@@ -273,6 +280,8 @@ enum MarkdownSyntax {
                 // The link parser can read backticks around a comment
                 // differently from the styling, so its own code spans count.
                 && offset > codeSpanEnd
+                // Nor where an edit could change how far a definition goes.
+                && !(definitionIndex < blocks.count && blocks[definitionIndex].location < offset)
         }
         if canRestartAtEnd, restartOffsets.last != source.length {
             restartOffsets.append(source.length)
@@ -1304,9 +1313,8 @@ enum MarkdownSyntax {
             NSRange(location: $0.location, length: contentEnd(for: $0, in: source) - $0.location)
         }
         // A definition leaves no paragraph text for an underline.
-        let excludedStarts = Set(tableLines.map(\.location)).union(definitions.map {
-            source.lineRange(for: NSRange(location: $0.range.location, length: 0)).location
-        })
+        let excludedStarts = Set(tableLines.map(\.location))
+            .union(NotebookLinkParser.lineStarts(of: definitions, in: source))
         func isExcluded(_ index: Int) -> Bool {
             let location = lines[index].location
             return excludedStarts.contains(location) || isContained(location, in: fenced)
