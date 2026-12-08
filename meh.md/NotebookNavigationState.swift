@@ -250,6 +250,13 @@ final class NotebookNavigationState {
         let ids = requestedIDs.filter {
             available.contains($0) && seen.insert($0).inserted
         }.prefix(64)
+        // Every row on screen observes the whole dictionary, so a request
+        // publishes once rather than once per excerpt. Only the latest
+        // request publishes: an older one would undo its loads and evictions.
+        var batch = PreviewBatch(sources: previewSources, order: previewCacheOrder)
+        defer {
+            if generation == previewLoadGeneration { publish(batch) }
+        }
         for id in ids {
             guard !Task.isCancelled, generation == previewLoadGeneration else { return }
             let source = PreviewSource(id, in: revision)
@@ -265,19 +272,39 @@ final class NotebookNavigationState {
                       generation == previewLoadGeneration,
                       recentEligibleNoteIDs.contains(id) else { return }
                 guard let text else { continue }
-                let preview = NotebookRecentPreview.rowText(from: text)
-                if previewText[id] != preview { previewText[id] = preview }
-                previewSources[id] = source
+                batch.texts[id] = NotebookRecentPreview.rowText(from: text)
+                batch.sources[id] = source
             }
-            previewCacheOrder.removeAll { $0 == id }
-            previewCacheOrder.append(id)
-            while previewCacheOrder.count > 128 {
-                let evicted = previewCacheOrder.removeFirst()
-                previewText[evicted] = nil
-                previewSources[evicted] = nil
+            batch.order.removeAll { $0 == id }
+            batch.order.append(id)
+            batch.evicted.remove(id)
+            while batch.order.count > 128 {
+                let evicted = batch.order.removeFirst()
+                batch.texts[evicted] = nil
+                batch.sources[evicted] = nil
+                batch.evicted.insert(evicted)
             }
             await Task.yield()
         }
+    }
+
+    private struct PreviewBatch {
+        var texts: [UUID: String] = [:]
+        var sources: [UUID: PreviewSource]
+        var order: [UUID]
+        var evicted: Set<UUID> = []
+    }
+
+    /// Notes may have left Recents while the batch loaded.
+    private func publish(_ batch: PreviewBatch) {
+        let eligible = recentEligibleNoteIDs
+        var next = previewText.filter {
+            eligible.contains($0.key) && !batch.evicted.contains($0.key)
+        }
+        for (id, text) in batch.texts where eligible.contains(id) { next[id] = text }
+        previewSources = batch.sources.filter { eligible.contains($0.key) }
+        previewCacheOrder = batch.order.filter(eligible.contains)
+        if next != previewText { previewText = next }
     }
 
     static let recentMoveFolderLimit = 3

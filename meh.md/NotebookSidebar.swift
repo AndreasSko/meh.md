@@ -470,7 +470,6 @@ private struct NotebookLibraryBrowser: View {
             return NotebookRecentUIKitItem(
                 id: recent.id,
                 title: NotebookNoteName.title(from: placement.displayName),
-                preview: scene.recentPreview(for: recent.id),
                 isCurrent: showsCurrentNote && scene.selectedID == recent.id,
                 isPinned: recent.isPinned,
                 // The full projection already excludes unavailable notes.
