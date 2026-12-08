@@ -185,6 +185,38 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
         XCTAssertEqual(ranges(.heading(level: 1)), ["Foo"])
     }
 
+    func testListItemLinesWithoutMarkersStayInTheirItem() {
+        let text = "- one\n  wrapped\n\n  two\n\n- a\n  - b\n\n    c\n\n  # Heading\nnext\n\n- x\ny\n\nafter\n  indented\n"
+        let source = text as NSString
+        let result = MarkdownSyntax.parse(text)
+        let runs = result.paragraphRuns.map { run in
+            (source.substring(with: run.range).trimmingCharacters(in: .newlines), run.kind)
+        }
+        let listLines = runs.filter { $0.1 == .list }.map(\.0)
+        XCTAssertEqual(listLines, [
+            "- one", "  wrapped", "  two", "- a", "  - b", "    c", "  # Heading", "- x", "y",
+        ])
+        XCTAssertEqual(runs.first { $0.0 == "  indented" }?.1, .indented)
+        let continuation = result.paragraphRuns.first {
+            source.substring(with: $0.range).hasPrefix("    c")
+        }
+        XCTAssertEqual(continuation?.contentColumn, 4)
+        XCTAssertEqual(continuation?.contentPrefixRange.length, 4)
+        XCTAssertEqual(
+            result.spans.filter { $0.role == .heading(level: 1) }.map { source.substring(with: $0.range) },
+            ["# Heading"]
+        )
+    }
+
+    func testAHashInAnItemsParagraphStaysText() {
+        let text = "- [x] item\n      # still text\n\n- a\n\n      # code\n\n- b\n\n    # Heading"
+        let source = text as NSString
+        let headings = MarkdownSyntax.parse(text).spans.filter {
+            if case .heading = $0.role { return true } else { return false }
+        }
+        XCTAssertEqual(headings.map { source.substring(with: $0.range) }, ["# Heading"])
+    }
+
     func testContainerIndentationDecidesRulesAndHeadings() {
         let text = ">     ---\n\n10. first\n    * * *\n\n> *first\n> second*\n> ===\n\n- Title\n  =\u{00A0}\n"
         let source = text as NSString
@@ -308,6 +340,10 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
             ("- > ```\n  > *c*\n  > ```\nTail *x*", "- > ```", "- ```"),
             ("- a\nTail *x*", "- a", "- > ```"),
             ("`open\ntail\n`end\n[Live](a.md)`", "tail", "> ~~~"),
+            ("- a\n\n  b\n\nTail", "- a", "a"),
+            ("a\n\n  b\n\n  c *x*", "a\n", "- a\n"),
+            ("- a\n\n  b\n\n  c", "\n\n  c", "\n\nc"),
+            ("- a\n  - b\n\n    c\nTail", "  - b", "  b"),
             ("[a]:\n  one.md\n\n[a] *x*", "one.md", "one.md 'T'"),
             ("[a]:\n  one.md\nTitle\n===\n", "  one.md", "  one.md \"t"),
             ("[a]: one.md\n\"title\"\nText *x*", "\"title\"", "\"title"),
@@ -315,6 +351,7 @@ final class MarkdownBlockSyntaxTests: XCTestCase {
             ("Intro\n[a]:\n  one.md\n===\n", "Intro\n", "Intro\n\n"),
             ("[x]:\n```\n[s](u)\n```\n\n[x]", "[x]:", "[x]: a"),
             ("[x]: a.md\n## One\n## Two *x*\n", "## Two", "## Two!"),
+            ("- a\n\n\u{2029}\r>", "\n\n\u{2029}", "\nA\n\u{2029}"),
         ]
         for (previous, target, replacement) in edits {
             let edit = (previous as NSString).range(of: target)

@@ -95,6 +95,9 @@ enum MarkdownTextRuleBlocks {
 
         var blocks: [MarkdownTextRuleBlock] = []
         var current: (kind: MarkdownTextRuleManifest.BlockKind, level: Int, range: NSRange)?
+        // The list items seen so far by their marker's indentation and
+        // their text's column, outermost first.
+        var items: [(indent: Int, content: Int, level: Int)] = []
         func close() {
             guard let block = current else { return }
             current = nil
@@ -121,6 +124,13 @@ enum MarkdownTextRuleBlocks {
                 close()
                 continue
             }
+            // An item that starts with a heading, as in `- # Title`, still
+            // holds the paragraphs below it.
+            if let run, run.kind == .list, markers.contains(line.location) {
+                let indent = indentColumns(source, line.location)
+                while let last = items.last, last.indent >= indent { items.removeLast() }
+                items.append((indent, run.contentColumn, 1 + indent / 2))
+            }
             if let heading = headings[line.location] {
                 close()
                 var lastLine = line
@@ -141,10 +151,19 @@ enum MarkdownTextRuleBlocks {
             switch run?.kind {
             case .list:
                 kind = .listItem
-                level = 1 + indentColumns(source, line.location) / 2
-                if !markers.contains(line.location), let open = current, open.kind == .listItem {
-                    current?.range = NSUnionRange(open.range, content)
-                    continue
+                let indent = indentColumns(source, line.location)
+                if markers.contains(line.location) {
+                    level = 1 + indent / 2
+                } else {
+                    if let open = current, open.kind == .listItem {
+                        current?.range = NSUnionRange(open.range, content)
+                        continue
+                    }
+                    // A paragraph after a blank line keeps the level of the
+                    // innermost item whose text it lines up with, and closes
+                    // the items it falls short of.
+                    while let last = items.last, last.content > indent { items.removeLast() }
+                    level = items.last?.level ?? 1
                 }
                 close()
             case .blockquote:

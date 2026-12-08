@@ -954,6 +954,7 @@ public enum NotebookLinkParser {
                 case .item(let width):
                     guard prefix.isBlank || prefix.indentation - base >= width else { break matching }
                     base += width
+                    role.items += 1
                 }
                 matched += 1
             }
@@ -1020,6 +1021,7 @@ public enum NotebookLinkParser {
                 role.isLazy = true
                 role.continuesParagraph = true
                 role.quotes = quoteDepth
+                role.items = containers.count - quoteDepth
                 return role
             }
             if paragraph, matched == all, block == nil, !startsQuote {
@@ -1130,6 +1132,9 @@ public enum NotebookLinkParser {
         public internal(set) var underline: Int?
         /// The line's innermost block is a thematic break, as in `- * * *`.
         public internal(set) var isRule = false
+        /// The list items that hold the line, not counting any it opens.
+        /// A lazy line keeps the items of the paragraph it continues.
+        public internal(set) var items = 0
 
         public init() {}
 
@@ -1485,7 +1490,9 @@ public enum NotebookLinkParser {
             guard readsBlocks else { return }
             // The rest of a definition that went on over lines.
             if enclosing.location < definitionEnd {
-                roles.append((enclosing.location, BlockLineRole()))
+                var role = BlockLineRole()
+                role.items = state.containers.count - state.quoteDepth
+                roles.append((enclosing.location, role))
                 return
             }
             let role = state.read(value, trimmed: trimmed)

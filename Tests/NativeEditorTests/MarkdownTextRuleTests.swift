@@ -264,6 +264,25 @@ final class MarkdownTextRuleTests: XCTestCase {
         }
     }
 
+    func testAParagraphInAnItemKeepsTheItemsLevel() {
+        let text = "10. item\n\n    Second paragraph\n    - nested\n\n      More"
+        let blocks = MarkdownTextRuleBlocks.blocks(
+            in: text, result: MarkdownSyntax.parse(text), input: .plain)
+        XCTAssertEqual(blocks.map(\.kind), [.listItem, .listItem, .listItem, .listItem])
+        XCTAssertEqual(blocks.map(\.level), [1, 1, 3, 3])
+        func levels(_ text: String) -> [Int] {
+            MarkdownTextRuleBlocks.blocks(in: text, result: MarkdownSyntax.parse(text), input: .plain)
+                .map(\.level)
+        }
+        // An item that starts with a heading still holds its paragraph;
+        // the heading block has the heading's level.
+        XCTAssertEqual(levels("- outer\n  - # heading\n\n    paragraph"), [1, 1, 2])
+        // Three spaces don't reach the inner item's text, only the outer's.
+        XCTAssertEqual(levels("- outer\n  - inner\n\n   parent"), [1, 2, 1])
+        // Once a paragraph leaves the inner item, it stays closed.
+        XCTAssertEqual(levels("- outer\n  - inner\n\n   parent\n\n    later"), [1, 2, 1, 1])
+    }
+
     func testMarkdownInputKeepsTheMarkers() {
         let text = "**Bold** `code`"
         let block = MarkdownTextRuleBlocks.blocks(

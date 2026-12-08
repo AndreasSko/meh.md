@@ -641,9 +641,14 @@ enum MarkdownSyntax {
     ) -> Bool {
         guard let context, let previous = restartContext(at: oldEnd, in: previousResult)
         else { return false }
-        var contentsEnd = 0
-        source.getLineStart(nil, end: nil, contentsEnd: &contentsEnd,
-                            for: NSRange(location: newEnd, length: 0))
+        // Lines end only at LF or CR, as for the block pass; NSString
+        // would also end one at U+2028 or U+2029.
+        var contentsEnd = newEnd
+        while contentsEnd < source.length,
+              source.character(at: contentsEnd) != ASCII.lineFeed,
+              source.character(at: contentsEnd) != ASCII.carriageReturn {
+            contentsEnd += 1
+        }
         let line = source.substring(with: NSRange(location: newEnd, length: contentsEnd - newEnd))
         return context.resumes(like: previous, before: line)
     }
@@ -1236,10 +1241,27 @@ enum MarkdownSyntax {
                     )
                 )
                 hasParagraphRole = true
+            } else if let role, role.items > 0 {
+                // A line inside a list item without a marker of its own,
+                // as after a blank line, is still part of the item.
+                paragraphRuns.append(MarkdownParagraphRun(
+                    range: paragraphRange,
+                    kind: .list,
+                    contentColumn: directIndentColumn,
+                    contentPrefixRange: NSRange(
+                        location: line.location, length: initialContentLocation - line.location
+                    )
+                ))
+                hasParagraphRole = true
             }
 
+            // A line in an item counts its indentation from the item's
+            // text, which the block pass already did for a block start.
+            let startsBlockInItem = role.map {
+                $0.items > 0 && !$0.continuesParagraph && !$0.isCode
+            } ?? false
             let hasContainerPrefix = !quoteMarkers.isEmpty
-                || listContentStart != nil
+                || listContentStart != nil || startsBlockInItem
             if location < contentEnd,
                (hasContainerPrefix || directIndentColumn <= 3),
                source.character(at: location) == ASCII.hash,
