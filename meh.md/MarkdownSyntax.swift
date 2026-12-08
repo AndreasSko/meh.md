@@ -45,7 +45,7 @@ struct MarkdownFontRun: Equatable {
     let headingLevel: Int?
 }
 
-enum MarkdownParagraphKind: Equatable {
+enum MarkdownParagraphKind: Hashable {
     case heading(level: Int)
     case list
     case indented
@@ -119,8 +119,9 @@ enum MarkdownSyntax {
         blockContext: NotebookLinkParser.BlockContext = .init(),
         definitions: [NotebookLinkOccurrence] = []
     ) -> MarkdownSyntaxResult {
-        let source = contiguousSource(text)
-        let lines = lineRanges(in: source)
+        let units = Array(text.utf16)
+        let source = contiguousSource(units)
+        let lines = lineRanges(in: units)
         let linkContext = NotebookLinkParser.incrementalContext(
             in: text, allowFrontmatter: isDocumentStart, context: blockContext
         )
@@ -165,6 +166,7 @@ enum MarkdownSyntax {
         )
         let containerHeadings = appendLineSpans(
             in: source,
+            lines: lines,
             excluding: codeRanges,
             blockCode: fenced,
             tableLines: tableLines,
@@ -187,6 +189,7 @@ enum MarkdownSyntax {
         )
         let emphasis = appendEmphasisSpans(
             in: source,
+            units: units,
             excluding: codeRanges,
             links: links.emphasisLinks,
             blockBoundaries: emphasisBlockBoundaries(
@@ -198,6 +201,7 @@ enum MarkdownSyntax {
         )
         appendPairedSpans(
             in: source,
+            units: units,
             marker: ASCII.equals,
             role: .highlight,
             excluding: plainRanges,
@@ -205,6 +209,7 @@ enum MarkdownSyntax {
         )
         appendPairedSpans(
             in: source,
+            units: units,
             marker: ASCII.tilde,
             role: .strikethrough,
             excluding: plainRanges,
@@ -371,11 +376,10 @@ enum MarkdownSyntax {
         return (result, linkOpener != nil || styleOpener != nil)
     }
 
-    private static func contiguousSource(_ text: String) -> NSString {
+    private static func contiguousSource(_ units: [UInt16]) -> NSString {
         // Full parsing repeatedly indexes UTF-16 offsets. A Swift-bridged
         // NSString can traverse Unicode storage for those accesses; copy the
         // literal code units once into Foundation's contiguous representation.
-        let units = Array(text.utf16)
         return units.withUnsafeBufferPointer { buffer in
             guard let base = buffer.baseAddress else { return NSString(string: "") }
             return NSString(characters: base, length: buffer.count)
@@ -385,7 +389,8 @@ enum MarkdownSyntax {
     private static func inlineSpans(
         in text: String, labels: NotebookLinkParser.Labels = .init([])
     ) -> [MarkdownStyleSpan] {
-        let source = contiguousSource(text)
+        let units = Array(text.utf16)
+        let source = contiguousSource(units)
         let (code, unclosed, markers) = inlineCodeRanges(in: source, excluding: [])
         var spans = code.map { MarkdownStyleSpan(range: $0, role: .code) }
             + unclosed.map { MarkdownStyleSpan(range: $0, role: .unclosedCode) }
@@ -394,15 +399,16 @@ enum MarkdownSyntax {
                                     allowFrontmatter: false, readsBlocks: false,
                                     labels: labels)
         _ = appendEmphasisSpans(
-            in: source, excluding: code, links: links.emphasisLinks, blockBoundaries: [],
+            in: source, units: units, excluding: code,
+            links: links.emphasisLinks, blockBoundaries: [],
             spans: &spans
         )
         appendPairedSpans(
-            in: source, marker: ASCII.equals, role: .highlight,
+            in: source, units: units, marker: ASCII.equals, role: .highlight,
             excluding: code, spans: &spans
         )
         appendPairedSpans(
-            in: source, marker: ASCII.tilde, role: .strikethrough,
+            in: source, units: units, marker: ASCII.tilde, role: .strikethrough,
             excluding: code, spans: &spans
         )
         return spans
@@ -999,6 +1005,7 @@ enum MarkdownSyntax {
 
     private static func appendLineSpans(
         in source: NSString,
+        lines: [NSRange],
         excluding codeRanges: [NSRange],
         blockCode: [NSRange],
         tableLines: [NSRange],
@@ -1015,7 +1022,7 @@ enum MarkdownSyntax {
         // markers, which an underline turns into a heading.
         var paragraph: [(line: NSRange, content: NSRange)] = []
         var headings: [NSRange] = []
-        for line in lineRanges(in: source) {
+        for line in lines {
             while roleIndex < roles.endIndex, roles[roleIndex].offset < line.location {
                 roleIndex += 1
             }
@@ -1397,21 +1404,25 @@ enum MarkdownSyntax {
 
     private static func appendPairedSpans(
         in source: NSString,
+        units: [UInt16],
         marker: unichar,
         role: MarkdownStyleRole,
         excluding codeRanges: [NSRange],
         spans: inout [MarkdownStyleSpan]
     ) {
         var location = 0
-        while location + 1 < source.length {
+        while location + 1 < units.count {
+            guard isExactPair(of: marker, at: location, in: units) else {
+                location += 1
+                continue
+            }
             if let range = containingRange(location, in: codeRanges) {
                 location = NSMaxRange(range)
                 continue
             }
-            guard isExactPair(of: marker, at: location, in: source),
-                  !isEscaped(location, in: source),
-                  location + 2 < source.length,
-                  !isWhitespace(source.character(at: location + 2)) else {
+            guard !isEscaped(location, in: source),
+                  location + 2 < units.count,
+                  !isWhitespace(units[location + 2]) else {
                 location += 1
                 continue
             }
@@ -1424,9 +1435,12 @@ enum MarkdownSyntax {
                     closing = NSMaxRange(range)
                     continue
                 }
-                if isExactPair(of: marker, at: closing, in: source),
-                   !isEscaped(closing, in: source),
-                   !isWhitespace(source.character(at: closing - 1)) {
+                guard isExactPair(of: marker, at: closing, in: units) else {
+                    closing += 1
+                    continue
+                }
+                if !isEscaped(closing, in: source),
+                   !isWhitespace(units[closing - 1]) {
                     match = closing
                     break
                 }
@@ -1623,6 +1637,7 @@ enum MarkdownSyntax {
     /// failed search ended, so no search repeats a scan.
     private static func appendEmphasisSpans(
         in source: NSString,
+        units: [UInt16],
         excluding codeRanges: [NSRange],
         links: [EmphasisLink] = [],
         blockBoundaries: Set<Int>,
@@ -1638,7 +1653,7 @@ enum MarkdownSyntax {
         var bottoms = Array(repeating: -1, count: 12)
         var nextLink = links.startIndex
         var location = 0
-        while location < source.length {
+        while location < units.count {
             if let scope = scopes.last, location >= scope.labelEnd {
                 while let last = stack.last, last.serial > floor { stack.removeLast() }
                 scopes.removeLast()
@@ -1653,8 +1668,8 @@ enum MarkdownSyntax {
             }
             if let range = containingRange(location, in: codeRanges) {
                 location = NSMaxRange(range)
-                if stack.isEmpty, location < source.length, location > 0,
-                   source.character(at: location - 1) == ASCII.lineFeed {
+                if stack.isEmpty, location < units.count, location > 0,
+                   units[location - 1] == ASCII.lineFeed {
                     restartOffsets.append(location)
                 }
                 continue
@@ -1675,7 +1690,7 @@ enum MarkdownSyntax {
                 }
                 continue
             }
-            let marker = source.character(at: location)
+            let marker = units[location]
             if marker == ASCII.lineFeed, stack.isEmpty {
                 restartOffsets.append(location + 1)
             }
@@ -1756,7 +1771,7 @@ enum MarkdownSyntax {
             }
             location = next
         }
-        if blockBoundaries.contains(source.length) { stack.removeAll() }
+        if blockBoundaries.contains(units.count) { stack.removeAll() }
         return (restartOffsets, stack.isEmpty)
     }
 
@@ -2217,18 +2232,15 @@ enum MarkdownSyntax {
         character == ASCII.space || character == ASCII.tab
     }
 
-    private static func lineRanges(in source: NSString) -> [NSRange] {
-        guard source.length > 0 else { return [] }
+    private static func lineRanges(in units: [UInt16]) -> [NSRange] {
         var ranges: [NSRange] = []
         var start = 0
-        while start < source.length {
-            var end = start
-            while end < source.length,
-                  source.character(at: end) != ASCII.lineFeed {
-                end += 1
-            }
+        for (end, unit) in units.enumerated() where unit == ASCII.lineFeed {
             ranges.append(NSRange(location: start, length: end - start))
             start = end + 1
+        }
+        if start < units.count {
+            ranges.append(NSRange(location: start, length: units.count - start))
         }
         return ranges
     }
@@ -2331,15 +2343,13 @@ enum MarkdownSyntax {
     private static func isExactPair(
         of marker: unichar,
         at location: Int,
-        in source: NSString
+        in units: [UInt16]
     ) -> Bool {
         // Only an isolated run of two markers qualifies. Inspect its fixed
         // boundaries instead of recounting every suffix of a long marker run.
-        guard location >= 0, location + 1 < source.length,
-              source.character(at: location) == marker,
-              source.character(at: location + 1) == marker else { return false }
-        return (location == 0 || source.character(at: location - 1) != marker)
-            && (location + 2 == source.length || source.character(at: location + 2) != marker)
+        units[location] == marker && units[location + 1] == marker
+            && (location == 0 || units[location - 1] != marker)
+            && (location + 2 == units.count || units[location + 2] != marker)
     }
 
     private static func containingRange(
@@ -2446,11 +2456,10 @@ enum MarkdownSyntax {
         containing location: Int,
         in source: NSString
     ) -> Int {
-        var end = location
-        while end < source.length,
-              source.character(at: end) != ASCII.lineFeed {
-            end += 1
-        }
+        let length = source.length
+        let newline = source.range(of: "\n", options: .literal,
+                                   range: NSRange(location: location, length: length - location))
+        let end = newline.location == NSNotFound ? length : newline.location
         if end > location,
            source.character(at: end - 1) == ASCII.carriageReturn {
             return end - 1

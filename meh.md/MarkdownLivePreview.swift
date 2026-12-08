@@ -186,13 +186,13 @@ enum MarkdownLivePreview {
                 collapsed.removeAll { intersects($0, table.range) }
             }
         }
+        let length = source.length
         func concealed(_ candidates: [NSRange]) -> [NSRange] {
-            let bounded = candidates.filter { candidate in
+            candidates.filter { candidate in
                 candidate.location >= 0 && candidate.length > 0
-                    && NSMaxRange(candidate) <= source.length
+                    && NSMaxRange(candidate) <= length
                     && (activeRange.map { !intersects(candidate, $0) } ?? true)
             }
-            return mergedRanges(bounded)
         }
         return MarkdownLivePreviewRanges(
             collapsed: mergedRanges(concealed(collapsed) + taskBullets),

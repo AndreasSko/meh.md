@@ -220,7 +220,7 @@ extension NotebookSceneState {
     /// Every note's name, including names it had before a move or rename,
     /// in the form the editor compares `[[links]]` with.
     var knownLinkNames: Set<String> {
-        let heads = replica.searchRevision.catalogHeads
+        let heads = replica.catalogSnapshot?.heads ?? []
         if let cached = cachedLinkNames, cached.heads == heads { return cached.names }
         var names = Set<String>()
         for note in replica.linkTargets {

@@ -331,7 +331,7 @@ private struct NotebookSearchNavigation: ViewModifier {
             scene.configureLinkNavigation(openURL: openURL)
         }
         // A file that arrives, moves or is renamed changes what its embeds show.
-        .onChange(of: scene.replica.searchRevision.catalogHeads) { _, _ in
+        .onChange(of: scene.replica.catalogSnapshot?.heads) { _, _ in
             scene.editorNavigation.refreshEmbeds()
         }
         .onChange(of: scene.workspace?.attachmentSync?.downloadingIDs) { _, _ in

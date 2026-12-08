@@ -636,11 +636,12 @@ final class NotebookSceneState {
 
     // MARK: Search
 
-    var searchTaskID: NotebookSearchTaskID {
-        NotebookSearchTaskID(revision: replica.searchRevision, query: search.activeQuery,
-                             active: search.isPresented || search.showingQuickOpen,
-                             quick: search.showingQuickOpen,
-                             recents: navigationState.recentNoteIDs)
+    var searchTaskID: NotebookSearchTaskID? {
+        let active = search.isPresented || search.showingQuickOpen
+        guard active || !search.hasPreparedCorpus else { return nil }
+        return NotebookSearchTaskID(revision: replica.searchRevision, query: search.activeQuery,
+                                    active: active, quick: search.showingQuickOpen,
+                                    recents: navigationState.recentNoteIDs)
     }
 
     func refreshSearch() async {

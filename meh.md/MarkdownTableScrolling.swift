@@ -90,7 +90,7 @@ private struct MarkdownTableOverlayGeometry {
 }
 
 private struct MarkdownTableGeometryKey: Equatable {
-    let source: String
+    let characterRevision: UInt64
     let rowRanges: [NSRange]
     let rowHeights: [CGFloat]
     let rowWidths: [CGFloat]
@@ -161,21 +161,22 @@ private final class MarkdownTableOverlayController: NSObject {
     }
 
     private func geometryKey(in textView: MarkdownTextView) -> MarkdownTableGeometryKey? {
-        guard let layout = textView.markdownSyntaxCache.tableLayout else { return nil }
+        let cache = textView.markdownSyntaxCache
+        guard let layout = cache.tableLayout,
+              let storage = textView.textStorage as NSTextStorage? else { return nil }
+        cache.observeCharacterEdits(in: storage)
 #if os(macOS)
         guard let container = textView.textContainer else { return nil }
-        let source = textView.string
         let origin = textView.textContainerOrigin
         let selection = textView.selectedRange()
 #else
         let container = textView.textContainer
-        let source = textView.text ?? ""
         let origin = CGPoint(x: textView.textContainerInset.left,
                              y: textView.textContainerInset.top)
         let selection = textView.selectedRange
 #endif
         return MarkdownTableGeometryKey(
-            source: source,
+            characterRevision: cache.characterRevision,
             rowRanges: layout.rows.map(\.range),
             rowHeights: layout.rows.map(\.height),
             rowWidths: layout.rows.map(\.contentWidth),
