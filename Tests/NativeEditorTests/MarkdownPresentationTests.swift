@@ -207,9 +207,13 @@ final class MarkdownPresentationTests: XCTestCase {
 
         XCTAssertTrue(result.spans.contains { $0.role == .heading(level: 1) })
         assertRole(.link, covers: "draft", in: source, result: result)
-        assertRole(.code, covers: "literal", in: source, result: result)
-        assertNoRole(.strong, covers: "literal", in: source, result: result)
-        XCTAssertFalse(result.spans.contains { $0.role == .strong })
+        // An unclosed backtick is literal, so `**literal**` is strong; the
+        // editor shows the run as code only while its line is edited.
+        assertRole(.unclosedCode, covers: "literal", in: source, result: result)
+        assertRole(.strong, covers: "literal", in: source, result: result)
+        XCTAssertFalse(result.spans.contains {
+            $0.role == .strong && (source as NSString).substring(with: $0.range).contains("open")
+        })
         XCTAssertTrue(result.spans.contains { $0.role == .listMarker })
     }
 
@@ -319,7 +323,7 @@ final class MarkdownPresentationTests: XCTestCase {
         let quotes = result.paragraphRuns.filter { $0.kind == .blockquote }
         let lists = result.paragraphRuns.filter { $0.kind == .list }
 
-        XCTAssertEqual(result.spans.count { $0.role == .listMarker }, 4)
+        XCTAssertEqual(result.spans.count { $0.role == .listMarker }, 5)
         XCTAssertEqual(
             result.spans.count { $0.role == .blockquoteMarker },
             2
@@ -336,7 +340,7 @@ final class MarkdownPresentationTests: XCTestCase {
         )
         XCTAssertEqual(
             sourceString.substring(with: lists[0].contentPrefixRange),
-            "1. "
+            "1. 2025. "
         )
     }
 
@@ -750,6 +754,32 @@ final class MarkdownPresentationTests: XCTestCase {
                 in: result
             )[.backgroundColor]
         )
+    }
+
+    func testRuleInsideListStartsAfterItsMarker() throws {
+        let source = "Top\n\n---\n\n- * * *\n\nEnd"
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        textView.string = source
+        MarkdownPresentation.configure(textView)
+        let layoutManager = try XCTUnwrap(textView.textLayoutManager)
+        layoutManager.ensureLayout(
+            for: try XCTUnwrap(layoutManager.textContentManager).documentRange
+        )
+        let container = try XCTUnwrap(textView.textContainer)
+        let rules = MarkdownPresentation.ruleDecorations(
+            text: source,
+            result: MarkdownSyntax.parse(source),
+            layoutManager: layoutManager,
+            snapshot: MarkdownLivePreviewSnapshot(
+                mode: .livePreview, selection: NSRange(location: 0, length: 0)
+            ),
+            containerWidth: container.size.width,
+            lineFragmentPadding: container.lineFragmentPadding
+        )
+        XCTAssertEqual(rules.count, 2)
+        XCTAssertEqual(rules.first?.rect.minX, container.lineFragmentPadding)
+        XCTAssertGreaterThan(try XCTUnwrap(rules.last).rect.minX, container.lineFragmentPadding + 4)
+        XCTAssertEqual(try XCTUnwrap(rules.last).rect.maxX, container.size.width - container.lineFragmentPadding)
     }
 
     func testBlockDecorationsFollowNativeLayoutAndFillContainerWidth() throws {

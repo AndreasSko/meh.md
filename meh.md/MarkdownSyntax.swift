@@ -8,6 +8,13 @@ enum MarkdownStyleRole: Equatable {
     case highlight
     case strikethrough
     case code
+    /// A backtick run with no closing run on its line, up to the line end.
+    /// It is literal text, as in CommonMark; the editor shows it as code
+    /// only on the line being edited, where the closing run may follow.
+    case unclosedCode
+    /// The backtick run that opens or closes an inline code span. Live
+    /// Preview hides it; the span's `.code` ranges cover it too.
+    case codeMarker
     case link
     case listMarker
     case taskMarker(checked: Bool)
@@ -113,7 +120,9 @@ enum MarkdownSyntax {
         )
         let fences = fencedCodeRanges(in: source, lines: lines, roles: linkContext.lineRoles)
         let fenced = fences.ranges
-        let inline = inlineCodeRanges(in: source, excluding: fenced)
+        let (inline, unclosed, codeMarkers) = inlineCodeRanges(
+            in: source, excluding: fenced, roles: linkContext.lineRoles
+        )
         let codeRanges = (fenced + inline).sorted { left, right in
             if left.location == right.location {
                 return left.length > right.length
@@ -122,7 +131,8 @@ enum MarkdownSyntax {
         }
         var spans = codeRanges.map {
             MarkdownStyleSpan(range: $0, role: .code)
-        }
+        } + unclosed.map { MarkdownStyleSpan(range: $0, role: .unclosedCode) }
+            + codeMarkers.map { MarkdownStyleSpan(range: $0, role: .codeMarker) }
 
         // A pipe line that continues a quote's paragraph is not a table.
         let lazyQuoteLines = Set(linkContext.lineRoles.lazy
@@ -143,12 +153,14 @@ enum MarkdownSyntax {
             context: linkContext.ranges, timeSums: timeSums,
             spans: &spans
         )
-        appendLineSpans(
+        let containerHeadings = appendLineSpans(
             in: source,
             excluding: codeRanges,
+            blockCode: fenced,
             tableLines: tableLines,
             ruleLines: rules.lines,
             roles: linkContext.lineRoles,
+            timeSums: timeSums,
             spans: &spans,
             paragraphRuns: &paragraphRuns
         )
@@ -164,7 +176,8 @@ enum MarkdownSyntax {
             links: links.emphasisLinks,
             blockBoundaries: emphasisBlockBoundaries(
                 in: source, lines: lines, spans: spans, fenced: fenced,
-                tableLines: tableLines, roles: linkContext.lineRoles
+                tableLines: tableLines, roles: linkContext.lineRoles,
+                headings: containerHeadings
             ),
             spans: &spans
         )
@@ -206,17 +219,16 @@ enum MarkdownSyntax {
             }
             return left.range.location < right.range.location
         }
-        var codeLines = Set<Int>()
-        for (offset, role) in linkContext.lineRoles where role.isCode { codeLines.insert(offset) }
         let pendingCode = linesAfterOpenBacktick(
-            in: source, lines: lines, codeLines: codeLines, inline: inline
+            in: source, lines: lines, roles: linkContext.lineRoles,
+            inline: (inline + unclosed).sorted { $0.location < $1.location }
         )
         let canRestartAtEnd = emphasis.atEnd && !fences.hasOpenFence
             && !linkContext.hasOpenComment && !pendingCode.atEnd
             && linkContext.lineContexts.last?.context.isInQuoteParagraph != true
         // Text above an underline belongs to its heading, so an incremental
         // parse must not restart inside one or at its first line.
-        let setextHeadings = rules.headings
+        let setextHeadings = (rules.headings + containerHeadings).sorted { $0.location < $1.location }
         var setextIndex = setextHeadings.startIndex
         var restartOffsets = emphasis.offsets.filter { offset in
             if pendingCode.lines.contains(offset)
@@ -262,55 +274,70 @@ enum MarkdownSyntax {
         return result
     }
 
-    /// The link parser lets a code span run on until a blank line. A line
-    /// after an unclosed backtick run in the same paragraph can't restart,
-    /// since a backtick typed below could close that span.
-    /// Only lines with an inline code range can open one, which keeps notes
-    /// without backticks from scanning every character.
+    /// The link parser lets a code span run on until a blank line, and the
+    /// styling lets one run on while lines continue its paragraph, which a
+    /// list item or quote can end sooner. A line after a backtick run that
+    /// is open by either rule can't restart, since a backtick typed below
+    /// could close that span. Only lines with an inline code range can open
+    /// one, which keeps notes without backticks from scanning every character.
     private static func linesAfterOpenBacktick(
-        in source: NSString, lines: [NSRange], codeLines: Set<Int>, inline: [NSRange]
+        in source: NSString, lines: [NSRange],
+        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)], inline: [NSRange]
     ) -> (lines: Set<Int>, atEnd: Bool) {
         var result = Set<Int>()
         // The length of an unclosed backtick run, which a run of the same
-        // length closes on a later line of the paragraph.
-        var opener: Int?
+        // length closes on a later line: up to a blank line for the link
+        // parser, within the paragraph for the styling.
+        var linkOpener: Int?
+        var styleOpener: Int?
         var nextInline = inline.startIndex
+        var nextRole = roles.startIndex
         for line in lines {
             while nextInline < inline.endIndex, inline[nextInline].location < line.location {
                 nextInline += 1
             }
+            while nextRole < roles.endIndex, roles[nextRole].offset < line.location {
+                nextRole += 1
+            }
+            let role = nextRole < roles.endIndex && roles[nextRole].offset == line.location
+                ? roles[nextRole].role : nil
             let hasInline = nextInline < inline.endIndex
                 && inline[nextInline].location < NSMaxRange(line)
-            guard opener != nil || hasInline else { continue }
-            // Text here could close the run, even on a blank line.
-            if opener != nil { result.insert(line.location) }
+            guard linkOpener != nil || styleOpener != nil || hasInline else { continue }
+            // Text here could close the run, even on a blank line or one an
+            // edit could join to the paragraph above.
+            if linkOpener != nil || styleOpener != nil { result.insert(line.location) }
             let end = contentEnd(for: line, in: source)
-            if skipHorizontalWhitespace(from: line.location, before: end, in: source) == end
-                || codeLines.contains(line.location) {
-                opener = nil
+            if role?.isCode == true
+                || skipHorizontalWhitespace(from: line.location, before: end, in: source) == end {
+                linkOpener = nil
+                styleOpener = nil
                 continue
             }
+            if role?.continuesParagraph != true { styleOpener = nil }
             var location = line.location
             while location < end {
                 guard source.character(at: location) == ASCII.backtick else {
                     location += 1
                     continue
                 }
-                // An escaped backtick is literal; the rest of its run can open.
-                if opener == nil, isEscaped(location, in: source) {
-                    location += 1
-                    continue
-                }
                 let run = repeatedLength(of: ASCII.backtick, at: location, in: source)
-                if let length = opener {
-                    if run == length { opener = nil }
-                } else {
-                    opener = run
+                // An escaped backtick is literal; the rest of its run can open.
+                let opening = isEscaped(location, in: source) ? run - 1 : run
+                for index in 0..<2 {
+                    let opener = index == 0 ? linkOpener : styleOpener
+                    let next: Int?
+                    if let opener {
+                        next = run == opener ? nil : opener
+                    } else {
+                        next = opening > 0 ? opening : nil
+                    }
+                    if index == 0 { linkOpener = next } else { styleOpener = next }
                 }
                 location += run
             }
         }
-        return (result, opener != nil)
+        return (result, linkOpener != nil || styleOpener != nil)
     }
 
     private static func contiguousSource(_ text: String) -> NSString {
@@ -326,8 +353,10 @@ enum MarkdownSyntax {
 
     private static func inlineSpans(in text: String) -> [MarkdownStyleSpan] {
         let source = contiguousSource(text)
-        let code = inlineCodeRanges(in: source, excluding: [])
+        let (code, unclosed, markers) = inlineCodeRanges(in: source, excluding: [])
         var spans = code.map { MarkdownStyleSpan(range: $0, role: .code) }
+            + unclosed.map { MarkdownStyleSpan(range: $0, role: .unclosedCode) }
+            + markers.map { MarkdownStyleSpan(range: $0, role: .codeMarker) }
         let links = appendLinkSpans(in: source, excluding: code, spans: &spans,
                                     allowFrontmatter: false, readsBlocks: false)
         _ = appendEmphasisSpans(
@@ -408,8 +437,10 @@ enum MarkdownSyntax {
         )
         guard previousResult.restartContexts.count == previousResult.restartOffsets.count
         else { return nil }
+        let affectedStart = oldAffected.location
+        let affectedEnd = NSMaxRange(oldAffected)
         let startIndex = previousResult.restartOffsets.lastIndex(where: {
-            $0 <= oldAffected.location
+            $0 <= affectedStart
         })
         let start = startIndex.map { previousResult.restartOffsets[$0] } ?? 0
         let startContext = startIndex.map { previousResult.restartContexts[$0] } ?? .init()
@@ -423,7 +454,7 @@ enum MarkdownSyntax {
             candidates.append(previousSource.length)
         }
         var replacement: (old: NSRange, new: NSRange, syntax: MarkdownSyntaxResult)?
-        var minimumEnd = start
+        var minimumEnd = max(start, affectedEnd)
         for oldEnd in candidates {
             guard oldEnd >= minimumEnd || oldEnd == previousSource.length else {
                 continue
@@ -777,11 +808,79 @@ enum MarkdownSyntax {
         return (ranges, blocks, hasOpenFence)
     }
 
+    /// Code spans pair backtick runs of the same length. A span can go on
+    /// to the next lines of its paragraph, which `roles` tells; without
+    /// roles it stays on one line. A span over several lines is split into
+    /// one range per line, after each line's container markers. `markers`
+    /// holds each span's opening and closing run, since the pieces of a
+    /// span over several lines don't show where it starts or ends.
     private static func inlineCodeRanges(
         in source: NSString,
-        excluding excluded: [NSRange]
-    ) -> [NSRange] {
+        excluding excluded: [NSRange],
+        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = []
+    ) -> (closed: [NSRange], unclosed: [NSRange], markers: [NSRange]) {
         var ranges: [NSRange] = []
+        var unclosed: [NSRange] = []
+        var markers: [NSRange] = []
+        func continuation(after end: Int) -> NSRange? {
+            guard !roles.isEmpty, end < source.length else { return nil }
+            var next = end + 1
+            if source.character(at: end) == ASCII.carriageReturn,
+               next < source.length, source.character(at: next) == ASCII.lineFeed {
+                next += 1
+            }
+            var low = 0
+            var high = roles.count
+            while low < high {
+                let middle = (low + high) / 2
+                if roles[middle].offset < next { low = middle + 1 } else { high = middle }
+            }
+            guard low < roles.count, roles[low].offset == next,
+                  roles[low].role.continuesParagraph, !roles[low].role.isCode else { return nil }
+            let contentEnd = contentEndOfLine(containing: next, in: source)
+            let start = skipHorizontalWhitespace(
+                from: min(next + roles[low].role.contentOffset, contentEnd),
+                before: contentEnd, in: source
+            )
+            return NSRange(location: start, length: contentEnd - start)
+        }
+        // The pieces of the paragraph around the current opener and the
+        // start of each backtick run in them by length. Each paragraph is
+        // read once, however many runs in it look for a closing run.
+        var pieces: [NSRange] = []
+        var runs: [Int: [Int]] = [:]
+        func pieceIndex(containing location: Int) -> Int? {
+            var low = 0
+            var high = pieces.count
+            while low < high {
+                let middle = (low + high) / 2
+                if NSMaxRange(pieces[middle]) <= location { low = middle + 1 } else { high = middle }
+            }
+            return low < pieces.count && pieces[low].location <= location ? low : nil
+        }
+        func readParagraph(from start: Int) {
+            pieces = []
+            runs = [:]
+            let end = contentEndOfLine(containing: start, in: source)
+            var piece: NSRange? = NSRange(location: start, length: end - start)
+            while let current = piece {
+                pieces.append(current)
+                var location = current.location
+                while location < NSMaxRange(current) {
+                    guard source.character(at: location) == ASCII.backtick else {
+                        location += 1
+                        continue
+                    }
+                    let length = min(
+                        repeatedLength(of: ASCII.backtick, at: location, in: source),
+                        NSMaxRange(current) - location
+                    )
+                    runs[length, default: []].append(location)
+                    location += length
+                }
+                piece = continuation(after: NSMaxRange(current))
+            }
+        }
         var location = 0
         while location < source.length {
             if let range = containingRange(location, in: excluded) {
@@ -793,61 +892,89 @@ enum MarkdownSyntax {
                 location += 1
                 continue
             }
-
-            let markerLength = repeatedLength(
-                of: ASCII.backtick,
-                at: location,
-                in: source
-            )
-            let lineEnd = contentEndOfLine(containing: location, in: source)
-            var closing = location + markerLength
-            var matchedEnd: Int?
-            while closing < lineEnd {
-                guard source.character(at: closing) == ASCII.backtick else {
-                    closing += 1
-                    continue
-                }
-                let closingLength = repeatedLength(
-                    of: ASCII.backtick,
-                    at: closing,
-                    in: source
-                )
-                if closingLength == markerLength {
-                    matchedEnd = closing + closingLength
-                    break
-                }
-                closing += closingLength
+            let markerLength = repeatedLength(of: ASCII.backtick, at: location, in: source)
+            if pieceIndex(containing: location) == nil { readParagraph(from: location) }
+            guard let first = pieceIndex(containing: location) else {
+                location += markerLength
+                continue
             }
-            let end = matchedEnd ?? lineEnd
-            ranges.append(
-                NSRange(location: location, length: end - location)
-            )
-            location = max(end, location + markerLength)
+            // The first run of the same length after this one closes it.
+            let candidates = runs[markerLength] ?? []
+            var low = 0
+            var high = candidates.count
+            while low < high {
+                let middle = (low + high) / 2
+                if candidates[middle] < location + markerLength {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
+            }
+            guard low < candidates.count,
+                  let last = pieceIndex(containing: candidates[low]) else {
+                // A later run can still close; the first one covers the line.
+                let lineEnd = NSMaxRange(pieces[first])
+                if unclosed.last.map({ NSMaxRange($0) != lineEnd }) ?? true {
+                    unclosed.append(NSRange(location: location, length: lineEnd - location))
+                }
+                location += markerLength
+                continue
+            }
+            let end = candidates[low] + markerLength
+            var pieceStart = location
+            for index in first..<last {
+                ranges.append(NSRange(
+                    location: pieceStart, length: NSMaxRange(pieces[index]) - pieceStart
+                ))
+                pieceStart = pieces[index + 1].location
+            }
+            ranges.append(NSRange(location: pieceStart, length: end - pieceStart))
+            markers.append(NSRange(location: location, length: markerLength))
+            markers.append(NSRange(location: candidates[low], length: markerLength))
+            location = end
         }
-        return ranges
+        return (ranges, unclosed, markers)
     }
 
     private static func appendLineSpans(
         in source: NSString,
         excluding codeRanges: [NSRange],
+        blockCode: [NSRange],
         tableLines: [NSRange],
         ruleLines: [Int: MarkdownParagraphRun?],
         roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = [],
+        timeSums: Bool = false,
         spans: inout [MarkdownStyleSpan],
         paragraphRuns: inout [MarkdownParagraphRun]
-    ) {
+    ) -> [NSRange] {
         var roleIndex = roles.startIndex
         // The prefix and content column of the quote line just above.
         var quote: (prefix: NSRange, column: Int)?
+        // The text of the open paragraph's lines, after their containers'
+        // markers, which an underline turns into a heading.
+        var paragraph: [(line: NSRange, content: NSRange)] = []
+        var headings: [NSRange] = []
         for line in lineRanges(in: source) {
             while roleIndex < roles.endIndex, roles[roleIndex].offset < line.location {
                 roleIndex += 1
             }
-            let lazyQuotes = roleIndex < roles.endIndex
-                && roles[roleIndex].offset == line.location
-                && roles[roleIndex].role.isLazy ? roles[roleIndex].role.quotes : 0
+            let role = roleIndex < roles.endIndex && roles[roleIndex].offset == line.location
+                ? roles[roleIndex].role : nil
+            let lazyQuotes = role?.isLazy == true ? role?.quotes ?? 0 : 0
             let quoteAbove = quote
             quote = nil
+            // Top-level underline headings are found with the rules; these
+            // are the ones inside lists and quotes.
+            let underline = timeSums ? nil : role?.underline
+            if let level = underline, let first = paragraph.first {
+                for part in paragraph {
+                    spans.append(MarkdownStyleSpan(range: part.content, role: .heading(level: level)))
+                }
+                headings.append(NSRange(
+                    location: first.line.location, length: NSMaxRange(line) - first.line.location
+                ))
+            }
+            if role?.continuesParagraph != true { paragraph = [] }
             if let run = ruleLines[line.location] {
                 if let run { paragraphRuns.append(run) }
                 continue
@@ -856,7 +983,10 @@ enum MarkdownSyntax {
                 continue
             }
             let contentEnd = contentEnd(for: line, in: source)
-            guard !isContained(line.location, in: codeRanges) else {
+            // A line inside a code block keeps its text as is. An inline
+            // code span that goes on from the line above doesn't, so the
+            // line still reads its quote markers and heading.
+            guard !isContained(line.location, in: blockCode) else {
                 continue
             }
             var location = skipHorizontalWhitespace(
@@ -874,11 +1004,30 @@ enum MarkdownSyntax {
 
             var listContentStart: Int?
             var quoteMarkers: [NSRange] = []
-            var previousContainerWasList = false
+            // A list marker on a line that continues a paragraph is text.
+            // A lazy quote line still reads its own list markers, so a list can
+            // follow a quote without a blank line.
+            let readsListMarkers = role.map { !$0.continuesParagraph || $0.isLazy } ?? true
             while location < contentEnd {
                 // Code in a quote starts after its `>`; the rest is literal.
                 if !quoteMarkers.isEmpty, isContained(location, in: codeRanges) { break }
-                if !previousContainerWasList,
+                // A divider inside a container, as in `- * * *`, is a rule.
+                // The block pass decides, since the container's indentation
+                // can make it code instead.
+                if role?.isRule == true,
+                   MarkdownSetextHeadings.isThematicBreak(
+                       NSRange(location: location, length: contentEnd - location), in: source
+                   ) {
+                    var end = contentEnd
+                    while end > location, isHorizontalWhitespace(source.character(at: end - 1)) {
+                        end -= 1
+                    }
+                    spans.append(MarkdownStyleSpan(
+                        range: NSRange(location: location, length: end - location), role: .rule
+                    ))
+                    break
+                }
+                if readsListMarkers,
                    let marker = listMarker(
                        at: location,
                        lineEnd: contentEnd,
@@ -912,7 +1061,6 @@ enum MarkdownSyntax {
                             listContentStart = location
                         }
                     }
-                    previousContainerWasList = true
                     continue
                 }
                 guard source.character(at: location) == ASCII.greaterThan,
@@ -925,7 +1073,20 @@ enum MarkdownSyntax {
                     before: contentEnd,
                     in: source
                 )
-                previousContainerWasList = false
+            }
+            // The marker loop already styled a divider such as `> ---`.
+            if underline != nil, location < contentEnd,
+               spans.last.map({ $0.role != .rule || !NSLocationInRange($0.range.location, line) })
+                ?? true {
+                var end = contentEnd
+                while end > location, isHorizontalWhitespace(source.character(at: end - 1)) {
+                    end -= 1
+                }
+                spans.append(MarkdownStyleSpan(
+                    range: NSRange(location: location, length: end - location), role: .rule
+                ))
+            } else if underline == nil, location < contentEnd {
+                paragraph.append((line, NSRange(location: location, length: contentEnd - location)))
             }
 
             let paragraphRange = paragraphRange(for: line, in: source)
@@ -1062,6 +1223,7 @@ enum MarkdownSyntax {
                 )
             }
         }
+        return headings
     }
 
     /// Horizontal rules and underline headings, which are whole top-level
@@ -1307,7 +1469,8 @@ enum MarkdownSyntax {
         spans: [MarkdownStyleSpan],
         fenced: [NSRange],
         tableLines: [NSRange],
-        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = []
+        roles: [(offset: Int, role: NotebookLinkParser.BlockLineRole)] = [],
+        headings: [NSRange] = []
     ) -> Set<Int> {
         var boundaries = Set(fenced.flatMap { [$0.location, NSMaxRange($0)] })
         // Entering or leaving a block quote ends the paragraph. A lazy line
@@ -1343,6 +1506,21 @@ enum MarkdownSyntax {
                 }
             default:
                 break
+            }
+        }
+        // An underline heading in a list or quote is one paragraph, so its
+        // lines share emphasis. Only its start and the underline end it.
+        for heading in headings {
+            let underline = syntaxLineRange(
+                containing: NSRange(location: NSMaxRange(heading) - 1, length: 0), in: source
+            ).location
+            var location = heading.location
+            while location < underline - 1 {
+                if source.character(at: location) == ASCII.lineFeed {
+                    boundaries.remove(location)
+                    boundaries.remove(location + 1)
+                }
+                location += 1
             }
         }
         return boundaries
@@ -1542,6 +1720,39 @@ enum MarkdownSyntax {
         }
     }
 
+    /// `result` with these unclosed backtick runs shown as code, for the
+    /// line being edited.
+    static func showingUnclosedCode(
+        _ ranges: [NSRange], in result: MarkdownSyntaxResult
+    ) -> MarkdownSyntaxResult {
+        guard !ranges.isEmpty else { return result }
+        let shown = Set(ranges.map { [$0.location, $0.length] })
+        let spans = result.spans.compactMap { span -> MarkdownStyleSpan? in
+            if span.role == .unclosedCode {
+                return shown.contains([span.range.location, span.range.length])
+                    ? MarkdownStyleSpan(range: span.range, role: .code) : span
+            }
+            // Inside the code shown, Markdown is literal, as in a closed span.
+            switch span.role {
+            case .strong, .emphasis, .highlight, .strikethrough, .link, .escape:
+                return ranges.contains {
+                    $0.location <= span.range.location && NSMaxRange(span.range) <= NSMaxRange($0)
+                } ? nil : span
+            default:
+                return span
+            }
+        }
+        var shownResult = MarkdownSyntaxResult(
+            spans: spans, fontRuns: fontRuns(for: spans),
+            paragraphRuns: result.paragraphRuns, restartOffsets: result.restartOffsets,
+            canRestartAtEnd: result.canRestartAtEnd
+        )
+        shownResult.restartContexts = result.restartContexts
+        shownResult.tables = result.tables
+        shownResult.linkContextRanges = result.linkContextRanges
+        return shownResult
+    }
+
     private static func fontRuns(
         for spans: [MarkdownStyleSpan]
     ) -> [MarkdownFontRun] {
@@ -1550,7 +1761,7 @@ enum MarkdownSyntax {
             case .heading, .strong, .emphasis, .code:
                 return true
             case .highlight, .strikethrough, .link, .listMarker, .taskMarker,
-                    .blockquote, .blockquoteMarker, .rule, .escape:
+                    .blockquote, .blockquoteMarker, .rule, .escape, .unclosedCode, .codeMarker:
                 return false
             }
         }

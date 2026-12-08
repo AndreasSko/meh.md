@@ -101,7 +101,7 @@ public enum MarkdownSetextHeadings {
         from location: Int, in source: NSString, lineLimit: Int = 256
     ) -> Bool {
         var start = location
-        for _ in 0..<lineLimit {
+        for index in 0..<lineLimit {
             guard start < source.length else { return false }
             var end = start
             while end < source.length, source.character(at: end) != lineFeed { end += 1 }
@@ -112,15 +112,23 @@ public enum MarkdownSetextHeadings {
             let line = NSRange(location: start, length: contentEnd - start)
             let (content, indent) = contentStart(of: line, in: source)
             if content == contentEnd { return false }
-            if underlineLevel(of: line, in: source) != nil { return true }
+            // Inside a list item an underline can sit four or more columns in.
+            if underlineLevel(of: NSRange(location: content, length: contentEnd - content),
+                              in: source) != nil { return true }
             if indent < 4 {
                 let character = source.character(at: content)
                 var fence = content
                 while fence < contentEnd, source.character(at: fence) == character { fence += 1 }
+                // A backtick fence's info string can't hold a backtick.
                 let isFence = (character == backtick || character == tilde) && fence - content >= 3
+                    && (character == tilde || source.range(
+                        of: "`", range: NSRange(location: fence, length: contentEnd - fence)
+                    ).location == NSNotFound)
+                // A list item or quote on the first line can hold its own
+                // underline below; a later one starts a new paragraph.
                 if isFence || isThematicBreak(line, in: source)
                     || isATXHeading(content, line, source)
-                    || isContainerStart(content, line, source) {
+                    || index > 0 && interruptsParagraph(content, line, source) {
                     return false
                 }
             }
@@ -148,6 +156,24 @@ public enum MarkdownSetextHeadings {
         let delimiter = source.character(at: end)
         return (delimiter == period || delimiter == closingParenthesis)
             && isBoundary(end + 1, line, source)
+    }
+
+    /// A quote, or a list item that CommonMark lets interrupt a paragraph:
+    /// one with text, and for an ordered list one that starts at 1.
+    private static func interruptsParagraph(_ start: Int, _ line: NSRange, _ source: NSString) -> Bool {
+        guard isContainerStart(start, line, source) else { return false }
+        let character = source.character(at: start)
+        if character == greaterThan { return true }
+        var marker = start
+        if (zero...nine).contains(character) {
+            guard character == one, start + 1 < NSMaxRange(line),
+                  !(zero...nine).contains(source.character(at: start + 1)) else { return false }
+            marker += 1
+        }
+        let (text, _) = contentStart(
+            of: NSRange(location: marker + 1, length: NSMaxRange(line) - marker - 1), in: source
+        )
+        return text < NSMaxRange(line)
     }
 
     private static func isBoundary(_ location: Int, _ line: NSRange, _ source: NSString) -> Bool {
@@ -187,6 +213,7 @@ public enum MarkdownSetextHeadings {
     private static let period: unichar = 46
     private static let zero: unichar = 48
     private static let nine: unichar = 57
+    private static let one: unichar = 49
     private static let equals: unichar = 61
     private static let greaterThan: unichar = 62
     private static let underscore: unichar = 95

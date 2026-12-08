@@ -43,6 +43,8 @@ struct MarkdownLivePreviewSnapshot: Equatable {
 struct MarkdownLivePreviewRanges: Equatable {
     let collapsed: [NSRange]
     let transparent: [NSRange]
+    /// Unclosed backtick runs on the line being edited, shown as code.
+    var unclosedCode: [NSRange] = []
 }
 
 private final class MarkdownLivePreviewViewState: NSObject {
@@ -217,6 +219,34 @@ enum MarkdownLivePreview {
         )
     }
 
+    /// The unclosed backtick runs on the line being edited, in any mode,
+    /// so code you are typing looks like code before its closing run.
+    static func unclosedCode(
+        in text: NSString,
+        result: MarkdownSyntaxResult,
+        snapshot: MarkdownLivePreviewSnapshot
+    ) -> [NSRange] {
+        guard snapshot.isEditing, text.length > 0 else { return [] }
+        let active = activeParagraphRange(in: text, selection: snapshot.selection)
+        // Spans are sorted by location, so skip to the active line.
+        var low = 0
+        var high = result.spans.count
+        while low < high {
+            let middle = (low + high) / 2
+            if result.spans[middle].range.location < active.location { low = middle + 1 } else { high = middle }
+        }
+        var ranges: [NSRange] = []
+        for span in result.spans[low...] {
+            guard span.range.location < NSMaxRange(active) else { break }
+            // The parser ends a line only at a line feed; a run that goes
+            // past a lone carriage return stays literal.
+            if span.role == .unclosedCode, NSMaxRange(span.range) <= NSMaxRange(active) {
+                ranges.append(span.range)
+            }
+        }
+        return ranges
+    }
+
     static func activeParagraphRange(
         in text: NSString,
         selection: NSRange
@@ -286,13 +316,14 @@ enum MarkdownLivePreview {
             return pairedMarkerRanges(for: span.range, length: 1)
         case .highlight, .strikethrough:
             return pairedMarkerRanges(for: span.range, length: 2)
-        case .code:
-            return inlineCodeMarkerRanges(for: span.range, in: source)
+        case .codeMarker:
+            return [span.range]
         case .link:
             return linkMarkerRanges(for: span.range, in: source)
         case .escape:
             return [span.range]
-        case .listMarker, .taskMarker, .blockquote, .blockquoteMarker, .rule:
+        case .code, .listMarker, .taskMarker, .blockquote, .blockquoteMarker, .rule,
+                .unclosedCode:
             return []
         }
     }
@@ -341,28 +372,6 @@ enum MarkdownLivePreview {
             NSRange(location: range.location, length: length),
             NSRange(location: NSMaxRange(range) - length, length: length),
         ]
-    }
-
-    private static func inlineCodeMarkerRanges(
-        for range: NSRange,
-        in source: NSString
-    ) -> [NSRange] {
-        guard source.range(of: "\n", options: [], range: range).location
-                == NSNotFound else { return [] }
-        let marker = source.character(at: range.location)
-        guard marker == 96 || marker == 126 else { return [] }
-        var length = 1
-        while length < range.length,
-              source.character(at: range.location + length) == marker {
-            length += 1
-        }
-        guard range.length >= length * 2 else { return [] }
-        let closing = NSRange(
-            location: NSMaxRange(range) - length,
-            length: length
-        )
-        guard source.character(at: closing.location) == marker else { return [] }
-        return [NSRange(location: range.location, length: length), closing]
     }
 
     private static func linkMarkerRanges(

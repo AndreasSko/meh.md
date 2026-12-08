@@ -1658,6 +1658,8 @@ struct MarkdownEditor: NSViewRepresentable {
                 (textView as? MarkdownTextView)?.markdownCellController
                     .activateRenderedTableSelection()
                 schedulePresentationRefresh(for: textView)
+            } else if MarkdownPresentation.syntaxCache(for: textView).hasUnclosedCode {
+                schedulePresentationRefresh(for: textView)
             }
             schedulePendingSearchMatchReveal(in: textView)
             schedulePendingPositionRestore(in: textView)
@@ -2131,6 +2133,18 @@ struct MarkdownEditor: NSViewRepresentable {
                 fontFamily: parent.fontFamily,
                 mode: parent.mode
             )
+            // The view is still first responder here, so a lone backtick
+            // would keep its code style. Refresh again once focus has moved.
+            guard MarkdownPresentation.syntaxCache(for: textView).hasUnclosedCode else { return }
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView, !textView.hasMarkedText() else { return }
+                MarkdownPresentation.refresh(
+                    textView,
+                    fontSize: self.parent.fontSize,
+                    fontFamily: self.parent.fontFamily,
+                    mode: self.parent.mode
+                )
+            }
         }
     }
 }
@@ -3920,6 +3934,8 @@ struct MarkdownEditor: UIViewRepresentable {
             if parent.mode == .livePreview {
                 (textView as? MarkdownTextView)?.markdownCellController
                     .activateRenderedTableSelection()
+                schedulePresentationRefresh(for: textView)
+            } else if MarkdownPresentation.syntaxCache(for: textView).hasUnclosedCode {
                 schedulePresentationRefresh(for: textView)
             }
             schedulePendingSearchMatchReveal(in: textView)

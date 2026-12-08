@@ -611,6 +611,31 @@ blocks once. Both passes split lines only at LF, CRLF and CR, so U+2028
 stays inside a line in both. On the 500 KB parser benchmark this took a
 full parse from 78 ms to about 56 ms.
 
+A code span can go on to the next lines of its paragraph, as in
+CommonMark; the editor styles it one line at a time, after each line's
+quote markers. A backtick run without a closing run in its paragraph is
+literal text. Each line end is found once, and a run length that found no
+closer is not searched again in the same paragraph, so a long line with
+one stray backtick stays linear. The editor shows a stray run as code only
+on the line with the caret,
+by swapping in a copy of the parse result where that run is code; the
+cached result stays as parsed. An edit that adds or removes a backtick
+reparses its whole paragraph, because the link parser pairs backticks
+across lines and the change can close or reopen a code span above or
+below it.
+
+List items and quotes read their own underline headings and thematic
+breaks, as in `- Bar` followed by `  ---`. The block pass decides which
+lines are rules, since a container's indentation can make `---` code
+instead. The check that widens an incremental parse to a whole underlined
+paragraph therefore scans past a list or quote start on its first line,
+but stops at the next one, so typing in a long list stays local. A list
+marker on a line that continues a paragraph is text, so `foo` followed by
+`14. bar` stays one paragraph. A lazy quote line is the exception: it
+still reads its markers, so a list can follow a quote without a blank
+line. This is the one place the editor knowingly differs from CommonMark
+here (spec example 238).
+
 ## Historical mixed 50 KB calibration (superseded)
 
 The following describes the earlier calibration. Current typing limits are

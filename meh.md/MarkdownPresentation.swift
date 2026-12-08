@@ -873,10 +873,19 @@ enum MarkdownPresentation {
                       layoutManager: layoutManager,
                       contentManager: contentManager
                   ).first else { return nil }
+            // A rule inside a list item or quote starts after its marker.
+            var lineStart = span.range.location
+            var insideContainer = false
+            while lineStart > 0, source.character(at: lineStart - 1) != 0x0A {
+                lineStart -= 1
+                let character = source.character(at: lineStart)
+                if character != 0x20, character != 0x09 { insideContainer = true }
+            }
+            let x = insideContainer ? max(lineFragmentPadding, frame.minX) : lineFragmentPadding
             return RuleDecoration(rect: CGRect(
-                x: lineFragmentPadding,
+                x: x,
                 y: (frame.midY - 0.5).rounded(),
-                width: max(0, containerWidth - 2 * lineFragmentPadding),
+                width: max(0, containerWidth - lineFragmentPadding - x),
                 height: 1
             ))
         }
@@ -1923,7 +1932,7 @@ enum MarkdownPresentation {
             ]
         case .blockquoteMarker:
             return [.foregroundColor: tertiaryTextColor]
-        case .heading, .strong, .emphasis:
+        case .heading, .strong, .emphasis, .unclosedCode, .codeMarker:
             return [:]
         }
     }
@@ -2601,7 +2610,7 @@ struct MarkdownRenderingPresentation {
             case .listMarker, .taskMarker, .rule, .escape: 5
             case .blockquote: 6
             case .blockquoteMarker: 7
-            case .heading, .strong, .emphasis: nil
+            case .heading, .strong, .emphasis, .unclosedCode, .codeMarker: nil
             }
         }
 
@@ -3003,7 +3012,14 @@ final class MarkdownSyntaxCache: NSObject {
     private var cachedRenderingPresentation: MarkdownRenderingPresentation?
     // Installing syntax, rather than selection equality or a whole-result
     // comparison, owns this editor-local immutable index's lifetime.
-    private var renderingSyntaxIndex: MarkdownRenderingPresentation.SyntaxIndex?
+    private var renderingSyntaxIndex: MarkdownRenderingPresentation.SyntaxIndex? {
+        // Both are built from the same parse.
+        didSet { if renderingSyntaxIndex == nil { unclosedCodePresentation = nil } }
+    }
+    private var unclosedCodePresentation: (
+        code: [NSRange], result: MarkdownSyntaxResult,
+        index: MarkdownRenderingPresentation.SyntaxIndex
+    )?
     private var renderingPalette: MehPalette?
     private(set) var renderingSyntaxIndexBuildCount = 0
     private weak var observedTextStorage: NSTextStorage?
@@ -3070,6 +3086,7 @@ final class MarkdownSyntaxCache: NSObject {
             for (before, after) in [
                 (old.collapsed, presentation.previewRanges.collapsed),
                 (old.transparent, presentation.previewRanges.transparent),
+                (old.unclosedCode, presentation.previewRanges.unclosedCode),
             ] {
                 for changed in Set(before).symmetricDifference(Set(after)) {
                     affected = affected.length == 0 ? changed
@@ -3122,7 +3139,8 @@ final class MarkdownSyntaxCache: NSObject {
         if let oldPreview, let oldDirty, oldDirty.length == 0 {
             appliedPreviewRanges = MarkdownLivePreviewRanges(
                 collapsed: shifted(oldPreview.collapsed),
-                transparent: shifted(oldPreview.transparent)
+                transparent: shifted(oldPreview.transparent),
+                unclosedCode: shifted(oldPreview.unclosedCode)
             )
             dirtyLayoutRange = update.invalidatedRange
             #if os(iOS)
@@ -3225,7 +3243,18 @@ final class MarkdownSyntaxCache: NSObject {
         return result
     }
 
+    /// Whether the note has an unclosed backtick run, whose styling follows
+    /// the caret even outside Live Preview.
+    var hasUnclosedCode: Bool {
+        if let known = knownUnclosedCode { return known }
+        let found = cachedResult?.spans.contains { $0.role == .unclosedCode } ?? false
+        knownUnclosedCode = found
+        return found
+    }
+    private var knownUnclosedCode: Bool?
+
     private func install(_ result: MarkdownSyntaxResult, for text: String) {
+        knownUnclosedCode = nil
         parsedStorageRevision = nil
         cachedText = text
         cachedResult = result
@@ -3283,11 +3312,15 @@ final class MarkdownSyntaxCache: NSObject {
            let cachedPreviewRanges {
             previewRanges = cachedPreviewRanges
         } else {
-            previewRanges = MarkdownTextRulePresentation.addingHides(
+            var ranges = MarkdownTextRulePresentation.addingHides(
                 textRuleDecorations.hides + embedBlocks.map(\.line),
                 to: MarkdownLivePreview.ranges(in: text, result: result, snapshot: snapshot),
                 in: text as NSString, snapshot: snapshot
             )
+            ranges.unclosedCode = MarkdownLivePreview.unclosedCode(
+                in: text as NSString, result: result, snapshot: snapshot
+            )
+            previewRanges = ranges
             shownTextRuleInserts = MarkdownTextRulePresentation.shown(
                 textRuleDecorations.inserts, in: text as NSString, snapshot: snapshot)
             cachedPreviewSnapshot = snapshot
@@ -3295,7 +3328,19 @@ final class MarkdownSyntaxCache: NSObject {
         }
         presentationIsCurrent = true
         let syntaxIndex: MarkdownRenderingPresentation.SyntaxIndex
-        if let renderingSyntaxIndex {
+        var result = result
+        if !previewRanges.unclosedCode.isEmpty {
+            // The line being edited shows its unclosed code; reuse the
+            // result for it while the caret stays on that line.
+            if let shown = unclosedCodePresentation, shown.code == previewRanges.unclosedCode {
+                result = shown.result
+                syntaxIndex = shown.index
+            } else {
+                result = MarkdownSyntax.showingUnclosedCode(previewRanges.unclosedCode, in: result)
+                syntaxIndex = MarkdownRenderingPresentation.SyntaxIndex(result: result)
+                unclosedCodePresentation = (previewRanges.unclosedCode, result, syntaxIndex)
+            }
+        } else if let renderingSyntaxIndex {
             syntaxIndex = renderingSyntaxIndex
         } else {
             syntaxIndex = MarkdownRenderingPresentation.SyntaxIndex(result: result)

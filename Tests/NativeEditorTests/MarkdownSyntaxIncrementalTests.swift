@@ -304,6 +304,10 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
             "> > *a\n> b\nc* d\n- > *e\n> f*\nTail",
             "> q\nA | B\n--- | ---\nC | D\n\nA | B\n--- | ---\nTail",
             "~~~\nb\u{2028}~~~\n*x*\n~~~\nTail",
+            "Use `draft *a*\n`b` ``c\nTail",
+            "- - foo\n- * * *\nfoo\n14. bar\n- Bar\n  ---\n> Foo\n> ===\nTail",
+            "- Title\n  \u{00A0}\n10. a\n    * * *\n>     ---\nTail",
+            "Use `first\nsecond` *x*\n> *a\n> b*\n> ===\nTail",
         ]
         for previous in samples {
             let previousResult = MarkdownSyntax.parse(previous)
@@ -333,6 +337,38 @@ final class MarkdownSyntaxIncrementalTests: XCTestCase {
                     XCTAssertEqual(update.result, MarkdownSyntax.parse(text), message)
                 }
             }
+        }
+    }
+
+    func testBacktickEditsFollowTheParagraphOfTheirCodeSpan() throws {
+        // `a` can't pair with `b`: the list item ends its paragraph, so the
+        // span runs from `b` to `c`.
+        try check(previous: "a`\n- b`\nc`", target: "a", replacement: "aa")
+        // A backtick in one item of a long list reparses only that item.
+        let list = String(repeating: "- ordinary item text with a little more prose.\n", count: 2_000)
+        let location = (list as NSString).length / 2 + 10
+        let text = (list as NSString).replacingCharacters(
+            in: NSRange(location: location, length: 0), with: "`n` "
+        )
+        let update = try XCTUnwrap(MarkdownSyntax.incrementallyParse(
+            text, previousText: list, previousResult: MarkdownSyntax.parse(list),
+            editedRange: NSRange(location: location, length: 4), changeInLength: 4
+        ))
+        XCTAssertLessThan(update.invalidatedRange.length, 256)
+        XCTAssertEqual(update.result, MarkdownSyntax.parse(text))
+    }
+
+    func testUnderlineBelowParagraphContinuationsReparsesTheHeading() throws {
+        // `2.` can't interrupt a paragraph, and a backtick fence can't have
+        // a backtick after it, so both lines continue the paragraph above.
+        for previous in ["Title\n2. more\n\n---", "Title\n```a`b\n\n==="] {
+            let edit = (previous as NSString).range(of: "\n\n")
+            let text = (previous as NSString).replacingCharacters(in: edit, with: "\n")
+            let update = MarkdownSyntax.incrementallyParse(
+                text, previousText: previous, previousResult: MarkdownSyntax.parse(previous),
+                editedRange: NSRange(location: edit.location, length: 1), changeInLength: -1
+            )
+            if let update { XCTAssertEqual(update.result, MarkdownSyntax.parse(text), previous) }
         }
     }
 

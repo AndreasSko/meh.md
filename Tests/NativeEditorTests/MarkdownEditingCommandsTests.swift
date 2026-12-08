@@ -57,6 +57,35 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         XCTAssertNil(MarkdownEditingRules.toggleTask(text: "`- [x]`", at: 4))
     }
 
+    func testCommandsReadListMarkersLikeTheParser() throws {
+        // `2.` under prose continues the paragraph, so Return adds a line.
+        let prose = "foo\n2. next"
+        try assertChange(
+            .continueLine, text: prose, selection: caret(atEndOf: prose),
+            equals: prose + "\n", selected: caret(atEndOf: prose + "\n")
+        )
+        let list = "1. foo\n2. next"
+        try assertChange(
+            .continueLine, text: list, selection: caret(atEndOf: list),
+            equals: list + "\n3. ", selected: caret(atEndOf: list + "\n3. ")
+        )
+        // `- - [x] Eggs` is a task in a nested item, so Task List removes it.
+        try assertChange(
+            .taskList, text: "- - [x] Eggs", selection: caret(atEndOf: "- - [x] Eggs"),
+            equals: "- - Eggs", selected: caret(atEndOf: "- - Eggs")
+        )
+    }
+
+    func testInlineCodeRemovesASpanOverTwoLines() throws {
+        let text = "Use ``one\n`literal`` end"
+        try assertChange(
+            .inlineCode, text: text,
+            selection: (text as NSString).range(of: "literal"),
+            equals: "Use one\n`literal end",
+            selected: NSRange(location: 4, length: 12)
+        )
+    }
+
     func testTaskListConvertsListItemsInPlace() throws {
         try assertChange(
             .taskList,
@@ -101,16 +130,16 @@ final class MarkdownEditingCommandsTests: XCTestCase {
             equals: "- [ ] Milk\n- [ ] Eggs",
             selected: NSRange(location: 0, length: 21)
         )
-        // A list marker right after another one is text, as the parser
-        // reads it, so the task goes after the first marker.
+        // A list marker right after another one opens a nested item, as
+        // the parser reads it, so the task goes after the second marker.
         let nested = try XCTUnwrap(MarkdownEditingRules.change(
             for: .taskList, text: "- - Eggs",
             selection: caret(atEndOf: "- - Eggs")
         ))
-        XCTAssertEqual(nested.replacement, "- [ ] - Eggs")
+        XCTAssertEqual(nested.replacement, "- - [ ] Eggs")
         XCTAssertTrue(MarkdownEditingRules.hasOpenTask(in: nested.replacement))
         XCTAssertNotNil(MarkdownEditingRules.toggleTask(
-            text: nested.replacement, at: 0
+            text: nested.replacement, at: 5
         ))
         let long = try XCTUnwrap(MarkdownEditingRules.change(
             for: .taskList, text: "1234567890. Eggs",
@@ -347,6 +376,13 @@ final class MarkdownEditingCommandsTests: XCTestCase {
     }
 
     func testReturnContinuesIndentBulletsQuotesAndOrderedNumbers() throws {
+        try assertChange(
+            .continueLine,
+            text: "- * * *",
+            selection: caret(atEndOf: "- * * *"),
+            equals: "- * * *\n- ",
+            selected: NSRange(location: 10, length: 0)
+        )
         try assertChange(
             .continueLine,
             text: "  + Europa",
