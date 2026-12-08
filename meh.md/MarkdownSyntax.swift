@@ -99,6 +99,9 @@ struct MarkdownSyntaxResult: Equatable {
     var restartContexts: [NotebookLinkParser.BlockContext] = []
     var tables: [MarkdownTable] = []
     var linkContextRanges: [NSRange] = []
+    /// The link reference definitions. A reference anywhere in the note
+    /// depends on them, so an edit that changes their labels parses it all.
+    var definitions: [NotebookLinkOccurrence] = []
 }
 
 struct MarkdownSyntaxIncrementalResult: Equatable {
@@ -109,9 +112,12 @@ struct MarkdownSyntaxIncrementalResult: Equatable {
 enum MarkdownSyntax {
     /// `timeSums` leaves out underline headings, so the time calculator can
     /// read `=` lines as sums and a `---` separator doesn't end a sum.
+    /// `definitions` are the note's link reference definitions outside
+    /// `text`, in its coordinates.
     static func parse(
         _ text: String, isDocumentStart: Bool = true, timeSums: Bool = false,
-        blockContext: NotebookLinkParser.BlockContext = .init()
+        blockContext: NotebookLinkParser.BlockContext = .init(),
+        definitions: [NotebookLinkOccurrence] = []
     ) -> MarkdownSyntaxResult {
         let source = contiguousSource(text)
         let lines = lineRanges(in: source)
@@ -120,8 +126,12 @@ enum MarkdownSyntax {
         )
         let fences = fencedCodeRanges(in: source, lines: lines, roles: linkContext.lineRoles)
         let fenced = fences.ranges
+        // A definition's title is text, as for the link parser.
         let (inline, unclosed, codeMarkers) = inlineCodeRanges(
-            in: source, excluding: fenced, roles: linkContext.lineRoles
+            in: source,
+            excluding: (fenced + linkContext.definitions.map(\.range))
+                .sorted { $0.location < $1.location },
+            roles: linkContext.lineRoles
         )
         let codeRanges = (fenced + inline).sorted { left, right in
             if left.location == right.location {
@@ -150,8 +160,8 @@ enum MarkdownSyntax {
         )
         let rules = appendRuleSpans(
             in: source, lines: lines, fenced: fenced, tableLines: tableLines,
-            context: linkContext.ranges, timeSums: timeSums,
-            spans: &spans
+            context: linkContext.ranges, definitions: linkContext.definitions,
+            timeSums: timeSums, spans: &spans
         )
         let containerHeadings = appendLineSpans(
             in: source,
@@ -165,9 +175,14 @@ enum MarkdownSyntax {
             paragraphRuns: &paragraphRuns
         )
         let links = appendLinkSpans(in: source, excluding: codeRanges, spans: &spans,
-                                    blocks: linkContext)
+                                    blocks: linkContext,
+                                    definitions: linkContext.definitions + definitions)
+        // A definition stays as written: no escapes or paired markers.
+        let definitionRanges = linkContext.definitions.map(\.range)
+        let plainRanges = (codeRanges + definitionRanges).sorted { $0.location < $1.location }
         appendEscapeSpans(
-            in: source, excluding: [codeRanges, linkContext.ranges, links.addresses],
+            in: source,
+            excluding: [codeRanges, linkContext.ranges, links.addresses, definitionRanges],
             spans: &spans
         )
         let emphasis = appendEmphasisSpans(
@@ -185,14 +200,14 @@ enum MarkdownSyntax {
             in: source,
             marker: ASCII.equals,
             role: .highlight,
-            excluding: codeRanges,
+            excluding: plainRanges,
             spans: &spans
         )
         appendPairedSpans(
             in: source,
             marker: ASCII.tilde,
             role: .strikethrough,
-            excluding: codeRanges,
+            excluding: plainRanges,
             spans: &spans
         )
         // Parse inline syntax independently in each source cell. Global
@@ -200,10 +215,12 @@ enum MarkdownSyntax {
         spans.removeAll { span in
             tableLines.contains { overlaps(span.range, $0) }
         }
+        let cellLabels = NotebookLinkParser.Labels(
+            tables.isEmpty ? [] : linkContext.definitions + definitions)
         for table in tables {
             for row in [table.header] + table.rows {
                 for cell in row.cells where cell.length > 0 {
-                    let local = inlineSpans(in: source.substring(with: cell))
+                    let local = inlineSpans(in: source.substring(with: cell), labels: cellLabels)
                     spans.append(contentsOf: local.map { span in
                         MarkdownStyleSpan(
                             range: offset(span.range, by: cell.location),
@@ -271,6 +288,7 @@ enum MarkdownSyntax {
         result.tables = tables
         result.linkContextRanges = linkContext.ranges
         result.restartContexts = restartContexts
+        result.definitions = linkContext.definitions
         return result
     }
 
@@ -351,14 +369,17 @@ enum MarkdownSyntax {
         }
     }
 
-    private static func inlineSpans(in text: String) -> [MarkdownStyleSpan] {
+    private static func inlineSpans(
+        in text: String, labels: NotebookLinkParser.Labels = .init([])
+    ) -> [MarkdownStyleSpan] {
         let source = contiguousSource(text)
         let (code, unclosed, markers) = inlineCodeRanges(in: source, excluding: [])
         var spans = code.map { MarkdownStyleSpan(range: $0, role: .code) }
             + unclosed.map { MarkdownStyleSpan(range: $0, role: .unclosedCode) }
             + markers.map { MarkdownStyleSpan(range: $0, role: .codeMarker) }
         let links = appendLinkSpans(in: source, excluding: code, spans: &spans,
-                                    allowFrontmatter: false, readsBlocks: false)
+                                    allowFrontmatter: false, readsBlocks: false,
+                                    labels: labels)
         _ = appendEmphasisSpans(
             in: source, excluding: code, links: links.emphasisLinks, blockBoundaries: [],
             spans: &spans
@@ -465,8 +486,14 @@ enum MarkdownSyntax {
             // A full parse remains the correctness fallback for those cases.
             guard newEnd - start <= 65_536 else { return nil }
             let region = NSRange(location: start, length: newEnd - start)
+            let outside = previousResult.definitions.compactMap { definition in
+                definition.range.location < start ? offset(definition, by: -start)
+                    : definition.range.location >= oldEnd
+                    ? offset(definition, by: changeInLength - start) : nil
+            }
             let local = parse(source.substring(with: region), isDocumentStart: start == 0,
-                              timeSums: timeSums, blockContext: startContext)
+                              timeSums: timeSums, blockContext: startContext,
+                              definitions: outside)
             // A distant fence edit can expose a table within this region.
             // Tables are not spliced into incremental results yet.
             guard local.tables.isEmpty else { return nil }
@@ -497,6 +524,16 @@ enum MarkdownSyntax {
         let line = replacement.new
         let local = replacement.syntax
         let delta = changeInLength
+        let definitions = previousResult.definitions.compactMap { definition in
+            definition.range.location < previousLine.location ? definition
+                : definition.range.location >= NSMaxRange(previousLine)
+                ? offset(definition, by: delta) : nil
+        } + local.definitions.map { offset($0, by: line.location) }
+        // A reference outside the region can gain or lose its definition.
+        func labels(_ definitions: [NotebookLinkOccurrence]) -> Set<String> {
+            Set(definitions.compactMap { $0.label.map(NotebookLinkParser.normalizedLabel) })
+        }
+        guard labels(definitions) == labels(previousResult.definitions) else { return nil }
         // A blank line after a pipe-free body row is a table boundary. Treat
         // touching either edge like overlap so edits can grow or shrink it.
         guard !previousResult.tables.contains(where: { table in
@@ -569,6 +606,7 @@ enum MarkdownSyntax {
             return range.location >= NSMaxRange(previousLine) ? offset(range, by: delta) : range
         } + local.linkContextRanges.map { offset($0, by: start) }
         result.linkContextRanges.sort { $0.location < $1.location }
+        result.definitions = definitions.sorted { $0.range.location < $1.range.location }
         return MarkdownSyntaxIncrementalResult(
             result: result,
             invalidatedRange: line
@@ -687,6 +725,16 @@ enum MarkdownSyntax {
             range: offset(row.range, by: delta),
             cells: row.cells.map { offset($0, by: delta) }
         )
+    }
+
+    private static func offset(
+        _ link: NotebookLinkOccurrence, by delta: Int
+    ) -> NotebookLinkOccurrence {
+        NotebookLinkOccurrence(
+            range: offset(link.range, by: delta),
+            destinationRange: offset(link.destinationRange, by: delta),
+            destination: link.destination, label: link.label, kind: link.kind,
+            isEmbed: link.isEmbed, isComplete: link.isComplete, form: link.form)
     }
 
     private static func offset(
@@ -1235,16 +1283,20 @@ enum MarkdownSyntax {
         fenced: [NSRange],
         tableLines: [NSRange],
         context: [NSRange],
+        definitions: [NotebookLinkOccurrence] = [],
         timeSums: Bool,
         spans: inout [MarkdownStyleSpan]
     ) -> (headings: [NSRange], lines: [Int: MarkdownParagraphRun?]) {
         let content = lines.map {
             NSRange(location: $0.location, length: contentEnd(for: $0, in: source) - $0.location)
         }
-        let tableStarts = Set(tableLines.map(\.location))
+        // A definition leaves no paragraph text for an underline.
+        let excludedStarts = Set(tableLines.map(\.location)).union(definitions.map {
+            source.lineRange(for: NSRange(location: $0.range.location, length: 0)).location
+        })
         func isExcluded(_ index: Int) -> Bool {
             let location = lines[index].location
-            return tableStarts.contains(location) || isContained(location, in: fenced)
+            return excludedStarts.contains(location) || isContained(location, in: fenced)
                 || isContained(location, in: context)
         }
         func marker(_ line: NSRange) -> NSRange {
@@ -1400,17 +1452,43 @@ enum MarkdownSyntax {
         allowFrontmatter: Bool = true,
         context: NotebookLinkParser.BlockContext = .init(),
         readsBlocks: Bool = true,
-        blocks: NotebookLinkParser.IncrementalContext? = nil
+        blocks: NotebookLinkParser.IncrementalContext? = nil,
+        definitions: [NotebookLinkOccurrence] = [],
+        labels: NotebookLinkParser.Labels? = nil
     ) -> (addresses: [NSRange], emphasisLinks: [EmphasisLink]) {
         var addresses: [NSRange] = []
         var emphasisLinks: [EmphasisLink] = []
-        let links = blocks.map {
-            NotebookLinkParser.parse(source as String, includingIncomplete: true, excluding: $0)
-        } ?? NotebookLinkParser.parse(source as String, includingIncomplete: true,
-                                      allowFrontmatter: allowFrontmatter, context: context,
-                                      readsBlocks: readsBlocks)
+        let blocks = blocks ?? NotebookLinkParser.incrementalContext(
+            in: source as String, allowFrontmatter: allowFrontmatter, context: context,
+            readsBlocks: readsBlocks)
+        let links = labels.map {
+            NotebookLinkParser.parse(source as String, includingIncomplete: true, excluding: blocks,
+                                     labels: $0)
+        } ?? NotebookLinkParser.parse(source as String, includingIncomplete: true, excluding: blocks,
+                                      definitions: definitions)
         for link in links {
             guard !isContained(link.range.location, in: codeRanges) else { continue }
+            switch link.form {
+            case .definition:
+                // The label and title stay plain text; the destination opens.
+                emphasisLinks.append(EmphasisLink(
+                    start: link.range.location, label: nil, end: NSMaxRange(link.range)
+                ))
+                spans.append(MarkdownStyleSpan(range: link.destinationRange, role: .link))
+                continue
+            case .reference:
+                let label = NSRange(location: link.range.location + (link.isEmbed ? 2 : 1),
+                                    length: ((link.label ?? "") as NSString).length)
+                emphasisLinks.append(EmphasisLink(
+                    start: link.range.location, label: label, end: NSMaxRange(link.range)
+                ))
+                if !link.isEmbed {
+                    spans.append(MarkdownStyleSpan(range: link.range, role: .link))
+                }
+                continue
+            case .inline:
+                break
+            }
             switch link.kind {
             case .url:
                 emphasisLinks.append(EmphasisLink(

@@ -436,8 +436,10 @@ def expected_records(case, src, tree):
             add("link-paint", a, b)
             literal.append((a, b))
     for i, line in enumerate(src.lines):
-        if re.match(rb" {0,3}\[(?!\^)[^]]+\]:", line) and i not in meaningful:
-            definitions.append((src.starts[i], src.ends[i]))
+        m = re.match(rb"((?: {0,3}>)* {0,3})\[(?!\^)(?:\\.|[^]\\])+\]:", line)
+        if m and i not in meaningful:
+            # From the `[`, so quote markers before it still count.
+            definitions.append((src.starts[i] + m.end(1), src.ends[i]))
     for a, b in definitions:
         src.add(raw, "mask", a, b)
     literal += definitions

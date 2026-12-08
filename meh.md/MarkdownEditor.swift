@@ -720,7 +720,8 @@ final class MarkdownTextView: NSTextView {
             // The pointer belongs to the visible label, including each wrapped
             // line. Hidden destinations and trailing blank space stay editable.
             let range: NSRange
-            if flags == .command { range = link.range }
+            if flags == .command { range = link.openingRange }
+            else if link.form == .definition { range = link.destinationRange }
             else if link.kind == .markdown {
                 range = NSRange(location: link.range.location + 1,
                     length: (link.label ?? "").utf16.count)
@@ -1007,7 +1008,7 @@ final class MarkdownTextView: NSTextView {
             let rect = convert(window.convertFromScreen(screenRect), from: nil)
             guard rect.width > 1, rect.contains(point),
                   let link = links.first(where: {
-                      !$0.isEmbed && NSLocationInRange(candidate, $0.range)
+                      !$0.isEmbed && NSLocationInRange(candidate, $0.openingRange)
                   }) else { continue }
             if flags == .command || MarkdownLivePreview.conceals(
                 link.range, in: source, snapshot: snapshot
@@ -2735,7 +2736,9 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
             return nil
         }
         let labelRange: NSRange
-        if link.kind == .markdown {
+        if link.form == .definition {
+            labelRange = link.destinationRange
+        } else if link.kind == .markdown {
             labelRange = NSRange(location: link.range.location + 1,
                                  length: (link.label ?? "").utf16.count)
         } else if link.label != nil {
@@ -2824,9 +2827,9 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         guard let position = closestPosition(to: point) else { return nil }
         let offset = self.offset(from: beginningOfDocument, to: position)
         guard let link = NotebookLinkParser.parse(text ?? "").first(where: {
-            !$0.isEmbed && NSLocationInRange(offset, $0.range)
-        }), let start = self.position(from: beginningOfDocument, offset: link.range.location),
-            let end = self.position(from: start, offset: link.range.length),
+            !$0.isEmbed && NSLocationInRange(offset, $0.openingRange)
+        }), let start = self.position(from: beginningOfDocument, offset: link.openingRange.location),
+            let end = self.position(from: start, offset: link.openingRange.length),
             let range = textRange(from: start, to: end),
             selectionRects(for: range).contains(where: {
                 $0.rect.insetBy(dx: -4, dy: -4).contains(point)

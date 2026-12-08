@@ -132,7 +132,12 @@ enum MarkdownLivePreview {
             },
             uniquingKeysWith: { first, _ in first }
         )
+        // A definition stays as written, even a destination like `<[Road]>`.
+        let definitionDestinations = Set(result.definitions.map(\.destinationRange.location))
         for span in result.spans {
+            if case .link = span.role, definitionDestinations.contains(span.range.location) {
+                continue
+            }
             collapsed.append(contentsOf: markerRanges(for: span, in: source))
             switch span.role {
             case .blockquoteMarker, .rule:
@@ -397,13 +402,15 @@ enum MarkdownLivePreview {
             return [NSRange(location: start, length: 2),
                     NSRange(location: NSMaxRange(range) - 2, length: 2)]
         }
+        // `[text](destination)`, and the references `[text][label]`,
+        // `[label][]` and `[label]`: only the text shows.
         guard source.character(at: range.location) == 91,
               let labelEnd = closingBracket(
                   after: range.location,
                   before: NSMaxRange(range),
                   in: source
-              ), labelEnd + 1 < NSMaxRange(range),
-              source.character(at: labelEnd + 1) == 40 else { return [] }
+              ), labelEnd + 1 == NSMaxRange(range)
+                || [40, 91].contains(source.character(at: labelEnd + 1)) else { return [] }
         return [
             NSRange(location: range.location, length: 1),
             NSRange(
