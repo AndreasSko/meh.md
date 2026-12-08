@@ -383,39 +383,52 @@ final class RecentNotesUITests: XCTestCase {
         let source = (1...45).map { "Moon log \($0)" }
             .joined(separator: "\n")
         editor.typeText(source)
-        // Dismiss typing, then establish a reading viewport away from the caret.
+        // Establish a reading viewport away from the caret.
         editor.swipeDown()
         editor.swipeDown()
         editor.swipeDown()
         editor.swipeUp()
         // XCTest can finish a swipe while the native scroll view decelerates.
         Thread.sleep(forTimeInterval: 1)
-        let before = try topVisibleReadingLine(in: app, editor: editor)
-        capture(app, name: "Reading viewport before background")
+        let beforeScreenshot = app.screenshot()
+        capture(beforeScreenshot, name: "Reading viewport before background")
+        // The navigation controls can cover the top lines after relaunch,
+        // and the keyboard can still cover the bottom before backgrounding.
+        let anchorY = editor.frame.height / 3
+        let before = try XCTUnwrap(
+            readingLines(in: beforeScreenshot, app: app, editor: editor).min {
+                abs($0.y - anchorY) < abs($1.y - anchorY)
+            },
+            "Expected a visible Moon log entry before backgrounding"
+        )
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         XCTAssertEqual(editor.value as? String, source)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
-        let after = try topVisibleReadingLine(in: app, editor: editor)
-        XCTAssertEqual(after.text, before.text)
-        XCTAssertEqual(after.y, before.y, accuracy: 8)
-        capture(app, name: "Restored reading viewport after relaunch")
+        let afterScreenshot = app.screenshot()
+        capture(afterScreenshot, name: "Restored reading viewport after relaunch")
+        let after = try XCTUnwrap(
+            readingLines(in: afterScreenshot, app: app, editor: editor).first {
+                $0.text == before.text
+            },
+            "Expected \(before.text) to remain visible after relaunch"
+        )
+        XCTAssertEqual(after.y, before.y, accuracy: 8, "\(before.text) moved after relaunch")
     }
 
-    private func topVisibleReadingLine(
-        in app: XCUIApplication, editor: XCUIElement
-    ) throws -> (text: String, y: CGFloat) {
-        let screenshot = app.screenshot().image
-        let image = try XCTUnwrap(screenshot.cgImage)
+    private func readingLines(
+        in screenshot: XCUIScreenshot, app: XCUIApplication, editor: XCUIElement
+    ) throws -> [(text: String, y: CGFloat)] {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
         try VNImageRequestHandler(cgImage: image).perform([request])
         let frame = editor.frame
         let screen = app.frame
-        let lines = (request.results ?? []).compactMap { observation
+        return (request.results ?? []).compactMap { observation
             -> (text: String, y: CGFloat)? in
             guard let text = observation.topCandidates(1).first?.string,
                   text.hasPrefix("Moon log ") else { return nil }
@@ -427,7 +440,6 @@ final class RecentNotesUITests: XCTestCase {
             guard frame.contains(center) else { return nil }
             return (text, center.y - frame.minY)
         }
-        return try XCTUnwrap(lines.min { $0.y < $1.y })
     }
     #endif
 
@@ -555,10 +567,14 @@ final class RecentNotesUITests: XCTestCase {
 
     private func capture(_ app: XCUIApplication, name: String) {
         #if os(macOS)
-        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        capture(app.windows.firstMatch.screenshot(), name: name)
         #else
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        capture(app.screenshot(), name: name)
         #endif
+    }
+
+    private func capture(_ screenshot: XCUIScreenshot, name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

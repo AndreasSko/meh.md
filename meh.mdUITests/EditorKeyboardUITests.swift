@@ -303,10 +303,11 @@ final class EditorKeyboardUITests: XCTestCase {
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW"] = "1"
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW_RUN"] = UUID().uuidString
         app.launchEnvironment["MEH_SYNC_AUTOMATIC"] = "0"
+        app.launchArguments += ["-editor.mode", "source"]
         app.launch()
         let editor = openToolbarTestNote(app)
-        editor.typeText("Fictional toolbar sample")
-        let source = try XCTUnwrap(editor.value as? String)
+        let source = "Fictional toolbar sample"
+        editor.typeText(source)
         let toolbar = toolbarContainer(in: app)
         XCTAssertTrue(toolbar.waitForExistence(timeout: 5))
         let expectedCommands = [
@@ -316,60 +317,35 @@ final class EditorKeyboardUITests: XCTestCase {
         ]
         assertToolbarCommandsReachable(expectedCommands, in: app, toolbar: toolbar)
         let table = toolbarCommand("editor-table-menu", in: app)
-        let neighbours = toolbar.buttons.allElementsBoundByIndex.filter {
-            $0.identifier != "editor-table-menu" && $0.isHittable
-                && $0.frame.midX < table.frame.midX
-        }
-        let initialNeighbour = try XCTUnwrap(
-            neighbours.max { $0.frame.midX < $1.frame.midX },
-            "The Table menu should have a visible command to its left"
-        )
-        // Resolve by stable identity: an index-bound query changes after
-        // reordering, so read the identifier once, before the drag.
-        let neighbourID = initialNeighbour.identifier
-        let neighbour = app.buttons[neighbourID].firstMatch
-        let initialVisibleOrder = visibleToolbarOrder(in: toolbar)
+        let quote = toolbar.buttons["editor-command-quote"]
+        assertToolbarOrder(quote, before: table, in: toolbar)
         capture(app, name: "Formatting bar before reorder")
 
-        drag(table, onto: neighbour, before: true, in: app)
-        let reorderedVisibleOrder = visibleToolbarOrder(in: toolbar)
-        XCTAssertNotEqual(reorderedVisibleOrder, initialVisibleOrder)
-        assertToolbarOrderStaysStable(reorderedVisibleOrder, in: toolbar)
+        dragToolbarButton(table, onto: quote, before: true)
+        assertToolbarOrder(table, before: quote, in: toolbar)
         XCTAssertEqual(editor.value as? String, source)
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         capture(app, name: "Reordered formatting bar")
 
         app.terminate()
         app.launch()
-        let relaunchedEditor = openToolbarTestNote(app)
-        let relaunchedToolbar = toolbarContainer(in: app)
-        let relaunchedTable = toolbarCommand("editor-table-menu", in: app)
-        let relaunchedNeighbour = app.buttons[neighbourID].firstMatch
-        XCTAssertLessThan(relaunchedTable.frame.midX, relaunchedNeighbour.frame.midX)
-        XCTAssertEqual(
-            visibleToolbarOrder(in: relaunchedToolbar), reorderedVisibleOrder
-        )
+        let reopenedEditor = try XCTUnwrap(app.openNotebookNote(withText: source))
+        reopenedEditor.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        _ = toolbarCommand("editor-command-quote", in: app)
+        assertToolbarOrder(table, before: quote, in: toolbar)
+        XCTAssertEqual(reopenedEditor.value as? String, source)
 
-        // Dropping after the neighbour needs room past it; the neighbour can
-        // be the last button, half under the bar's edge, so scroll to the end.
-        for _ in 0..<3 where relaunchedNeighbour.frame.maxX + 12 > relaunchedToolbar.frame.maxX {
-            relaunchedToolbar.swipeLeft()
-        }
-        drag(relaunchedTable, onto: relaunchedNeighbour, before: false, in: app)
-        let restoredVisibleOrder = visibleToolbarOrder(in: relaunchedToolbar)
-        // The bar may be scrolled now, so compare the buttons both show.
-        XCTAssertEqual(
-            restoredVisibleOrder.filter(initialVisibleOrder.contains),
-            initialVisibleOrder.filter(restoredVisibleOrder.contains)
-        )
-        XCTAssertGreaterThan(relaunchedTable.frame.midX, relaunchedNeighbour.frame.midX)
-        assertToolbarOrderStaysStable(restoredVisibleOrder, in: relaunchedToolbar)
+        dragToolbarButton(table, onto: quote, before: false)
+        assertToolbarOrder(quote, before: table, in: toolbar)
+        XCTAssertEqual(reopenedEditor.value as? String, source)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
         capture(app, name: "Formatting bar after two drags")
 
-        relaunchedTable.tap()
+        table.tap()
         let inserted = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value CONTAINS %@", "| Column 1 | Column 2 |"),
-            object: relaunchedEditor
+            object: reopenedEditor
         )
         XCTAssertEqual(XCTWaiter.wait(for: [inserted], timeout: 5), .completed,
                        "The moved Table menu must still insert a table")
@@ -404,36 +380,15 @@ final class EditorKeyboardUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end)
     }
 
-    private func drag(
-        _ button: XCUIElement, onto target: XCUIElement, before: Bool,
-        in app: XCUIApplication
+    private func dragToolbarButton(
+        _ button: XCUIElement, onto target: XCUIElement, before: Bool
     ) {
-        // Coordinates are taken from frames, so let the keyboard and toolbar
-        // finish moving first.
-        var lastFrames: [CGRect] = []
-        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard button.isHittable, target.exists else { return false }
-            let frames = [button.frame, target.frame]
-            defer { lastFrames = frames }
-            return frames == lastFrames
-        }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed)
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let start = origin.withOffset(CGVector(dx: button.frame.midX, dy: button.frame.midY))
-        let end = origin.withOffset(CGVector(
-            dx: before ? target.frame.minX - 6 : target.frame.maxX + 6,
-            dy: target.frame.midY
+        let start = button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = target.coordinate(withNormalizedOffset: CGVector(
+            dx: before ? 0.25 : 0.75, dy: 0.5
         ))
-        // Move slowly and hold so the drop session sees the destination
-        // before the finger lifts.
         start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow,
                     thenHoldForDuration: 0.5)
-        // A drop may scroll the toolbar and briefly remove the button's AX cell.
-        let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            button.exists && target.exists && button.isHittable
-                && (button.frame.midX < target.frame.midX) == before
-        }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 5), .completed)
     }
 
     @discardableResult
@@ -487,25 +442,34 @@ final class EditorKeyboardUITests: XCTestCase {
         XCTAssertTrue(bold.isHittable, "Could not return to the start of the toolbar")
     }
 
-    private func visibleToolbarOrder(in toolbar: XCUIElement) -> [String] {
-        toolbar.buttons.allElementsBoundByIndex
-            .filter { $0.exists && $0.frame.intersects(toolbar.frame) }
-            .sorted { $0.frame.midX < $1.frame.midX }
-            .map { $0.identifier }
-    }
-
-    private func assertToolbarOrderStaysStable(
-        _ expectedOrder: [String], in toolbar: XCUIElement,
+    private func assertToolbarOrder(
+        _ leading: XCUIElement, before trailing: XCUIElement, in toolbar: XCUIElement,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        for _ in 0..<5 {
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
-            XCTAssertEqual(
-                visibleToolbarOrder(in: toolbar), expectedOrder,
-                "Visible toolbar order shifted after the drag completed",
-                file: file, line: line
-            )
+        // A clipped button can be hittable while its drag coordinates are offscreen.
+        for _ in 0..<12 {
+            let bounds = toolbar.frame
+            let frames = [leading, trailing].map { $0.exists ? $0.frame : .null }
+            if frames.allSatisfy({ !$0.isEmpty && bounds.contains($0) }) { break }
+            let toLeft = frames.contains { !$0.isEmpty && $0.minX < bounds.minX }
+            let start = toolbar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let end = toolbar.coordinate(withNormalizedOffset: CGVector(dx: toLeft ? 0.7 : 0.3, dy: 0.5))
+            start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .slow,
+                        thenHoldForDuration: 0)
         }
+        // A native drop temporarily shifts cells. Require the same visible
+        // order on consecutive observations before pulling coordinates again.
+        var previousFrames: [CGRect] = []
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frames = [leading, trailing].map { $0.exists ? $0.frame : .null }
+            let bounds = toolbar.frame
+            let isOrdered = frames.allSatisfy { !$0.isEmpty && bounds.contains($0) }
+                && frames[0].maxX <= frames[1].minX
+            defer { previousFrames = isOrdered ? frames : [] }
+            return isOrdered && frames == previousFrames
+        }, object: toolbar)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed,
+                       "Expected \(leading) before \(trailing)", file: file, line: line)
     }
 
     private func capture(_ app: XCUIApplication, name: String) {

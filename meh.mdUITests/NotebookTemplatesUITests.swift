@@ -78,7 +78,7 @@ final class NotebookTemplatesUITests: XCTestCase {
         let fromTemplate = springboard.buttons["New from Template"]
         XCTAssertTrue(fromTemplate.waitForExistence(timeout: 5))
         XCTAssertTrue(springboard.buttons["New Note"].exists)
-        fromTemplate.tap()
+        springboard.withoutIdleWait { fromTemplate.tap() }
         let choice = app.buttons["notebook-template-choice-" + sourceID]
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["notebook-template-options-" + sourceID].exists,
@@ -92,7 +92,7 @@ final class NotebookTemplatesUITests: XCTestCase {
 
         openAppIconMenu(springboard)
         XCTAssertTrue(fromTemplate.waitForExistence(timeout: 5))
-        fromTemplate.tap()
+        springboard.withoutIdleWait { fromTemplate.tap() }
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
         choice.tap()
         let editor = app.textViews["markdown-editor"]
@@ -109,7 +109,7 @@ final class NotebookTemplatesUITests: XCTestCase {
         openAppIconMenu(springboard)
         let newNote = springboard.buttons["New Note"]
         XCTAssertTrue(newNote.waitForExistence(timeout: 5))
-        newNote.tap()
+        springboard.withoutIdleWait { newNote.tap() }
         commitBlankNote(in: app)
         XCTAssertEqual(editor.value as? String, "",
                        "The existing app-icon New Note shortcut must remain intact")
@@ -193,9 +193,13 @@ final class NotebookTemplatesUITests: XCTestCase {
 
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        editor.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        // XCTest's editor hit point can resolve to the hosted title. Tap the
+        // center of the editor frame to exercise a touch in the note body.
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        assertKeyboardFocus(on: editor)
         editor.typeText("# {{ti")
+        XCTAssertEqual(editor.value as? String, "# {{ti",
+                       "Variable input must reach the template body")
         let title = app.buttons["snippet-variable-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5),
                       "Template sources should offer variable suggestions")
@@ -315,7 +319,7 @@ final class NotebookTemplatesUITests: XCTestCase {
             }
             XCTAssertTrue(icon.waitForExistence(timeout: 5))
             XCTAssertTrue(icon.isHittable)
-            icon.press(forDuration: 1)
+            springboard.withoutIdleWait { icon.press(forDuration: 1) }
             if springboard.buttons["New Note"].waitForExistence(timeout: 5) { return }
         }
         XCTFail("Expected the app icon's quick actions")

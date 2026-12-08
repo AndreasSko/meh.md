@@ -215,14 +215,6 @@ final class WritingFlowUITests: XCTestCase {
             .matching(identifier: "note-save-status").firstMatch
     }
 
-    private func assertKeyboardFocus(on element: XCUIElement) {
-        let focused = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "hasKeyboardFocus == true"),
-            object: element
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed)
-    }
-
     private func submitTitle(_ field: XCUIElement) {
         #if os(macOS)
         field.typeKey(.return, modifierFlags: [])

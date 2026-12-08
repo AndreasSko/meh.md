@@ -73,6 +73,10 @@ final class NotebookDragUITests: XCTestCase {
         collapse(destination, in: app)
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
 
+        #if targetEnvironment(simulator)
+        // The simulator can drop the first synthesized chord after the drag.
+        app.typeKey(.command, modifierFlags: [])
+        #endif
         app.typeKey("z", modifierFlags: .command)
         collapse(destination, in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 5))
@@ -312,14 +316,14 @@ final class NotebookDragUITests: XCTestCase {
     func testSelectedNotesDragTogetherAndKeepTheirSource() throws {
         let app = launchNotebook(fixture: true)
         let folder = createFolder("00 Inbox", rootSortBeforeLookup: "Name, A–Z", in: app)
-        scrollToTop(until: title(of: folder, in: app), in: app)
-        let first = row(named: "01 Field observation", prefix: "notebook-sidebar-note-", in: app)
-        let second = row(named: "02 Field observation", prefix: "notebook-sidebar-note-", in: app)
-        let third = row(named: "03 Field observation", prefix: "notebook-sidebar-note-", in: app)
         #if os(iOS)
         activate(appMenu(in: app))
         activate(app.descendants(matching: .any)["notebook-select-items"])
         #endif
+        revealFolderAtTop(folder, in: app)
+        let first = row(named: "01 Field observation", prefix: "notebook-sidebar-note-", in: app)
+        let second = row(named: "02 Field observation", prefix: "notebook-sidebar-note-", in: app)
+        let third = row(named: "03 Field observation", prefix: "notebook-sidebar-note-", in: app)
         activate(title(of: first, in: app))
         #if os(macOS)
         let secondTitle = title(of: second, in: app)
@@ -347,6 +351,9 @@ final class NotebookDragUITests: XCTestCase {
         app.terminate()
         app.launch()
         showSidebar(app)
+        #if os(iOS)
+        revealFolderAtTop(folder, in: app)
+        #endif
         expand(folder, in: app)
         assertOrder([folder, first, second, third], in: app)
         collapse(folder, in: app)
@@ -957,16 +964,34 @@ final class NotebookDragUITests: XCTestCase {
         #endif
     }
 
-    private func scrollToTop(until target: XCUIElement, in app: XCUIApplication) {
+    private func revealFolderAtTop(_ folder: XCUIElement, in app: XCUIApplication) {
+        let target = title(of: folder, in: app)
+        #if os(iOS)
+        let list = app.collectionViews.firstMatch
+        let files = app.buttons["notebook-tree-toggle"]
+        #endif
+        func isRevealed() -> Bool {
+            guard target.exists, target.isHittable else { return false }
+            #if os(iOS)
+            // A hittable title can still sit under the pinned Files header.
+            // Both the drop point and the disclosure need a clear row.
+            let rowFrame = folder.frame
+            let headerFrame = files.frame
+            return !rowFrame.isEmpty && !headerFrame.isEmpty
+                && list.frame.contains(rowFrame) && rowFrame.minY >= headerFrame.maxY
+            #else
+            return true
+            #endif
+        }
         for _ in 0..<8 {
-            if target.exists, target.isHittable { return }
+            if isRevealed() { return }
             #if os(macOS)
             scrollMacBrowser(macSidebar(in: app), by: 600, in: app)
             #else
-            app.collectionViews.firstMatch.swipeDown(velocity: .slow)
+            list.swipeDown(velocity: .slow)
             #endif
         }
-        XCTAssertTrue(target.exists, "Expected target after bounded scrolling to the top")
+        XCTAssertTrue(isRevealed(), "Expected the destination folder fully revealed")
     }
 
     private func scrollBrowserToStart(in app: XCUIApplication) {

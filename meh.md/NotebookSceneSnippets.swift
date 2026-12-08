@@ -27,38 +27,47 @@ extension NotebookSceneState {
             editSnippet(id)
         }
         navigation.insertSnippet = { [weak self, weak navigation] id in
-            guard let self, let navigation, navigation === editorNavigation,
-                  !busy, historyBrowser == nil, let targetID = selectedID,
-                  session?.isEditingEnabled == true else { return }
-            guard let insert = navigation.prepareSnippetInsertion?() else {
-                errorMessage = String(localized:
-                    "Place the cursor in the note before inserting a snippet. For a table cell, switch to Markdown Source.")
-                return
-            }
-            let title = selectedPlacement.map {
-                NotebookNoteName.title(from: $0.displayName)
-            } ?? ""
-            let date = Date()
-            // A snippet or template source keeps the tokens for its own use.
-            let expands = !variableSourceNoteIDs.contains(targetID)
-            Task { @MainActor in
-                do {
-                    let source = try await replica.snippetText(id)
-                    guard selectedID == targetID, navigation === editorNavigation,
-                          !busy, historyBrowser == nil,
-                          session?.isEditingEnabled == true else { return }
-                    let text = expands ? NotebookSnippetText.expand(
-                        text: source, title: title, date: date
-                    ) : source
-                    guard insert(text) else {
-                        errorMessage = String(localized:
-                            "The note or cursor changed while the snippet was loading. Choose the snippet again.")
-                        return
-                    }
-                } catch {
-                    guard selectedID == targetID, navigation === editorNavigation else { return }
-                    errorMessage = error.localizedDescription
+            guard let self, let navigation else { return }
+            insertSnippet(id, in: navigation)
+        }
+    }
+
+    private func insertSnippet(
+        _ id: UUID, in navigation: MarkdownEditorNavigation, position: MarkdownEditorPosition? = nil,
+        revision: Data? = nil
+    ) {
+        guard navigation === editorNavigation, !busy, historyBrowser == nil,
+              let targetID = selectedID, let session, session.isEditingEnabled else { return }
+        guard let insert = navigation.prepareSnippetInsertion(
+            revision: revision, selection: position?.selection
+        ) else {
+            errorMessage = String(localized:
+                "Place the cursor in the note before inserting a snippet. For a table cell, switch to Markdown Source.")
+            return
+        }
+        let title = selectedPlacement.map {
+            NotebookNoteName.title(from: $0.displayName)
+        } ?? ""
+        let date = Date()
+        // A snippet or template source keeps the tokens for its own use.
+        let expands = !variableSourceNoteIDs.contains(targetID)
+        Task { @MainActor in
+            do {
+                let source = try await replica.snippetText(id)
+                guard selectedID == targetID, navigation === editorNavigation,
+                      !busy, historyBrowser == nil,
+                      self.session === session, session.isEditingEnabled else { return }
+                let text = expands ? NotebookSnippetText.expand(
+                    text: source, title: title, date: date
+                ) : source
+                guard (revision == nil || session.editorRevision == revision), insert(text) else {
+                    errorMessage = String(localized:
+                        "The note or cursor changed while the snippet was loading. Choose the snippet again.")
+                    return
                 }
+            } catch {
+                guard selectedID == targetID, navigation === editorNavigation else { return }
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -91,10 +100,11 @@ extension NotebookSceneState {
     }
 
     func returnAndInsertSnippet(_ snippetReturn: NotebookSnippetReturn) {
-        guard !busy, linkHistory.backTarget?.noteID == snippetReturn.noteID else { return }
+        guard !busy, let target = linkHistory.backTarget,
+              target.noteID == snippetReturn.noteID else { return }
         let navigationState = navigationState
         let onReturn: @MainActor () -> Void = { [self] in
-            navigationState.pendingSnippetInsertion = snippetReturn
+            navigationState.pendingSnippetInsertion = (snippetReturn, target)
             insertPendingSnippet()
         }
         navigateLinkHistory(back: true, onReturn: onReturn)
@@ -105,9 +115,17 @@ extension NotebookSceneState {
     func insertPendingSnippet() {
         guard let pending = navigationState.pendingSnippetInsertion, !busy else { return }
         navigationState.pendingSnippetInsertion = nil
-        guard selectedID == pending.noteID else { return }
-        editorNavigation.focusEditor?()
-        editorNavigation.insertSnippet?(pending.snippetID)
+        guard selectedID == pending.request.noteID else { return }
+        // A saved UTF-16 range only belongs to the revision that displayed it.
+        guard let revision = session?.editorRevision,
+              let data = pending.target.position(matching: revision),
+              let position = try? JSONDecoder().decode(MarkdownEditorPosition.self, from: data) else {
+            errorMessage = String(localized:
+                "The note changed. Place the cursor and choose the snippet again.")
+            return
+        }
+        insertSnippet(pending.request.snippetID, in: editorNavigation,
+                      position: position, revision: revision)
     }
 
     // MARK: Templates

@@ -463,7 +463,8 @@ extension NotebookSceneState {
         let position = editorNavigation.capturePosition?().flatMap {
             try? JSONEncoder().encode($0)
         }
-        return .init(noteID: selectedID, position: position)
+        return .init(noteID: selectedID, position: position,
+                     editorRevision: position == nil ? nil : editorNavigation.capturePositionRevision?())
     }
 
     func resetLinkJourney() {

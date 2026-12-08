@@ -39,7 +39,7 @@ final class MarkdownRenderedTableEditingUITests: XCTestCase {
         let expected = overflowSource.replacingOccurrences(of: "Sample", with: editedSample)
         XCTAssertTrue(waitForSource(editor) { $0 == expected })
         XCTAssertTrue(cell("markdown-table-cell-2-1", in: app).exists)
-        switchToSource(in: app)
+        setEditorDisplay("Markdown Source", in: app)
         XCTAssertTrue(cellEditor.waitForNonExistence(timeout: 5))
         XCTAssertEqual(editor.value as? String, expected)
         XCTAssertTrue(expected.contains("||  |  |\n"))
@@ -93,8 +93,9 @@ final class MarkdownRenderedTableEditingUITests: XCTestCase {
         expectedLines.remove(at: 2)
         let expected = expectedLines.joined(separator: "\n")
         XCTAssertTrue(waitForSource(editor) { $0 == expected })
-        XCTAssertTrue(cellEditor.isHittable)
-        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(cellEditor.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        assertKeyboardFocus(on: cellEditor)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     }
 
     func testAccessibilityTextSizeCellEditorRemainsVisible() {
@@ -124,7 +125,7 @@ final class MarkdownRenderedTableEditingUITests: XCTestCase {
     func testNativeUndoRestoresSourceAndActiveCell() {
         let (app, editor) = launchFixture()
         let cellEditor = activateFirstBodyCell(in: app)
-        cellEditor.typeText("!")
+        app.withoutIdleWait { cellEditor.typeText("!") }
         XCTAssertTrue(waitForSource(editor) {
             $0 != self.source && $0.replacingOccurrences(of: "!", with: "") == self.source
         })
@@ -137,15 +138,13 @@ final class MarkdownRenderedTableEditingUITests: XCTestCase {
         XCTAssertTrue(cell("markdown-table-cell-0-1", in: app).exists)
         capture(app, name: "Native undo restored the active rendered cell")
 
-        cellEditor.typeText("!")
+        app.withoutIdleWait { cellEditor.typeText("!") }
         XCTAssertTrue(waitForSource(editor) { $0 != self.source })
-        switchToSource(in: app)
+        setEditorDisplay("Markdown Source", in: app)
         XCTAssertTrue(cellEditor.waitForNonExistence(timeout: 5))
         undoWithKeyboard(in: app, focused: editor, source: editor)
         XCTAssertTrue(waitForSource(editor) { $0 == self.source })
-        app.buttons["notebook-note-actions"].tap()
-        app.buttons["Editor Display"].tap()
-        app.buttons["Live Preview"].tap()
+        setEditorDisplay("Live Preview", in: app)
         XCTAssertTrue(cellEditor.waitForExistence(timeout: 5))
         XCTAssertEqual(cellEditor.value as? String, "**Coastal walk**")
         XCTAssertTrue(cellEditor.isHittable)
@@ -213,6 +212,7 @@ final class MarkdownRenderedTableEditingUITests: XCTestCase {
         let (app, editor) = launchFixture()
         let cellEditor = activateFirstBodyCell(in: app)
         tableCommand("editor-command-table-next-cell", in: app).tap()
+        XCTAssertTrue(waitForSource(cellEditor) { $0 == "09:30" })
         cellEditor.typeText("09:30 | 🌊")
         let typed = source.replacingOccurrences(of: "09:30", with: "09:30 \\| 🌊")
         XCTAssertTrue(waitForSource(editor) { $0 == typed })
@@ -277,9 +277,7 @@ final class MarkdownRenderedTableEditingUITests: XCTestCase {
         title.typeText("\n")
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        app.buttons["notebook-note-actions"].tap()
-        app.buttons["Editor Display"].tap()
-        app.buttons["Live Preview"].tap()
+        setEditorDisplay("Live Preview", in: app)
         editor.tap()
         let fixture = fixtureSource ?? source
         editor.typeText(fixture)
@@ -321,14 +319,21 @@ final class MarkdownRenderedTableEditingUITests: XCTestCase {
         return editor
     }
 
-    private func switchToSource(in app: XCUIApplication) {
-        let actions = app.buttons["notebook-note-actions"].firstMatch
-        XCTAssertTrue(actions.waitForExistence(timeout: 5))
-        actions.tap()
-        app.buttons["Editor Display"].tap()
-        let source = app.buttons["Markdown Source"].firstMatch
-        XCTAssertTrue(source.waitForExistence(timeout: 5))
-        source.tap()
+    private func setEditorDisplay(_ mode: String, in app: XCUIApplication) {
+        // Hosted XCTest logs show missed animation notifications while
+        // these menu actions are already visible. Follow the menu state.
+        app.withoutIdleWait {
+            let actions = app.buttons["notebook-note-actions"].firstMatch
+            XCTAssertTrue(actions.waitForExistence(timeout: 5))
+            actions.tap()
+            let display = app.buttons["Editor Display"]
+            XCTAssertTrue(display.waitForExistence(timeout: 5))
+            display.tap()
+            let choice = app.buttons[mode].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            choice.tap()
+            XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
+        }
     }
 
     private func cell(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
@@ -409,7 +414,7 @@ final class MarkdownRenderedTableEditingUITests: XCTestCase {
         // unclear whether the simulator or the cell editor drops it. Resend
         // only while nothing changed, so a slow undo can't run twice.
         for _ in 0..<3 {
-            app.typeKey("z", modifierFlags: .command)
+            app.withoutIdleWait { app.typeKey("z", modifierFlags: .command) }
             if waitForSource(editor, where: { $0 != edited }) { break }
         }
     }

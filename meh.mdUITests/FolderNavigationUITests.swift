@@ -2,7 +2,7 @@ import XCTest
 
 #if os(iOS)
 final class FolderNavigationUITests: XCTestCase {
-    func testFolderTitleTogglesUnlessSelectingItems() throws {
+    func testFolderDisclosureTogglesUnlessSelectingItems() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW"] = "1"
@@ -30,13 +30,13 @@ final class FolderNavigationUITests: XCTestCase {
         XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
         XCTAssertEqual(disclosure.value as? String, "Collapsed")
 
-        title.tap()
+        disclosure.tap()
         XCTAssertEqual(disclosure.value as? String, "Expanded")
         let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "Folder expanded by title tap"
+        attachment.name = "Folder expanded by disclosure tap"
         attachment.lifetime = .keepAlways
         add(attachment)
-        title.tap()
+        disclosure.tap()
         XCTAssertEqual(disclosure.value as? String, "Collapsed")
 
         // The Files row spans the sidebar, so its width tracks the column.

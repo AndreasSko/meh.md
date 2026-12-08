@@ -45,7 +45,6 @@ final class MarkdownEditorNavigation {
     var captureHasEditingFocus: (() -> Bool)?
     var performCommand: ((MarkdownEditingCommand) -> Void)?
     var prepareCommand: ((MarkdownEditingCommand) -> (() -> Void)?)?
-    var prepareSnippetInsertion: (() -> ((String) -> Bool)?)?
     let snippetMenu = EditorSnippetMenuState()
     var insertSnippet: ((UUID) -> Void)?
     var editSnippet: ((UUID) -> Void)?
@@ -87,6 +86,8 @@ final class MarkdownEditorNavigation {
     var clearSearchMark: (() -> Void)?
     var searchLandingPosition: MarkdownEditorPosition?
     var capturePosition: (() -> MarkdownEditorPosition?)?
+    /// The displayed editor revision paired with `capturePosition`.
+    var capturePositionRevision: (() -> Data?)?
     var restorePosition: ((MarkdownEditorPosition) -> Void)?
     /// Calls back exactly once: when the selection is in place, or when a
     /// newer restore, search reveal, or edit takes over first.
@@ -152,22 +153,33 @@ extension MarkdownEditorNavigation {
 
 fileprivate struct MarkdownLinkInsertionView {
     weak var view: MarkdownTextView?
+    let revision: () -> Data?
 }
 
 extension MarkdownEditorNavigation {
-    /// Going Back from a link briefly attaches the outgoing and the
-    /// returning editor to the same navigation, in either order. Links go
-    /// into the focused editor, or else the latest editable one on screen, so
-    /// the outgoing editor can't take them with it.
-    func addLinkInsertion(_ view: MarkdownTextView) {
+    /// Going Back can briefly attach both native editors to this navigation.
+    /// Keep the live editors available so an outgoing view cannot replace
+    /// the editor that receives a link or snippet.
+    func addLinkInsertion(_ view: MarkdownTextView, revision: @escaping () -> Data?) {
         linkInsertionViews.removeAll { $0.view == nil || $0.view === view }
-        linkInsertionViews.append(MarkdownLinkInsertionView(view: view))
+        linkInsertionViews.append(MarkdownLinkInsertionView(view: view, revision: revision))
         insertLink = { [weak self] change, expected in
-            let views = (self?.linkInsertionViews ?? []).compactMap(\.view)
-                .filter { $0.window != nil && $0.isEditable }
-            guard let view = views.last(where: \.isEditingFocus) ?? views.last else { return false }
-            return view.insertNoteLink(change, expected: expected)
+            self?.editableInsertionView()?.insertNoteLink(change, expected: expected) == true
         }
+    }
+
+    private func editableInsertionView(revision: Data? = nil) -> MarkdownTextView? {
+        let views = linkInsertionViews.compactMap { attachment -> MarkdownTextView? in
+            guard let view = attachment.view, view.markdownLinkNavigation === self,
+                  view.window != nil, view.isEditable,
+                  revision == nil || attachment.revision() == revision else { return nil }
+            return view
+        }
+        return views.last(where: \.isEditingFocus) ?? views.last
+    }
+
+    func prepareSnippetInsertion(revision: Data?, selection: NSRange?) -> ((String) -> Bool)? {
+        editableInsertionView(revision: revision)?.preparedSnippetInsertion(at: selection)
     }
 }
 
@@ -182,7 +194,7 @@ extension MarkdownTextView {
 
     /// Capture before loading a snippet so an async result cannot edit a new
     /// note or a selection the user has moved in the meantime.
-    func preparedSnippetInsertion() -> ((String) -> Bool)? {
+    func preparedSnippetInsertion(at restoredSelection: NSRange? = nil) -> ((String) -> Bool)? {
         #if os(macOS)
         guard isEditable, !hasMarkedText(),
               !markdownCellController.isActive else { return nil }
@@ -195,6 +207,7 @@ extension MarkdownTextView {
         let source = text ?? ""
         let selection = selectedRange
         #endif
+        let insertion = source.clampedSelection(restoredSelection ?? selection)
         let navigation = markdownLinkNavigation
         let hadNavigation = navigation != nil
         return { [weak self, weak navigation] snippet in
@@ -211,9 +224,9 @@ extension MarkdownTextView {
                   !self.markdownState.isApplyingCommand else { return false }
             #endif
             let change = MarkdownEditingChange(
-                range: selection, replacement: snippet,
+                range: insertion, replacement: snippet,
                 selection: NSRange(
-                    location: selection.location
+                    location: insertion.location
                         + MarkdownEditingRules.firstBlankOffset(in: snippet),
                     length: 0
                 )
@@ -1385,9 +1398,6 @@ struct MarkdownEditor: NSViewRepresentable {
             parent.navigation?.prepareCommand = { [weak textView] command in
                 textView?.preparedMarkdownCommand(command)
             }
-            parent.navigation?.prepareSnippetInsertion = { [weak textView] in
-                textView?.preparedSnippetInsertion()
-            }
             let navigation = parent.navigation
             parent.navigation?.prepareToLeave = { [weak self, weak textView] in
                 guard let self, let textView else { return true }
@@ -1449,6 +1459,7 @@ struct MarkdownEditor: NSViewRepresentable {
                 guard let self, let textView else { return nil }
                 return self.capturePosition(in: textView)
             }
+            parent.navigation?.capturePositionRevision = { [weak self] in self?.displayedRevision }
             parent.navigation?.restorePosition = {
                 [weak self, weak textView] position in
                 guard let self, let textView else { return }
@@ -1462,7 +1473,7 @@ struct MarkdownEditor: NSViewRepresentable {
                 self.schedulePositionRestore(position, in: textView, completion: completion)
             }
             textView.markdownLinkNavigation = navigation
-            navigation?.addLinkInsertion(textView)
+            navigation?.addLinkInsertion(textView) { [weak self] in self?.displayedRevision }
             textView.markdownDidAttachToWindow = { [weak navigation] in
                 navigation?.didAttach()
             }
@@ -3678,9 +3689,6 @@ struct MarkdownEditor: UIViewRepresentable {
             parent.navigation?.prepareCommand = { [weak textView] command in
                 textView?.preparedMarkdownCommand(command)
             }
-            parent.navigation?.prepareSnippetInsertion = { [weak textView] in
-                textView?.preparedSnippetInsertion()
-            }
             let navigation = parent.navigation
             parent.navigation?.prepareToLeave = { [weak self, weak textView] in
                 guard let self, let textView else { return true }
@@ -3745,6 +3753,7 @@ struct MarkdownEditor: UIViewRepresentable {
                 guard let self, let textView else { return nil }
                 return self.capturePosition(in: textView)
             }
+            parent.navigation?.capturePositionRevision = { [weak self] in self?.displayedRevision }
             parent.navigation?.restorePosition = {
                 [weak self, weak textView] position in
                 guard let self, let textView else { return }
@@ -3767,7 +3776,7 @@ struct MarkdownEditor: UIViewRepresentable {
                 return textView.convert(textView.bounds, to: window).minY
             }
             textView.markdownLinkNavigation = navigation
-            navigation?.addLinkInsertion(textView)
+            navigation?.addLinkInsertion(textView) { [weak self] in self?.displayedRevision }
             textView.markdownDidAttachToWindow = { [weak navigation] in
                 navigation?.didAttach()
             }

@@ -277,6 +277,7 @@ final class NotebookLinksUITests: XCTestCase {
 
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        XCTAssertEqual(editor.value as? String, body)
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
         editor.typeText("More")
         let typed = XCTNSPredicateExpectation(
@@ -668,34 +669,11 @@ final class NotebookLinksUITests: XCTestCase {
         let newNote = app.newNoteButton
         XCTAssertTrue(newNote.waitForExistence(timeout: 15))
         activate(newNote)
-        let titleField = app.textFields["title-field"]
-        XCTAssertTrue(titleField.waitForExistence(timeout: 10))
-#if os(iOS)
-        titleField.tap()
-        let existing = titleField.value as? String ?? ""
-        titleField.typeText(
-            String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count + 4)
-        )
-        titleField.typeText(title)
-        if titleField.value as? String != title {
-            // Initial title focus can finish selecting the generated date
-            // during the first clear. Reset once against the settled value.
-            let current = titleField.value as? String ?? ""
-            titleField.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-            titleField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue,
-                                      count: current.count + 4))
-            titleField.typeText(title)
-        }
-        XCTAssertEqual(titleField.value as? String, title)
-        titleField.typeText("\n")
-#else
-        titleField.typeKey("a", modifierFlags: .command)
-        titleField.typeText(title)
-        titleField.typeKey(.return, modifierFlags: [])
-#endif
+        nameNewNote(title, in: app)
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
         assertTitle(title, in: app)
+        assertKeyboardFocus(on: editor)
         editor.typeText(body)
         XCTAssertEqual(editor.value as? String, body)
     }
@@ -738,9 +716,8 @@ final class NotebookLinksUITests: XCTestCase {
     }
 
     private func followFixtureLink(in app: XCUIApplication) {
-        // "See the project." starts at the title's left edge; the link spans
-        // about 35–115 pt from there. A share of the title's width would miss
-        // it on iPad, where the title is wider.
+        // The text starts at the title's left edge. A share of its width
+        // would miss the link on iPad, where the title is wider.
         let title = app.buttons["note-title"]
         let linkPoint = title.coordinate(
             withNormalizedOffset: CGVector(dx: 0, dy: 1)

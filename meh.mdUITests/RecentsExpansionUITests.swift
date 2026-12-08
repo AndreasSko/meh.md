@@ -232,9 +232,22 @@ final class RecentsExpansionUITests: XCTestCase {
         XCTAssertTrue((editor.value as? String ?? "").contains("meteor shower"))
         editor.tap()
         editor.typeText(" Still safely in Files.")
+        XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
-        showSidebar(app)
+        // The sidebar can appear briefly before the open note is restored.
+        let restoredEditor = app.textViews.matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@",
+            "markdown-editor", "Still safely in Files."
+        )).firstMatch
+        XCTAssertTrue(restoredEditor.waitForExistence(timeout: 15))
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let back = app.navigationBars.buttons["BackButton"]
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            back.tap()
+        }
+        XCTAssertTrue(recentToggle.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        if recentToggle.value as? String == "Collapsed" { recentToggle.tap() }
         XCTAssertTrue(target.waitForNonExistence(timeout: 5),
                       "Opening, editing and relaunching must keep it hidden")
         if recentToggle.value as? String == "Expanded" { recentToggle.tap() }

@@ -115,8 +115,11 @@ final class NotebookSnippetsUITests: XCTestCase {
             .waitForExistence(timeout: 5))
         editor.typeText("\n")
         XCTAssertEqual(editor.value as? String, "{{title}}")
-        XCTAssertTrue(app.keyboards.firstMatch.exists,
+        assertKeyboardFocus(on: editor)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
                       "Accepting a variable with Return should keep editing active")
+        editor.typeText("!")
+        XCTAssertEqual(editor.value as? String, "{{title}}!")
     }
 
     func testVariableCompletionForNoteAndFolderSnippets() throws {
@@ -208,36 +211,58 @@ final class NotebookSnippetsUITests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
         let original = "20.10 – Pull\n- Pull-ups: 7, 7\n- Ring rows: 12, 10\n\n"
         XCTAssertEqual(editor.value as? String, original)
-        // A cursor away from the end proves the insertion waits for the
-        // note to restore it, rather than using a freshly loaded editor's.
+        // Type a prefix before the existing body to put the caret at a
+        // known position that is neither the start nor the end.
         let title = app.buttons["note-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
             dx: editor.frame.minX + 4, dy: title.frame.maxY + 16
         )).tap()
+        let prefix = "Gym plan\n\n"
+        editor.typeText(prefix)
+        XCTAssertEqual(editor.value as? String, prefix + original)
 
         editSnippet("Pull", in: "Training", app: app)
         let source = "{{date:short}} – Pull\n- Pull-ups: \n- Ring rows: \n"
-        XCTAssertEqual(editor.value as? String, source)
         let insert = app.buttons["note-snippet-return-insert"]
-        XCTAssertTrue(insert.waitForExistence(timeout: 5))
-        editor.tap()
-        editor.typeText("- Face pulls: ")
+        XCTAssertTrue(insert.waitForExistence(timeout: 10))
+        XCTAssertEqual(editor.value as? String, source)
+        let addition = "- Face pulls: "
+        // Tapping below the short source places the caret after its last line.
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.35)).tap()
+        editor.typeText(addition)
+        XCTAssertEqual(editor.value as? String, source + addition)
+
+        // Dismiss the iPad keyboard before resolving the bottom bar's hit point.
+        let hideKeyboard = app.buttons.matching(NSPredicate(
+            format: "label ==[c] %@", "Hide keyboard"
+        )).firstMatch
+        if UIDevice.current.userInterfaceIdiom == .pad,
+           hideKeyboard.waitForExistence(timeout: 3) {
+            hideKeyboard.tap()
+            XCTAssertTrue(hideKeyboard.waitForNonExistence(timeout: 5))
+        }
         insert.tap()
 
         let added = "– Pull\n- Pull-ups: \n- Ring rows: \n- Face pulls: "
-        let inserted = NSPredicate(format: "value CONTAINS %@ AND value ENDSWITH %@",
-                                   added, original)
+        let inserted = NSPredicate(
+            format: "value BEGINSWITH %@ AND value CONTAINS %@ AND value ENDSWITH %@",
+            prefix, added, original
+        )
         expectation(for: inserted, evaluatedWith: editor)
         waitForExpectations(timeout: 10)
         XCTAssertFalse(insert.exists, "The bar belongs to the snippet only")
+        assertKeyboardFocus(on: editor)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         let afterInsert = editor.value as? String ?? ""
 
         editSnippet("Pull", in: "Training", app: app)
-        XCTAssertEqual(editor.value as? String, source + "- Face pulls: ",
+        XCTAssertTrue(insert.waitForExistence(timeout: 10))
+        XCTAssertEqual(editor.value as? String, source + addition,
                        "Editing must keep the snippet's own changes")
-        XCTAssertTrue(insert.waitForExistence(timeout: 5))
-        app.navigationBars.buttons["BackButton"].tap()
+        let back = app.buttons.matching(identifier: "BackButton").firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
         let unchanged = NSPredicate(format: "value == %@", afterInsert)
         expectation(for: unchanged, evaluatedWith: editor)
         waitForExpectations(timeout: 10)
