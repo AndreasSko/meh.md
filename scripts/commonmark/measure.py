@@ -208,12 +208,76 @@ def normalized_records(snapshot, src):
     return records
 
 
+# HTML that can interrupt a paragraph: CommonMark's block types 1 to 6.
+HTML_START = (rb"<(?:\?|!(?:--|\[CDATA\[|[A-Za-z])|(?:pre|script|style|textarea)(?:[ \t>]|$)"
+              rb"|/?(?:" + b"|".join(b"""address article aside base basefont blockquote body
+              caption center col colgroup dd details dialog dir div dl dt fieldset figcaption
+              figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe
+              legend li link main menu menuitem nav noframes ol optgroup option p param search
+              section summary table tbody td tfoot th thead title tr track ul""".split())
+              + rb")(?:[ \t>]|/>|$))")
+
+
+def interrupts(line):
+    """Whether `line` ends the paragraph above it, as a fence, heading,
+    divider, underline, quote or list item does."""
+    return re.match(rb" {0,3}(?:>|#{1,6}(?:[ \t]|$)|`{3,}[^`]*$|~{3}|=+[ \t]*$|-+[ \t]*$"
+                    rb"|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$"
+                    rb"|[-*+][ \t]+\S|1[.)][ \t]+\S|" + HTML_START + rb")",
+                    line, re.IGNORECASE) is not None
+
+
+def definition_end(lines, first, column, quotes):
+    """Last line of the link reference definition at `lines[first][column:]`."""
+    texts = [lines[first][column:]]
+    for line in lines[first + 1:]:
+        stripped = re.sub(rb"^(?: {0,3}>){%d}" % quotes, b"", line)
+        if not stripped.strip() or interrupts(stripped):
+            break
+        texts.append(stripped)
+    text = b"\n".join(texts)
+    space = rb"[ \t]*(?:\n[ \t]*)?"
+    m = re.match(rb"\[(?:\\.|[^][\\]){0,999}\]:", text)
+    if not m or not re.search(rb"\S", m.group()[1:-2]) or m.group().startswith(b"[^"):
+        return None
+    m = re.compile(space).match(text, m.end())
+    cursor = m.end()
+    if text[cursor:cursor + 1] == b"<":
+        m = re.compile(rb"<(?:\\.|[^<>\n\\])*>").match(text, cursor)
+        if not m:
+            return None
+        cursor = m.end()
+    else:
+        depth = 0
+        start = cursor
+        while cursor < len(text) and text[cursor] > 32 and text[cursor] != 127:
+            if text[cursor] == 92 and cursor + 1 < len(text) and text[cursor + 1] > 32:
+                cursor += 2
+                continue
+            depth += {40: 1, 41: -1}.get(text[cursor], 0)
+            if depth < 0:
+                break
+            cursor += 1
+        if cursor == start or depth:
+            return None
+    ends = re.compile(rb"[ \t]*(?:\n|$)")
+    title = re.compile(rb"[ \t]*(?:\n[ \t]*)?(?<=[ \t\n])"
+                       rb"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"
+                       rb"[ \t]*(?:\n|$)")
+    m = title.match(text, cursor) or ends.match(text, cursor)
+    if not m:
+        return None
+    return first + text[:m.end()].rstrip(b"\n").count(b"\n")
+
+
 def expected_records(case, src, tree):
     expected = defaultdict(list)
     uncertain = defaultdict(list)
     literal = []
     definitions = []
     meaningful = []
+    paragraph_starts = set()
+    paragraph_lines = set()
     claimed_links = set()
     quote_depth = Counter()
     # Reviewed positions where cmark's inline line/column accounting drifts.
@@ -270,6 +334,8 @@ def expected_records(case, src, tree):
                 l, _, r, d = src.pos(node)
                 actual_end = r - (d == 0 and r > l)
                 if tag in {"paragraph", "heading"}:
+                    paragraph_starts.add(l)
+                    paragraph_lines.update(range(l + 1, r + 1))
                     for part in node.iter():
                         if part.tag in {*INLINE, "text", "raw_html", "html_inline", "link", "image"}:
                             try:
@@ -435,11 +501,25 @@ def expected_records(case, src, tree):
             add("link", a, b)
             add("link-paint", a, b)
             literal.append((a, b))
-    for i, line in enumerate(src.lines):
-        m = re.match(rb"((?: {0,3}>)* {0,3})\[(?!\^)(?:\\.|[^]\\])+\]:", line)
-        if m and i not in meaningful:
+    # cmark keeps definition lines inside the paragraph that follows them, and
+    # its inline positions drift there, so definitions are found from the text.
+    i = 0
+    while i < len(src.lines):
+        prefix = re.match(rb"(?: {0,3}>)* {0,3}(?=\[)", src.lines[i])
+        if not prefix or not (i in paragraph_starts
+                              or (i not in meaningful and i not in paragraph_lines)):
+            i += 1
+            continue
+        while prefix:
+            quotes = prefix.group().count(b">")
+            last = definition_end(src.lines, i, len(prefix.group()), quotes)
+            if last is None:
+                break
             # From the `[`, so quote markers before it still count.
-            definitions.append((src.starts[i] + m.end(1), src.ends[i]))
+            definitions.append((src.starts[i] + prefix.end(), src.ends[last]))
+            i = last + 1
+            prefix = i < len(src.lines) and re.match(rb"(?: {0,3}>)* {0,3}(?=\[)", src.lines[i])
+        i += 1
     for a, b in definitions:
         src.add(raw, "mask", a, b)
     literal += definitions

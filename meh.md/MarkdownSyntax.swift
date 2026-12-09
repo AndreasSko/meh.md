@@ -242,6 +242,7 @@ enum MarkdownSyntax {
         )
         let canRestartAtEnd = emphasis.atEnd && !fences.hasOpenFence
             && !linkContext.codeSpans.contains { NSMaxRange($0) == source.length }
+            && linkContext.definitionBlocks.last.map { NSMaxRange($0) != source.length } ?? true
             && !linkContext.hasOpenComment && !pendingCode.atEnd
             && linkContext.lineContexts.last?.context.isInQuoteParagraph != true
         // Text above an underline belongs to its heading, so an incremental
@@ -252,7 +253,13 @@ enum MarkdownSyntax {
         // before the offset; the offsets come in order.
         var codeSpanIndex = 0
         var codeSpanEnd = -1
+        // The first definition block that doesn't end before the offset.
+        var definitionIndex = 0
         var restartOffsets = emphasis.offsets.filter { offset in
+            let blocks = linkContext.definitionBlocks
+            while definitionIndex < blocks.count, NSMaxRange(blocks[definitionIndex]) < offset {
+                definitionIndex += 1
+            }
             while codeSpanIndex < linkContext.codeSpans.count,
                   linkContext.codeSpans[codeSpanIndex].location < offset {
                 codeSpanEnd = max(codeSpanEnd, NSMaxRange(linkContext.codeSpans[codeSpanIndex]))
@@ -273,6 +280,8 @@ enum MarkdownSyntax {
                 // The link parser can read backticks around a comment
                 // differently from the styling, so its own code spans count.
                 && offset > codeSpanEnd
+                // Nor where an edit could change how far a definition goes.
+                && !(definitionIndex < blocks.count && blocks[definitionIndex].location < offset)
         }
         if canRestartAtEnd, restartOffsets.last != source.length {
             restartOffsets.append(source.length)
@@ -632,9 +641,14 @@ enum MarkdownSyntax {
     ) -> Bool {
         guard let context, let previous = restartContext(at: oldEnd, in: previousResult)
         else { return false }
-        var contentsEnd = 0
-        source.getLineStart(nil, end: nil, contentsEnd: &contentsEnd,
-                            for: NSRange(location: newEnd, length: 0))
+        // Lines end only at LF or CR, as for the block pass; NSString
+        // would also end one at U+2028 or U+2029.
+        var contentsEnd = newEnd
+        while contentsEnd < source.length,
+              source.character(at: contentsEnd) != ASCII.lineFeed,
+              source.character(at: contentsEnd) != ASCII.carriageReturn {
+            contentsEnd += 1
+        }
         let line = source.substring(with: NSRange(location: newEnd, length: contentsEnd - newEnd))
         return context.resumes(like: previous, before: line)
     }
@@ -1227,10 +1241,27 @@ enum MarkdownSyntax {
                     )
                 )
                 hasParagraphRole = true
+            } else if let role, role.items > 0 {
+                // A line inside a list item without a marker of its own,
+                // as after a blank line, is still part of the item.
+                paragraphRuns.append(MarkdownParagraphRun(
+                    range: paragraphRange,
+                    kind: .list,
+                    contentColumn: directIndentColumn,
+                    contentPrefixRange: NSRange(
+                        location: line.location, length: initialContentLocation - line.location
+                    )
+                ))
+                hasParagraphRole = true
             }
 
+            // A line in an item counts its indentation from the item's
+            // text, which the block pass already did for a block start.
+            let startsBlockInItem = role.map {
+                $0.items > 0 && !$0.continuesParagraph && !$0.isCode
+            } ?? false
             let hasContainerPrefix = !quoteMarkers.isEmpty
-                || listContentStart != nil
+                || listContentStart != nil || startsBlockInItem
             if location < contentEnd,
                (hasContainerPrefix || directIndentColumn <= 3),
                source.character(at: location) == ASCII.hash,
@@ -1304,9 +1335,8 @@ enum MarkdownSyntax {
             NSRange(location: $0.location, length: contentEnd(for: $0, in: source) - $0.location)
         }
         // A definition leaves no paragraph text for an underline.
-        let excludedStarts = Set(tableLines.map(\.location)).union(definitions.map {
-            source.lineRange(for: NSRange(location: $0.range.location, length: 0)).location
-        })
+        let excludedStarts = Set(tableLines.map(\.location))
+            .union(NotebookLinkParser.lineStarts(of: definitions, in: source))
         func isExcluded(_ index: Int) -> Bool {
             let location = lines[index].location
             return excludedStarts.contains(location) || isContained(location, in: fenced)

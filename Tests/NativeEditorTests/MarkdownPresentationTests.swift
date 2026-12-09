@@ -1248,11 +1248,14 @@ final class MarkdownPresentationTests: XCTestCase {
         let expectedIndent = ("  " as NSString).size(
             withAttributes: [.font: font]
         ).width
+        let line = (source as NSString).range(of: "  continued").location
         let run = try XCTUnwrap(
             MarkdownSyntax.parse(source).paragraphRuns.first {
-                $0.kind == .indented
+                $0.range.location == line
             }
         )
+
+        XCTAssertEqual(run.kind, .list)
 
         XCTAssertEqual(run.contentPrefixRange.length, 2)
         XCTAssertEqual(continuation.firstLineHeadIndent, 0)

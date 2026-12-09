@@ -97,6 +97,57 @@ public enum NotebookLinkParser {
         }
     }
 
+    /// HTML that can end a paragraph, after its `<`: a comment, `<?`,
+    /// `<!`, or a block tag such as `<div`, as in CommonMark. Other tags,
+    /// such as `<foo>`, can't, so a definition's `<foo>` stays a destination.
+    static func startsInterruptingHTML<T: Collection>(_ rest: T) -> Bool where T.Element == UInt16 {
+        guard let first = rest.first else { return false }
+        if first == 63 { return true }
+        if first == 33 {
+            let next = Array(rest.dropFirst().prefix(7))
+            return next.starts(with: [45, 45]) || next == Array("[CDATA[".utf16)
+                || next.first.map { (65...90).contains($0) || (97...122).contains($0) } == true
+        }
+        let closing = first == 47
+        let name = String(decoding: rest.dropFirst(closing ? 1 : 0).prefix { unit in
+            (65...90).contains(unit) || (97...122).contains(unit) || (48...57).contains(unit)
+        }, as: UTF16.self).lowercased()
+        let after = rest.dropFirst((closing ? 1 : 0) + name.count).first
+        if !closing, ["pre", "script", "style", "textarea"].contains(name) {
+            return after.map { $0 == 32 || $0 == 9 || $0 == 62 } ?? true
+        }
+        guard htmlBlockTags.contains(name) else { return false }
+        guard let after else { return true }
+        return after == 32 || after == 9 || after == 62
+            || after == 47 && rest.dropFirst((closing ? 1 : 0) + name.count + 1).first == 62
+    }
+
+    private static let htmlBlockTags: Set<String> = [
+        "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption",
+        "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt",
+        "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2",
+        "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend", "li",
+        "link", "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option",
+        "p", "param", "search", "section", "summary", "table", "tbody", "td", "tfoot", "th",
+        "thead", "title", "tr", "track", "ul",
+    ]
+
+    /// The starts of the lines that `definitions` take up.
+    public static func lineStarts(of definitions: [NotebookLinkOccurrence],
+                                  in source: NSString) -> Set<Int> {
+        var starts = Set<Int>()
+        for definition in definitions {
+            starts.insert(source.lineRange(for: NSRange(location: definition.range.location, length: 0)).location)
+            for offset in definition.range.location..<NSMaxRange(definition.range) {
+                let unit = source.character(at: offset)
+                if unit == 10 || unit == 13 && (offset + 1 == source.length || source.character(at: offset + 1) != 10) {
+                    starts.insert(offset + 1)
+                }
+            }
+        }
+        return starts
+    }
+
     /// How CommonMark matches a reference to its definition: without case,
     /// with runs of whitespace as one space.
     public static func normalizedLabel(_ label: String) -> String {
@@ -130,10 +181,13 @@ public enum NotebookLinkParser {
         var result: [NotebookLinkOccurrence] = []
         var i = 0
         var nextDefinition = 0
-        // A link's label may hold images, as in `[![](tram.jpg)](https://…)`;
-        // nothing else in it is a link. `end` is the label's closing bracket.
-        var label: (end: Int, resume: Int)?
-        func fits(_ upper: Int) -> Bool { label.map { upper <= $0.end } ?? true }
+        // The labels being read, innermost last; `end` is a label's closing
+        // bracket. A label may hold images, as in `[![](tram.jpg)](https://…)`,
+        // and an image's label links. A link in a link's label wins over
+        // it, at any depth, as in CommonMark: the outer one is then text.
+        var scopes: [(index: Int, end: Int, upper: Int, embed: Bool)] = []
+        var dropped = Set<Int>()
+        func fits(_ upper: Int) -> Bool { scopes.last.map { upper <= $0.end } ?? true }
         func escaped(_ offset: Int) -> Bool {
             var cursor = offset - 1
             var count = 0
@@ -142,6 +196,21 @@ public enum NotebookLinkParser {
         }
         func available(_ offset: Int) -> Bool {
             offset < units.count && !blocked[offset]
+        }
+        // Each `[` with the `]` that closes it on its line, and each `<`,
+        // found once so nested labels don't read their text again.
+        var closings: [Int: Int] = [:]
+        var angles: [Int] = []
+        var openings: [Int] = []
+        for offset in units.indices {
+            switch units[offset] {
+            case 10: openings.removeAll(keepingCapacity: true)
+            case 91 where !blocked[offset] && !escaped(offset): openings.append(offset)
+            case 93 where !blocked[offset] && !escaped(offset):
+                if let opening = openings.popLast() { closings[opening] = offset }
+            case 60 where !blocked[offset] && !escaped(offset): angles.append(offset)
+            default: break
+            }
         }
         /// The destination and end of `(destination "title")` after the
         /// label's closing bracket, and whether its `)` is there yet.
@@ -229,9 +298,9 @@ public enum NotebookLinkParser {
             return (definition, upper)
         }
         while i < units.count {
-            if let current = label, i >= current.end {
-                i = current.resume
-                label = nil
+            if let scope = scopes.last, i >= scope.end {
+                scopes.removeLast()
+                i = dropped.contains(scope.index) ? scope.end + 1 : scope.upper
                 continue
             }
             while nextDefinition < definitions.count,
@@ -241,19 +310,18 @@ public enum NotebookLinkParser {
                 i = NSMaxRange(definitions[nextDefinition].range)
                 continue
             }
-            if available(i), !escaped(i), label == nil || units[i] == 60,
+            if available(i), !escaped(i), scopes.isEmpty || units[i] == 60,
                let link = autolink(at: i, in: source, units: units, available: available) {
                 // Inside a label, `<https://…>` is still one address, so
                 // an image written in it is part of the address.
-                if label == nil { result.append(link) }
+                if scopes.isEmpty { result.append(link) }
                 i = NSMaxRange(link.range)
                 continue
             }
             guard available(i), units[i] == 91, !escaped(i) else { i += 1; continue }
             let embed = i > 0 && units[i - 1] == 33 && !escaped(i - 1)
-            guard embed || label == nil else { i += 1; continue }
             let start = embed ? i - 1 : i
-            if available(i + 1), units[i + 1] == 91 {
+            if embed || scopes.isEmpty, available(i + 1), units[i + 1] == 91 {
                 var end = i + 2
                 var pipe: Int?
                 while end < units.count, units[end] != 10 {
@@ -279,21 +347,19 @@ public enum NotebookLinkParser {
                 }
             }
             // Inline Markdown links: nested label brackets and destination parentheses.
-            var closing = i + 1
-            var depth = 1
-            while closing < units.count, units[closing] != 10 {
-                if !blocked[closing] && !escaped(closing) {
-                    if units[closing] == 91 { depth += 1 }
-                    if units[closing] == 93 { depth -= 1; if depth == 0 { break } }
-                }
-                closing += 1
-            }
+            guard let closing = closings[i] else { i += 1; continue }
             // An autolink that starts in the text and ends after it wins.
-            guard depth == 0, !(i + 1..<closing).contains(where: { offset in
-                units[offset] == 60 && available(offset) && !escaped(offset)
-                    && autolink(at: offset, in: source, units: units, available: available)
-                        .map { NSMaxRange($0.range) > closing + 1 } == true
-            }) else { i += 1; continue }
+            // It holds no `<`, so only the last one in the text can start it.
+            var low = 0
+            var high = angles.count
+            while low < high {
+                let middle = (low + high) / 2
+                if angles[middle] < closing { low = middle + 1 } else { high = middle }
+            }
+            guard low == 0 || angles[low - 1] <= i
+                    || autolink(at: angles[low - 1], in: source, units: units, available: available)
+                        .map({ NSMaxRange($0.range) > closing + 1 }) != true
+            else { i += 1; continue }
             let text = source.substring(with: NSRange(location: i + 1, length: closing - i - 1))
             let link: NotebookLinkOccurrence
             if let (destinationRange, upper, complete) = inline(after: closing) {
@@ -314,20 +380,38 @@ public enum NotebookLinkParser {
             }
             let upper = NSMaxRange(link.range)
             guard fits(upper) else { i += 1; continue }
+            // A space in a bare destination is this editor's leniency, so
+            // such a link doesn't win over a CommonMark link around it.
+            if !embed, !scopes.isEmpty, link.form != .reference,
+               link.destinationRange.location > 0, units[link.destinationRange.location - 1] != 60,
+               units[link.destinationRange.location..<NSMaxRange(link.destinationRange)]
+                .contains(where: { $0 == 32 || $0 == 9 }) {
+                i += 1
+                continue
+            }
             result.append(link)
-            if link.isComplete, !embed, label == nil {
-                label = (closing, upper)
+            if link.isComplete {
+                // The scopes around a dropped one are dropped already.
+                if !embed {
+                    for scope in scopes.reversed() where !scope.embed {
+                        guard dropped.insert(scope.index).inserted else { break }
+                    }
+                }
+                scopes.append((result.count - 1, closing, upper, embed))
                 i += 1
             } else {
                 i = upper
             }
         }
-        return result
+        if dropped.isEmpty { return result }
+        return result.enumerated().filter { !dropped.contains($0.offset) }.map(\.element)
     }
 
-    /// A `[label]: destination "title"` definition on one line, after the
-    /// line's container markers from `start`. Its range ends after the
-    /// title or destination; only spaces may follow on the line.
+    /// A `[label]: destination "title"` definition after the line's
+    /// container markers from `start`, ending before `end`. Its range ends
+    /// after the title or destination; only spaces may follow on that line.
+    /// With `end` past the line, the label and title may go on over lines,
+    /// and one line break may come before the destination and the title.
     private static func definition(
         in source: NSString, units: [UInt16], from start: Int, to end: Int
     ) -> NotebookLinkOccurrence? {
@@ -352,6 +436,16 @@ public enum NotebookLinkParser {
             opening = marker
         }
         guard units[opening] == 91 else { return nil }
+        func endsLine(_ cursor: Int) -> Bool {
+            cursor >= end || units[cursor] == 10 || units[cursor] == 13
+        }
+        /// Spaces, and at most one line break with the next line's spaces.
+        func whitespace(_ cursor: inout Int) {
+            spaces(&cursor)
+            guard cursor < end, units[cursor] == 10 || units[cursor] == 13 else { return }
+            cursor += units[cursor] == 13 && cursor + 1 < end && units[cursor + 1] == 10 ? 2 : 1
+            spaces(&cursor)
+        }
         var closing = opening + 1
         while closing < end, units[closing] != 93, units[closing] != 91 {
             closing += units[closing] == 92 ? 2 : 1
@@ -359,15 +453,15 @@ public enum NotebookLinkParser {
         guard closing + 1 < end, units[closing] == 93, units[closing + 1] == 58,
               isLabel(units[opening + 1..<closing]) else { return nil }
         var cursor = closing + 2
-        spaces(&cursor)
-        guard cursor < end else { return nil }
+        whitespace(&cursor)
+        guard !endsLine(cursor) else { return nil }
         let destinationStart: Int
         let destinationEnd: Int
         if units[cursor] == 60 {
             cursor += 1
             destinationStart = cursor
-            while cursor < end, units[cursor] != 62, units[cursor] != 60 {
-                cursor += units[cursor] == 92 ? 2 : 1
+            while !endsLine(cursor), units[cursor] != 62, units[cursor] != 60 {
+                cursor += units[cursor] == 92 && !endsLine(cursor + 1) ? 2 : 1
             }
             guard cursor < end, units[cursor] == 62 else { return nil }
             destinationEnd = cursor
@@ -389,21 +483,27 @@ public enum NotebookLinkParser {
             destinationEnd = cursor
         }
         var upper = cursor
-        spaces(&cursor)
-        if cursor < end {
-            guard cursor > upper, [UInt16(34), 39, 40].contains(units[cursor]) else { return nil }
-            let quote = units[cursor] == 40 ? UInt16(41) : units[cursor]
-            cursor += 1
-            while cursor < end, units[cursor] != quote {
-                if quote == 41, units[cursor] == 40 { return nil }
-                cursor += units[cursor] == 92 ? 2 : 1
+        var rest = cursor
+        spaces(&rest)
+        // Without a title, the destination must end its line.
+        let endsWithDestination = endsLine(rest)
+        var title = cursor
+        whitespace(&title)
+        if title > cursor, title < end, [UInt16(34), 39, 40].contains(units[title]) {
+            let quote = units[title] == 40 ? UInt16(41) : units[title]
+            title += 1
+            while title < end, units[title] != quote {
+                if quote == 41, units[title] == 40 { title = end; break }
+                title += units[title] == 92 ? 2 : 1
             }
-            guard cursor < end else { return nil }
-            cursor += 1
-            upper = cursor
-            spaces(&cursor)
-            guard cursor >= end else { return nil }
+            if title < end {
+                title += 1
+                var after = title
+                spaces(&after)
+                if endsLine(after) { upper = title }
+            }
         }
+        guard upper > cursor || endsWithDestination else { return nil }
         let destination = NSRange(location: destinationStart, length: destinationEnd - destinationStart)
         return .init(range: NSRange(location: opening, length: upper - opening),
                      destinationRange: destination, destination: source.substring(with: destination),
@@ -667,9 +767,7 @@ public enum NotebookLinkParser {
         }
         // A definition leaves no paragraph text for an underline, as in
         // the editor.
-        let definitionLines = Set(context.definitions.map {
-            source.lineRange(for: NSRange(location: $0.range.location, length: 0)).location
-        })
+        let definitionLines = lineStarts(of: context.definitions, in: source)
         func isExcluded(_ index: Int) -> Bool {
             let location = lines[index].1.location
             return location < blocked.count && blocked[location]
@@ -756,7 +854,8 @@ public enum NotebookLinkParser {
             text, allowFrontmatter: allowFrontmatter, context: context, readsBlocks: readsBlocks,
             contextRanges: &result.ranges, hasOpenComment: &result.hasOpenComment,
             lineContexts: &result.lineContexts, lineRoles: &result.lineRoles,
-            definitions: &result.definitions, codeSpans: &result.codeSpans
+            definitions: &result.definitions, codeSpans: &result.codeSpans,
+            definitionBlocks: &result.definitionBlocks
         )
         return result
     }
@@ -772,6 +871,11 @@ public enum NotebookLinkParser {
         /// that nothing closes yet could reach. An edit can't restart in
         /// either: a backtick typed below may close or open them.
         public internal(set) var codeSpans: [NSRange] = []
+        /// Paragraphs outside lists and quotes that start with `[`: a
+        /// definition in one may go on over its lines, so an edit in it
+        /// or on the line after it can't restart there. In order and
+        /// apart from each other.
+        public internal(set) var definitionBlocks: [NSRange] = []
         /// UTF-16 units that hold no links: code, comments, frontmatter.
         var blocked: [Bool] = []
     }
@@ -850,6 +954,7 @@ public enum NotebookLinkParser {
                 case .item(let width):
                     guard prefix.isBlank || prefix.indentation - base >= width else { break matching }
                     base += width
+                    role.items += 1
                 }
                 matched += 1
             }
@@ -916,6 +1021,7 @@ public enum NotebookLinkParser {
                 role.isLazy = true
                 role.continuesParagraph = true
                 role.quotes = quoteDepth
+                role.items = containers.count - quoteDepth
                 return role
             }
             if paragraph, matched == all, block == nil, !startsQuote {
@@ -1026,6 +1132,9 @@ public enum NotebookLinkParser {
         public internal(set) var underline: Int?
         /// The line's innermost block is a thematic break, as in `- * * *`.
         public internal(set) var isRule = false
+        /// The list items that hold the line, not counting any it opens.
+        /// A lazy line keeps the items of the paragraph it continues.
+        public internal(set) var items = 0
 
         public init() {}
 
@@ -1250,10 +1359,12 @@ public enum NotebookLinkParser {
         var roles: [(offset: Int, role: BlockLineRole)] = []
         var definitions: [NotebookLinkOccurrence] = []
         var codeSpans: [NSRange] = []
+        var blocks: [NSRange] = []
         return excludedUnits(text, allowFrontmatter: allowFrontmatter, context: context,
                              readsBlocks: readsBlocks, contextRanges: &ranges,
                              hasOpenComment: &open, lineContexts: &lines, lineRoles: &roles,
-                             definitions: &definitions, codeSpans: &codeSpans)
+                             definitions: &definitions, codeSpans: &codeSpans,
+                             definitionBlocks: &blocks)
     }
 
     /// Calls `body` with each line and its range including the line break.
@@ -1281,7 +1392,8 @@ public enum NotebookLinkParser {
         lineContexts: inout [(offset: Int, context: BlockContext)],
         lineRoles: inout [(offset: Int, role: BlockLineRole)],
         definitions: inout [NotebookLinkOccurrence],
-        codeSpans: inout [NSRange]
+        codeSpans: inout [NSRange],
+        definitionBlocks: inout [NSRange]
     ) -> [Bool] {
         var roles: [(offset: Int, role: BlockLineRole)] = []
         defer { lineRoles = roles }
@@ -1305,6 +1417,62 @@ public enum NotebookLinkParser {
             return line == "---" || line == "..."
         }
         var lines: [(offset: Int, context: BlockContext)] = []
+        /// Whether the line from `start` ends the paragraph above it, as a
+        /// fence, heading, divider, underline, quote or list item does.
+        func interrupts(at start: Int) -> Bool {
+            var cursor = start
+            while cursor < units.count, cursor - start < 4, units[cursor] == 32 { cursor += 1 }
+            guard cursor - start < 4, cursor < units.count else { return false }
+            let marker = units[cursor]
+            var end = cursor
+            while end < units.count, units[end] != 10, units[end] != 13 { end += 1 }
+            let line = units[cursor..<end]
+            let run = line.prefix { $0 == marker }.count
+            let rest = line.dropFirst(run)
+            func isBlank<T: Collection>(_ part: T) -> Bool where T.Element == UInt16 {
+                part.allSatisfy { $0 == 32 || $0 == 9 }
+            }
+            switch marker {
+            case 60: return startsInterruptingHTML(line.dropFirst())
+            case 62: return true
+            case 35: return run <= 6 && (rest.isEmpty || rest.first == 32 || rest.first == 9)
+            // A backtick fence's info string cannot hold a backtick.
+            case 96: return run >= 3 && !rest.contains(96)
+            case 126: return run >= 3
+            case 61: return isBlank(rest)
+            case 45, 42, 95:
+                if marker != 95, run == 1, rest.first == 32 || rest.first == 9, !isBlank(rest) { return true }
+                if marker == 45, isBlank(rest) { return true }
+                return line.filter { $0 != 32 && $0 != 9 }.allSatisfy { $0 == marker }
+                    && line.filter { $0 == marker }.count >= 3
+            case 43: return run == 1 && (rest.first == 32 || rest.first == 9) && !isBlank(rest)
+            case 49:
+                guard let next = rest.first, next == 46 || next == 41, run == 1 else { return false }
+                let content = rest.dropFirst()
+                return (content.first == 32 || content.first == 9) && !isBlank(content)
+            default: return false
+            }
+        }
+        /// Where the paragraph that goes on at `start` ends: the start of
+        /// the next blank line or of a line that interrupts it, or the end
+        /// of the text.
+        func paragraphEnd(after start: Int) -> Int {
+            var cursor = start
+            while cursor < units.count {
+                var next = cursor
+                while next < units.count, units[next] == 32 || units[next] == 9 { next += 1 }
+                if next == units.count || units[next] == 10 || units[next] == 13 { return cursor }
+                if interrupts(at: cursor) { return cursor }
+                while next < units.count, units[next] != 10, units[next] != 13 { next += 1 }
+                if next < units.count, units[next] == 13, next + 1 < units.count, units[next + 1] == 10 {
+                    next += 1
+                }
+                cursor = next + 1
+            }
+            return units.count
+        }
+        var blockEnd = 0
+        var definitionEnd = 0
         forEachLine(in: source, units: units) { value, enclosing in
             let trimmed = value.trimmingCharacters(in: .whitespaces)
             lines.append((enclosing.location, state))
@@ -1320,18 +1488,41 @@ public enum NotebookLinkParser {
             }
             // Table cells hold inline text only.
             guard readsBlocks else { return }
+            // The rest of a definition that went on over lines.
+            if enclosing.location < definitionEnd {
+                var role = BlockLineRole()
+                role.items = state.containers.count - state.quoteDepth
+                roles.append((enclosing.location, role))
+                return
+            }
             let role = state.read(value, trimmed: trimmed)
             roles.append((enclosing.location, role))
             if role.isCode { mark(enclosing) }
             // A definition starts a paragraph and ends it: the next line
-            // can be another definition but not an underline.
-            if state.paragraph, !role.isCode, !role.continuesParagraph, !role.isLazy,
-               let definition = definition(
-                   in: source, units: units, from: enclosing.location + role.contentOffset,
-                   to: enclosing.location + (value as NSString).length) {
-                definitions.append(definition)
-                state.paragraph = false
+            // can be another definition but not an underline. Outside
+            // lists and quotes it may go on until a blank line, so typing
+            // must not restart in that paragraph.
+            guard state.paragraph, !role.isCode, !role.continuesParagraph, !role.isLazy,
+                  trimmed.hasPrefix("[") || role.quotes > 0 || !state.containers.isEmpty
+            else { return }
+            let lineEnd = enclosing.location + (value as NSString).length
+            var end = lineEnd
+            if role.quotes == 0, state.containers.isEmpty {
+                if enclosing.location >= blockEnd {
+                    blockEnd = paragraphEnd(after: NSMaxRange(enclosing))
+                    definitionBlocks.append(NSRange(location: enclosing.location,
+                                                    length: blockEnd - enclosing.location))
+                }
+                end = blockEnd
             }
+            guard let definition = definition(
+                in: source, units: units, from: enclosing.location + role.contentOffset, to: end)
+            else { return }
+            definitions.append(definition)
+            state.paragraph = false
+            var last = NSMaxRange(definition.range)
+            while last < units.count, units[last] != 10, units[last] != 13 { last += 1 }
+            if last > lineEnd { definitionEnd = last }
         }
         lines.append((source.length, state))
         lineContexts = lines

@@ -57,6 +57,71 @@ final class NotebookReferenceLinkTests: XCTestCase {
         ])
     }
 
+    func testDefinitionsGoOnOverLines() {
+        let text = "[a]:\n  one.md\n  \"Title\nmore\"\n[b\nlabel]: two.md\n'Not a title' tail\n[c]: three.md\n\n[a] [b label] [c]"
+        XCTAssertEqual(shown(text), [
+            "definition [a]:\n  one.md\n  \"Title\nmore\" -> one.md",
+            "definition [b\nlabel]: two.md -> two.md",
+            "reference [a] -> one.md",
+            "reference [b label] -> two.md",
+        ])
+        // A title with text after it isn't part of the definition. It
+        // starts a paragraph, so `[c]: three.md` is text and `[c]` too.
+        XCTAssertEqual(NotebookLinkParser.headings(in: "[a]:\n  one.md\nTitle\n===\n\nNext\n---"), ["Title", "Next", "Title#Next"])
+        XCTAssertEqual(NotebookLinkParser.headings(in: "[a]:\n  one.md\n===\n\nNext\n---"), ["Next"])
+    }
+
+    func testADefinitionEndsWhereABlockInterruptsIt() {
+        // The fence is code, not the definition's destination.
+        XCTAssertEqual(shown("[x]:\n```\n[s](u.md)\n```\n\n[x]"), [])
+        XCTAssertEqual(NotebookLinkParser.headings(in: "[x]:\n---\n"), ["[x]:"])
+        XCTAssertEqual(shown("[x]:\n# a.md\n\n[x]\n\n[y]:\n> b.md\n\n[y]\n\n[z]:\n- c.md\n\n[z]"), [])
+        // A block tag ends the paragraph; another tag is a destination, and
+        // so are backticks that can't open a fence.
+        XCTAssertEqual(shown("[x]:\n<div>\n\n[x]"), [])
+        XCTAssertEqual(shown("[x]:\n<foo>\n\n[x]"), ["definition [x]:\n<foo> -> foo", "reference [x] -> foo"])
+        XCTAssertEqual(shown("[x]:\n```a`b\n\n[x]"), ["definition [x]:\n```a`b -> ```a`b", "reference [x] -> ```a`b"])
+        // An angle destination can't go on over lines, even after `\`.
+        XCTAssertEqual(shown("[x]: <a\\\nb>\n\n[x]"), [])
+    }
+
+    func testDeeplyNestedLinksStayFast() {
+        let depth = 4_000
+        let text = String(repeating: "[a ", count: depth) + "x" + String(repeating: "](u)", count: depth)
+        let start = Date()
+        XCTAssertEqual(NotebookLinkParser.parse(text).count, 1)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+        let angles = String(repeating: "[a", count: depth) + String(repeating: "<b>", count: depth)
+            + "x" + String(repeating: "]", count: depth) + "(u)"
+        let angleStart = Date()
+        _ = NotebookLinkParser.parse(angles)
+        XCTAssertLessThan(Date().timeIntervalSince(angleStart), 1)
+    }
+
+    func testAnInnerLinkWins() {
+        XCTAssertEqual(shown("[a [b](in.md) c](out.md) and ![x [y](in.md)](pic.png)"), [
+            "inline [b](in.md) -> in.md",
+            "inline ![x [y](in.md)](pic.png) -> pic.png",
+            "inline [y](in.md) -> in.md",
+        ])
+        XCTAssertEqual(shown("[a [b] c][b]\n\n[b]: ref.md"), [
+            "reference [b] -> ref.md",
+            "reference [b] -> ref.md",
+            "definition [b]: ref.md -> ref.md",
+        ])
+        XCTAssertEqual(shown("[a <https://x.example> b](out.md)"), [
+            "inline [a <https://x.example> b](out.md) -> out.md",
+        ])
+        // A space in a bare destination works only in this editor, so that
+        // link doesn't win over a CommonMark one around it.
+        XCTAssertEqual(shown("[outer [b](one(two three))](out.md)"), [
+            "inline [outer [b](one(two three))](out.md) -> out.md",
+        ])
+        XCTAssertEqual(shown("[outer [b](<one two>)](out.md)"), [
+            "inline [b](<one two>) -> one two",
+        ])
+    }
+
     func testFootnotesCodeAndInlineLinksAreNotReferences() {
         let text = """
         A note[^1], `[a]` and [a](inline.md).

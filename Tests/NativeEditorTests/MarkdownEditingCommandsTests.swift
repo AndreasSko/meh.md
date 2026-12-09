@@ -1023,6 +1023,9 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         // Add Link writes the label it is given the same way.
         XCTAssertEqual(MarkdownEditingRules.escapedLinkLabel("![](tram.jpg) [x]"),
                        "![](tram.jpg) \\[x\\]")
+        // An image inside another one is part of it.
+        XCTAssertEqual(MarkdownEditingRules.escapedLinkLabel("![a ![b](b.png)](a.png) [x]"),
+                       "![a ![b](b.png)](a.png) \\[x\\]")
     }
 
     func testBracketWrapsSelectionAsLinkLabel() throws {
