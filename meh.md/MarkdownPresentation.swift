@@ -527,14 +527,8 @@ enum MarkdownPresentation {
         at point: CGPoint,
         context: CGContext
     ) {
-#if os(macOS)
-        guard let textStorage = textView.textStorage else { return }
-        let text = textView.string
-#else
-        let textStorage = textView.textStorage
-        let text = textView.text ?? ""
-#endif
-        guard let layoutManager = fragment.textLayoutManager,
+        guard let textStorage = textView.textStorage as NSTextStorage?,
+              let layoutManager = fragment.textLayoutManager,
               let contentManager = layoutManager.textContentManager,
               let textContainer = layoutManager.textContainer else {
             return
@@ -545,14 +539,17 @@ enum MarkdownPresentation {
             contentManager: contentManager
         )
         let syntaxCache = syntaxCache(for: textView)
+        let text = syntaxCache.textSnapshot(in: textStorage)
+        let snapshot = MarkdownLivePreview.snapshot(for: textView)
         // An edit invalidates the presentation before the coordinator's
         // deferred refresh. Keep decorations visible during that interval.
         let presentation = presentationForDrawing(
             in: textStorage,
             syntaxCache: syntaxCache,
-            snapshot: MarkdownLivePreview.snapshot(for: textView)
+            snapshot: snapshot
         )
         let result = presentation.result
+        let spanIndices = presentation.spanCandidateIndices(intersecting: fragmentRange)
         let decorations = fragmentBlockDecorations(
             fragmentRange: fragmentRange,
             fragmentFrame: fragment.layoutFragmentFrame,
@@ -596,11 +593,9 @@ enum MarkdownPresentation {
                 text: text,
                 result: result,
                 layoutManager: layoutManager,
-                snapshot: MarkdownLivePreview.snapshot(for: textView),
+                snapshot: snapshot,
                 visibleRange: fragmentRange,
-                spanIndices: presentation.spanCandidateIndices(
-                    intersecting: fragmentRange
-                )
+                spanIndices: spanIndices
             ),
             offset: drawingOffset,
             dirtyRect: surfaceBounds,
@@ -611,13 +606,11 @@ enum MarkdownPresentation {
                 text: text,
                 result: result,
                 layoutManager: layoutManager,
-                snapshot: MarkdownLivePreview.snapshot(for: textView),
+                snapshot: snapshot,
                 containerWidth: textContainer.size.width,
                 lineFragmentPadding: textContainer.lineFragmentPadding,
                 visibleRange: fragmentRange,
-                spanIndices: presentation.spanCandidateIndices(
-                    intersecting: fragmentRange
-                )
+                spanIndices: spanIndices
             ),
             offset: drawingOffset,
             dirtyRect: surfaceBounds,
@@ -628,11 +621,9 @@ enum MarkdownPresentation {
                 text: text,
                 result: result,
                 layoutManager: layoutManager,
-                snapshot: MarkdownLivePreview.snapshot(for: textView),
+                snapshot: snapshot,
                 visibleRange: fragmentRange,
-                spanIndices: presentation.spanCandidateIndices(
-                    intersecting: fragmentRange
-                )
+                spanIndices: spanIndices
             ),
             offset: drawingOffset,
             dirtyRect: surfaceBounds,
@@ -1113,6 +1104,12 @@ enum MarkdownPresentation {
         return name.lowercased()
     }
 
+    private struct ParagraphStyleKey: Hashable {
+        let kind: MarkdownParagraphKind
+        let prefix: String
+        let isTask: Bool
+    }
+
     private static func applyLayoutAttributes(
         to textStorage: NSTextStorage,
         text: String,
@@ -1183,14 +1180,17 @@ enum MarkdownPresentation {
         let taskParagraphs = taskParagraphLocations(
             in: result, source: source, livePreview: livePreview
         )
+        var paragraphStyles: [ParagraphStyleKey: NSParagraphStyle] = [:]
         for run in result.paragraphRuns {
             guard let localRange = local(run.range) else { continue }
-            let style = paragraphStyle(
-                for: run,
-                text: source,
-                bodyFont: bodyFont,
-                isTask: taskParagraphs.contains(run.range.location)
-            )
+            let isTask = taskParagraphs.contains(run.range.location)
+            let key = ParagraphStyleKey(kind: run.kind,
+                                        prefix: source.substring(with: run.contentPrefixRange),
+                                        isTask: isTask)
+            // Lazy quotes also depend on the spacing at their own line start.
+            let style = (run.isLazyQuote ? nil : paragraphStyles[key])
+                ?? paragraphStyle(for: run, text: source, bodyFont: bodyFont, isTask: isTask)
+            if !run.isLazyQuote { paragraphStyles[key] = style }
             desired.addAttribute(
                 .paragraphStyle,
                 value: style,
@@ -1403,10 +1403,10 @@ enum MarkdownPresentation {
         guard let contentManager = layoutManager.textContentManager else {
             return 0
         }
-        let documentStart = contentManager.documentRange.location
+        let nativeFragmentRange = fragment.rangeInElement
         let fragmentRange = nsRange(
-            for: fragment.rangeInElement,
-            documentStart: documentStart,
+            for: nativeFragmentRange,
+            documentStart: contentManager.documentRange.location,
             contentManager: contentManager
         )
 
@@ -1418,8 +1418,19 @@ enum MarkdownPresentation {
         var appliedCount = 0
         for command in presentation.renderingCommands(in: fragmentRange,
                                                        baseAttributes: baseAttributes) {
-            guard let textRange = textRange(for: command.range,
-                documentStart: documentStart, contentManager: contentManager) else { continue }
+            let textRange: NSTextRange
+            if command.range == fragmentRange {
+                textRange = nativeFragmentRange
+            } else {
+                // TextKit resolves offsets across paragraphs. Start within
+                // the fragment so every command uses a short offset.
+                guard let start = contentManager.location(
+                    nativeFragmentRange.location,
+                    offsetBy: command.range.location - fragmentRange.location
+                ), let end = contentManager.location(start, offsetBy: command.range.length),
+                    let range = NSTextRange(location: start, end: end) else { continue }
+                textRange = range
+            }
             if command.replacesAttributes {
                 layoutManager.setRenderingAttributes(command.attributes, for: textRange)
             } else {
@@ -1565,11 +1576,11 @@ enum MarkdownPresentation {
             from: documentStart,
             to: textRange.location
         )
-        let end = contentManager.offset(
-            from: documentStart,
+        let length = contentManager.offset(
+            from: textRange.location,
             to: textRange.endLocation
         )
-        return NSRange(location: location, length: max(0, end - location))
+        return NSRange(location: location, length: max(0, length))
     }
 
     static func textRange(
@@ -3161,7 +3172,7 @@ final class MarkdownSyntaxCache: NSObject {
         }
         return true
     }
-    private var characterRevision: UInt64 = 0
+    private(set) var characterRevision: UInt64 = 0
     /// Native text storage notifications identify changes without scanning text.
     /// The immutable snapshot is shared by the commit and presentation paths.
     func textSnapshot(in textStorage: NSTextStorage) -> String {

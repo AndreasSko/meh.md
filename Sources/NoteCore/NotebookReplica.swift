@@ -2992,29 +2992,28 @@ public final class NotebookReplica {
             $0.item.kind == .note && !$0.isInTrash && !$0.item.isPermanentlyDeleted
                 && !hiddenRecentNoteIDs.contains($0.item.id)
         }.map { $0.item.id })
-        let pinned = active.compactMap { id -> (UUID, NotebookCatalogDocument.RecentState)? in
+        typealias Entry = (UUID, NotebookCatalogDocument.RecentState)
+        func activityAscending(_ left: Entry, _ right: Entry) -> Bool {
+            let lhs = left.1.activityOrder ?? 0, rhs = right.1.activityOrder ?? 0
+            if lhs != rhs { return lhs < rhs }
+            return (left.1.activityActionID?.uuidString ?? "", left.0.uuidString)
+                < (right.1.activityActionID?.uuidString ?? "", right.0.uuidString)
+        }
+        let pinned = active.compactMap { id -> Entry? in
             guard let state = states[id], state.pinned else { return nil }
             return (id, state)
         }.sorted {
-            ($0.1.pinOrder ?? 0, $0.1.pinActionID?.uuidString ?? "", $0.0.uuidString)
-                < ($1.1.pinOrder ?? 0, $1.1.pinActionID?.uuidString ?? "", $1.0.uuidString)
+            let lhs = $0.1.pinOrder ?? 0, rhs = $1.1.pinOrder ?? 0
+            if lhs != rhs { return lhs < rhs }
+            return ($0.1.pinActionID?.uuidString ?? "", $0.0.uuidString)
+                < ($1.1.pinActionID?.uuidString ?? "", $1.0.uuidString)
         }
-        let ordinary = active.compactMap { id -> (UUID, NotebookCatalogDocument.RecentState)? in
-            guard let state = states[id], !state.pinned,
-                state.activityOrder != nil else { return nil }
-            return (id, state)
-        }.sorted {
-            ($0.1.activityOrder ?? 0, $0.1.activityActionID?.uuidString ?? "", $0.0.uuidString)
-                > ($1.1.activityOrder ?? 0, $1.1.activityActionID?.uuidString ?? "", $1.0.uuidString)
-        }
-        latestRecentActivityID = active.compactMap {
-            id -> (UUID, NotebookCatalogDocument.RecentState)? in
+        let activity = active.compactMap { id -> Entry? in
             guard let state = states[id], state.activityOrder != nil else { return nil }
             return (id, state)
-        }.max {
-            ($0.1.activityOrder ?? 0, $0.1.activityActionID?.uuidString ?? "", $0.0.uuidString)
-                < ($1.1.activityOrder ?? 0, $1.1.activityActionID?.uuidString ?? "", $1.0.uuidString)
-        }?.0
+        }
+        let ordinary = activity.filter { !$0.1.pinned }.sorted { activityAscending($1, $0) }
+        latestRecentActivityID = activity.max(by: activityAscending)?.0
         pinnedRecentCount = pinned.count
         allRecentNotes = pinned.map { NotebookRecentNote(id: $0.0, isPinned: true) }
             + ordinary.map {

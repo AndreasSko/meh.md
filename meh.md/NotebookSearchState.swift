@@ -28,6 +28,7 @@ final class NotebookSearchState {
     private(set) var isPreparing = false
     private(set) var unavailableCount = 0
     private(set) var error: String?
+    private(set) var hasPreparedCorpus = false
     @ObservationIgnored private var corpus: NotebookSearchCorpus?
     @ObservationIgnored private var corpusRevision: NotebookSearchRevision?
     @ObservationIgnored private var corpusReplicaID: ObjectIdentifier?
@@ -38,7 +39,6 @@ final class NotebookSearchState {
 
     var activeQuery: String { showingQuickOpen ? quickQuery : query }
     var resultQuery: String { resultsQuery ?? activeQuery }
-    var hasPreparedCorpus: Bool { corpus != nil }
 
     func refresh(replica: NotebookReplica, recentIDs: [UUID]) async {
         generation += 1
@@ -49,7 +49,10 @@ final class NotebookSearchState {
         let query = activeQuery
         let queryChanged = resultsQuery != query
         defer {
-            if request == generation { isPreparing = false }
+            if request == generation {
+                hasPreparedCorpus = corpus != nil
+                isPreparing = false
+            }
         }
         let knownReplicaID = corpusReplicaID ?? preparationKey?.replicaID
         let knownNotebookID = corpusRevision?.notebookID
@@ -168,6 +171,7 @@ final class NotebookSearchState {
         preparationTask = nil
         preparationKey = nil
         corpus = nil
+        hasPreparedCorpus = false
         corpusReplicaID = nil
         corpusRevision = nil
         resultsQuery = nil

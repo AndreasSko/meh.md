@@ -1240,15 +1240,20 @@ public enum NotebookLinkParser {
                 else { break }
             }
             let marker = trimmed.first
-            let run = marker.map { m in trimmed.prefix(while: { $0 == m }).count } ?? 0
             self.indentation = indentation
             self.marker = marker
-            self.run = run
-            // Only spaces and tabs may follow the run, not other Unicode spaces.
-            let afterIndentation = value.drop(while: { $0 == " " || $0 == "\t" })
-            isBareRun = (run >= 3 || marker == "=" || marker == "-")
-                && afterIndentation.first == marker
-                && afterIndentation.dropFirst(run).allSatisfy { $0 == " " || $0 == "\t" }
+            switch marker {
+            case "`", "~", "=", "-":
+                run = trimmed.prefix(while: { $0 == marker }).count
+                // Only spaces and tabs may follow the run.
+                let afterIndentation = value.drop(while: { $0 == " " || $0 == "\t" })
+                isBareRun = (run >= 3 || marker == "=" || marker == "-")
+                    && afterIndentation.first == marker
+                    && afterIndentation.dropFirst(run).allSatisfy { $0 == " " || $0 == "\t" }
+            default:
+                run = 0
+                isBareRun = false
+            }
             block = NotebookLinkParser.blockStart(trimmed, at: indentation)
         }
     }

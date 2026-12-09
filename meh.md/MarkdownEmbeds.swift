@@ -53,7 +53,8 @@ struct MarkdownEmbedBlock: Equatable {
 
 enum MarkdownEmbeds {
     static func hasMarker(in text: String) -> Bool {
-        (text as NSString).range(of: "![").location != NSNotFound
+        text.utf8.contains(UInt8(ascii: "!"))
+            && (text as NSString).range(of: "![", options: .literal).location != NSNotFound
     }
 
     /// Embeds that are alone on their line, apart from up to three spaces
