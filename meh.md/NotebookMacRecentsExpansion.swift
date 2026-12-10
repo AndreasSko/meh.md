@@ -173,6 +173,7 @@ private struct NotebookMacRecentsSurface<Row: View>: View {
 
     @State private var selection: UUID?
     @State private var visibleIDs = NotebookMacRecentsVisibleIDs()
+    @State private var rowHeight: CGFloat?
     @FocusState private var listFocused: Bool
 
     private var displayedItems: [NotebookPlacement] {
@@ -191,6 +192,9 @@ private struct NotebookMacRecentsSurface<Row: View>: View {
                 ForEach(Array(displayedItems.enumerated()), id: \.element.item.id) {
                     index, placement in
                     rowContent(placement, index, displayedItems.count)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            if index == 0 { rowHeight = $0 }
+                        }
                         .background {
                             if index == 0 {
                                 NotebookMacOverlayScrollbar(removesColumnSpacing: true)
@@ -210,6 +214,11 @@ private struct NotebookMacRecentsSurface<Row: View>: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             }
+            // The table estimates rows it hasn't drawn from this minimum.
+            // With the default, the content grows as rows are drawn and the
+            // list jumps back while scrolling. All rows share the first's
+            // height.
+            .environment(\.defaultMinListRowHeight, rowHeight ?? 0)
             // Match the compact native list so existing rows do not shift.
             .listStyle(.plain)
             .scrollIndicators(.automatic)
