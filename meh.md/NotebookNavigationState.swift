@@ -23,6 +23,9 @@ final class NotebookNavigationState {
     /// What each cached excerpt was read from, so only changed notes reload.
     @ObservationIgnored private var previewSources: [UUID: PreviewSource] = [:]
     @ObservationIgnored private var previewCacheOrder: [UUID] = []
+    /// Reads in progress, so a request that replaces another waits for the
+    /// same read instead of starting over.
+    @ObservationIgnored private var previewReads: [UUID: PreviewRead] = [:]
     @ObservationIgnored private var isLoadingPreferences = false
     @ObservationIgnored private var hasStoredPreferences = false
 
@@ -83,6 +86,7 @@ final class NotebookNavigationState {
             selectionLoadGeneration += 1
             recentLoadGeneration += 1
             previewLoadGeneration += 1
+            previewReads = [:]
             selectedID = nil
             selectedSession = nil
             recentSessions = [:]
@@ -244,6 +248,7 @@ final class NotebookNavigationState {
     func loadPreviews(for requestedIDs: [UUID]) async {
         previewLoadGeneration += 1
         let generation = previewLoadGeneration
+        let notebook = notebookID
         let revision = previewRevision
         let available = recentEligibleNoteIDs
         var seen: Set<UUID> = []
@@ -251,11 +256,12 @@ final class NotebookNavigationState {
             available.contains($0) && seen.insert($0).inserted
         }.prefix(64)
         // Every row on screen observes the whole dictionary, so a request
-        // publishes once rather than once per excerpt. Only the latest
-        // request publishes: an older one would undo its loads and evictions.
-        var batch = PreviewBatch(sources: previewSources, order: previewCacheOrder)
+        // publishes once rather than once per excerpt. Scrolling replaces
+        // the request on every row, so a replaced request still publishes
+        // what it loaded; otherwise rows would wait until scrolling stops.
+        var batch = PreviewBatch()
         defer {
-            if generation == previewLoadGeneration { publish(batch) }
+            if notebook == notebookID { publish(batch) }
         }
         for id in ids {
             guard !Task.isCancelled, generation == previewLoadGeneration else { return }
@@ -263,47 +269,78 @@ final class NotebookNavigationState {
             if previewText[id] == nil || previewSources[id] != source {
                 let text: String?
                 do {
-                    text = try await replica.noteTextPrefix(for: id)
+                    text = try await readPreview(for: id, from: source)
                 } catch {
                     if Task.isCancelled { return }
                     continue
                 }
-                guard !Task.isCancelled,
-                      generation == previewLoadGeneration,
-                      recentEligibleNoteIDs.contains(id) else { return }
                 guard let text else { continue }
                 batch.texts[id] = NotebookRecentPreview.rowText(from: text)
                 batch.sources[id] = source
             }
-            batch.order.removeAll { $0 == id }
-            batch.order.append(id)
-            batch.evicted.remove(id)
-            while batch.order.count > 128 {
-                let evicted = batch.order.removeFirst()
-                batch.texts[evicted] = nil
-                batch.sources[evicted] = nil
-                batch.evicted.insert(evicted)
-            }
+            batch.requested.append(id)
             await Task.yield()
         }
     }
 
-    private struct PreviewBatch {
-        var texts: [UUID: String] = [:]
-        var sources: [UUID: PreviewSource]
-        var order: [UUID]
-        var evicted: Set<UUID> = []
+    /// Runs outside the request, so a read that has started finishes even
+    /// when scrolling replaces the request, and the replaced request can
+    /// still publish it.
+    private func readPreview(for id: UUID, from source: PreviewSource) async throws -> String? {
+        if let read = previewReads[id], read.source == source {
+            return try await read.task.value
+        }
+        let replica = replica
+        let task = Task { try await replica.noteTextPrefix(for: id) }
+        previewReads[id] = PreviewRead(source: source, task: task)
+        defer { if previewReads[id]?.task == task { previewReads[id] = nil } }
+        return try await task.value
     }
 
-    /// Notes may have left Recents while the batch loaded.
+    private struct PreviewRead {
+        let source: PreviewSource
+        let task: Task<String?, Error>
+    }
+
+    private struct PreviewBatch {
+        var texts: [UUID: String] = [:]
+        var sources: [UUID: PreviewSource] = [:]
+        /// In request order, so the first requested are evicted first.
+        var requested: [UUID] = []
+    }
+
+    /// Merges into the cache as it is now: a newer request may have
+    /// published meanwhile, and notes may have left Recents.
     private func publish(_ batch: PreviewBatch) {
+        guard !batch.requested.isEmpty else { return }
         let eligible = recentEligibleNoteIDs
-        var next = previewText.filter {
-            eligible.contains($0.key) && !batch.evicted.contains($0.key)
+        let revision = previewRevision
+        var next = previewText
+        var sources = previewSources
+        var order = previewCacheOrder
+        for id in batch.requested {
+            // A replaced request may have read a note that has changed
+            // since. Its text only fills a gap; it never replaces newer
+            // text, because nothing would load the note again.
+            if let text = batch.texts[id],
+               next[id] == nil || batch.sources[id] == PreviewSource(id, in: revision) {
+                next[id] = text
+                sources[id] = batch.sources[id]
+            }
+            // A newer request may have evicted it meanwhile.
+            guard next[id] != nil else { continue }
+            order.removeAll { $0 == id }
+            order.append(id)
         }
-        for (id, text) in batch.texts where eligible.contains(id) { next[id] = text }
-        previewSources = batch.sources.filter { eligible.contains($0.key) }
-        previewCacheOrder = batch.order.filter(eligible.contains)
+        order.removeAll { !eligible.contains($0) }
+        while order.count > 128 {
+            let evicted = order.removeFirst()
+            next[evicted] = nil
+            sources[evicted] = nil
+        }
+        next = next.filter { eligible.contains($0.key) }
+        previewSources = sources.filter { eligible.contains($0.key) }
+        previewCacheOrder = order
         if next != previewText { previewText = next }
     }
 
@@ -468,6 +505,7 @@ final class NotebookNavigationState {
         previewText = [:]
         previewCacheOrder = []
         previewSources = [:]
+        previewReads = [:]
         isRecentsExpanded = true
         isTreeExpanded = true
         isTrashExpanded = false
