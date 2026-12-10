@@ -254,8 +254,12 @@ private struct NotebookLinkScreen: View {
                    scene.speakerIsland.spot == nil, isCompact || scene.pageFolderID == nil,
                    scene.selectedPlacement != nil, scene.historyBrowser == nil {
                     SpeakerIsland(timer: timer, placement: scene.speakerIsland)
+                        .frame(width: scene.speakerIsland.toolbarWidth)
                 } else if speakerModeLabs, scene.speakerTimer != nil {
+                    // As wide as the island's item, so its middle is where
+                    // the island goes back to.
                     SpeakerToolbarSlot(placement: scene.speakerIsland)
+                        .frame(width: scene.speakerIsland.toolbarWidth)
                 } else {
                     Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                 }

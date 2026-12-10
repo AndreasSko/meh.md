@@ -219,6 +219,14 @@ final class SpeakerIslandPlacement {
         #endif
     }
 
+    #if os(iOS)
+    /// The island's width in the iPhone and iPad toolbar. Too wide to fit,
+    /// the bar shrinks it to the space between its buttons, so the island
+    /// sits in the middle there. At its own width, it would go to the
+    /// leading edge wherever it can't be centred on the screen.
+    var toolbarWidth: CGFloat? { areaSize.width > 0 ? areaSize.width : nil }
+    #endif
+
     func rememberDock(_ windowFrame: CGRect?) {
         guard let windowFrame, let area = area.frame else { return }
         dock = (windowFrame.offsetBy(dx: -area.minX, dy: -area.minY), area.width)
