@@ -153,6 +153,14 @@ struct NotebookMacRecentsExpansionHost<Browser: View, Row: View>: View {
     }
 }
 
+/// Rows come into view on every scroll step. Keeping them out of observed
+/// state spares the List an update each time, and every List update makes
+/// SwiftUI reapply the system scroller style, which hides the overlay knob.
+private final class NotebookMacRecentsVisibleIDs {
+    var value = Set<UUID>()
+    var published: [UUID]?
+}
+
 private struct NotebookMacRecentsSurface<Row: View>: View {
     let items: [NotebookPlacement]
     let compactCount: Int
@@ -164,7 +172,7 @@ private struct NotebookMacRecentsSurface<Row: View>: View {
     @ViewBuilder let rowContent: (NotebookPlacement, Int, Int) -> Row
 
     @State private var selection: UUID?
-    @State private var visibleIDs = Set<UUID>()
+    @State private var visibleIDs = NotebookMacRecentsVisibleIDs()
     @FocusState private var listFocused: Bool
 
     private var displayedItems: [NotebookPlacement] {
@@ -189,8 +197,14 @@ private struct NotebookMacRecentsSurface<Row: View>: View {
                             }
                         }
                         .tag(placement.item.id)
-                        .onAppear { visibleIDs.insert(placement.item.id) }
-                        .onDisappear { visibleIDs.remove(placement.item.id) }
+                        .onAppear {
+                            visibleIDs.value.insert(placement.item.id)
+                            publishVisibleIDs()
+                        }
+                        .onDisappear {
+                            visibleIDs.value.remove(placement.item.id)
+                            publishVisibleIDs()
+                        }
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
@@ -207,9 +221,8 @@ private struct NotebookMacRecentsSurface<Row: View>: View {
             .onChange(of: selection) { _, id in
                 if isExpanded, let id { onSelect(id) }
             }
-            .onChange(of: visibleIDs) { _, _ in publishVisibleIDs() }
             .onChange(of: items.map(\.item.id)) { _, ids in
-                visibleIDs.formIntersection(ids)
+                visibleIDs.value.formIntersection(ids)
                 if let selection, !ids.contains(selection) { self.selection = nil }
                 publishVisibleIDs()
             }
@@ -225,7 +238,8 @@ private struct NotebookMacRecentsSurface<Row: View>: View {
         .onChange(of: isExpanded) { _, expanded in
             if expanded { selection = selectedNoteID }
             listFocused = expanded
-            if expanded { publishVisibleIDs() }
+            // The host clears the visible notes when Recents closes.
+            if expanded { publishVisibleIDs() } else { visibleIDs.published = nil }
         }
         .onChange(of: selectedNoteID) { _, id in
             if isExpanded { selection = id }
@@ -234,7 +248,10 @@ private struct NotebookMacRecentsSurface<Row: View>: View {
 
     private func publishVisibleIDs() {
         guard isExpanded else { return }
-        onVisibleIDs(items.map(\.item.id).filter { visibleIDs.contains($0) })
+        let ids = items.map(\.item.id).filter { visibleIDs.value.contains($0) }
+        guard ids != visibleIDs.published else { return }
+        visibleIDs.published = ids
+        onVisibleIDs(ids)
     }
 }
 
@@ -316,13 +333,16 @@ final class NotebookMacOverlayScrollbarView: NSView {
 }
 
 /// Keep the preference scoped to this scroll view even when its first row is
-/// offscreen. SwiftUI can reset the style when the drawer opens, and AppKit
-/// can reset it when pointing devices/settings change.
+/// offscreen. SwiftUI can reset the style when the drawer opens and on every
+/// List update, and AppKit can reset it when pointing devices/settings change.
 @MainActor
 private final class NotebookMacOverlayScrollbarController: NSObject {
     private weak var scrollView: NSScrollView?
     private var observer: NSObjectProtocol?
+    private var scrollObservers: [NSObjectProtocol] = []
     private var styleObservation: NSKeyValueObservation?
+    private var isLiveScrolling = false
+    private var lastScroll = Date.distantPast
     private var applicationScheduled = false
     private var isApplyingOverlayStyle = false
     var removesColumnSpacing: Bool
@@ -347,12 +367,29 @@ private final class NotebookMacOverlayScrollbarController: NSObject {
             // Run after AppKit has applied the system preference.
             DispatchQueue.main.async { [weak self] in self?.scheduleOverlayStyle() }
         }
+        let center = NotificationCenter.default
+        let scrollEvents: [(NSNotification.Name, Bool?)] = [
+            (NSScrollView.willStartLiveScrollNotification, true),
+            (NSScrollView.didLiveScrollNotification, nil),
+            (NSScrollView.didEndLiveScrollNotification, false),
+        ]
+        scrollObservers = scrollEvents.map { name, live in
+            center.addObserver(forName: name, object: scrollView, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if let live { self.isLiveScrolling = live }
+                    self.lastScroll = .now
+                }
+            }
+        }
         applyOverlayStyle()
         scheduleOverlayStyle()
     }
 
     isolated deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        scrollObservers.forEach(NotificationCenter.default.removeObserver)
         styleObservation?.invalidate()
     }
 
@@ -379,6 +416,13 @@ private final class NotebookMacOverlayScrollbarController: NSObject {
             // An incompatible native scroller can reject overlay style.
             // Avoid reentering if that setter reports legacy style again.
             scrollView.scrollerStyle = .overlay
+            // A style change hides the overlay knob. Rows loading their
+            // previews update the List mid-scroll, so the knob would blink
+            // until the next gesture. Show it again while scrolling; it
+            // fades as usual once scrolling stops.
+            if isLiveScrolling || lastScroll.timeIntervalSinceNow > -0.5 {
+                scrollView.flashScrollers()
+            }
         }
     }
 }
