@@ -125,6 +125,33 @@ final class MarkdownTextRuleTests: XCTestCase {
         }
     }
 
+    func testACopiedErrorCarriesTheScriptAndSample() {
+        let script = "rule({ name: 'x' })"
+        let guide = URL(string: "https://example.com/guide")!
+        let error = MarkdownTextRuleError(message: "The rule needs a block function.", line: 1)
+        XCTAssertEqual(error.report(script: script, sample: "Issue #42", guide: guide), """
+            This meh.md text rule script has a problem.
+
+            Problem: Line 1: The rule needs a block function.
+
+            Sample text:
+            Issue #42
+
+            Script:
+            ```js
+            rule({ name: 'x' })
+            ```
+
+            Guide: https://example.com/guide
+            """)
+        XCTAssertFalse(error.report(script: script, sample: "", guide: guide).contains("Sample text"))
+        XCTAssertTrue(error.report(
+            script: script, sample: "", options: ["prefix": .text("GH"), "bold": .toggle(true)], guide: guide
+        ).contains("Options:\nbold: true\nprefix: GH"))
+        let fenced = error.report(script: "/*\n```\n*/", sample: "", guide: guide)
+        XCTAssertTrue(fenced.contains("Script:\n````js\n/*\n```\n*/\n````"))
+    }
+
     func testLinkPrefixesCantBeWidenedByTheHost() throws {
         let prefix = try XCTUnwrap(MarkdownTextRuleLinkPrefix("https://www.jw.org"))
         XCTAssertTrue(prefix.allows("https://www.jw.org/finder?bible=43003016"))
@@ -384,6 +411,21 @@ final class MarkdownTextRuleSessionTests: XCTestCase {
         try await show("Text", in: session)
         XCTAssertTrue(session.decorations.isEmpty)
         XCTAssertEqual(session.problems.values.first?.message, "Broken")
+    }
+
+    func testAChangedRuleReportsTheSameProblemAgain() async throws {
+        let broken = TextRuleHarness.script("throw new Error('Broken');")
+        let session = session([try TextRuleHarness.compile(broken)])
+        try await show("Text", in: session)
+        let id = try XCTUnwrap(session.configurations.first?.id)
+        var reported: [[UUID: MarkdownTextRuleError]] = []
+        session.onProblemsChange = { reported.append($0) }
+        let changed = try TextRuleHarness.compile(broken.replacingOccurrences(of: "\"Test\"", with: "\"Other\""))
+        session.configurations = [MarkdownTextRuleConfiguration(id: id, rule: changed)]
+        try await show("Text", in: session)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(reported.last?[id]?.message, "Broken")
+        XCTAssertGreaterThanOrEqual(reported.count, 1)
     }
 
     func testComposedAndDecomposedTextKeepTheirOwnOffsets() async throws {

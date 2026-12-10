@@ -145,6 +145,11 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
         didSet {
             guard configurations != oldValue else { return }
             let previous = rules
+            // A changed rule starts without problems, so one it finds again
+            // is reported again.
+            var problems = problems.filter { id, _ in
+                previous.contains { $0.configuration.id == id && configurations.contains($0.configuration) }
+            }
             rules = configurations.map { configuration in
                 if let kept = previous.first(where: { $0.configuration == configuration }) {
                     return kept
@@ -157,7 +162,7 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
                 }
                 return rule
             }
-            problems = problems.filter { id, _ in configurations.contains { $0.id == id } }
+            self.problems = problems
             evaluateAll()
         }
     }
