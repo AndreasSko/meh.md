@@ -14,7 +14,7 @@ final class NotebookSyncScheduleTests: XCTestCase {
         schedule.request(at: .zero)
         schedule.noteEdited(at: .milliseconds(500))
 
-        XCTAssertEqual(schedule.delay(at: .milliseconds(500)), .seconds(10))
+        XCTAssertEqual(schedule.delay(at: .milliseconds(500)), .seconds(5))
     }
 
     func testRepeatedRequestsDoNotExtendMaximumDelay() {
@@ -54,7 +54,7 @@ final class NotebookSyncScheduleTests: XCTestCase {
         XCTAssertTrue(schedule.takePending())
         XCTAssertFalse(schedule.hasPending)
 
-        schedule.request(at: .seconds(9))
-        XCTAssertEqual(schedule.delay(at: .seconds(9)), .seconds(1))
+        schedule.request(at: .seconds(4))
+        XCTAssertEqual(schedule.delay(at: .seconds(4)), .seconds(1))
     }
 }
