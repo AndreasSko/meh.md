@@ -45,6 +45,12 @@ public actor NoteFileStorage: NoteStorage {
         )
     }
 
+    /// For callers that keep the URLs, which take long to build.
+    init(currentURL: URL, previousURL: URL) {
+        self.currentURL = currentURL
+        self.previousURL = previousURL
+    }
+
     public func load() -> NoteLoadResult {
         load(current: candidate(at: currentURL))
     }

@@ -136,6 +136,9 @@ final class NotebookCatalogDocument {
         var conflictedKeys: Set<String>
     }
     private var itemsCache: ItemsCache?
+    private var kindsCache: (
+        heads: Set<ChangeHash>, kinds: [UUID: NotebookItemKind], deleted: Set<UUID>
+    )?
     /// Items of the catalogs this process validated last, by their exact
     /// bytes. One load validates the same file several times: reading it,
     /// installing it and checking sync history. Equal bytes always decode
@@ -1535,6 +1538,29 @@ final class NotebookCatalogDocument {
     }
 
     func items() throws -> [NotebookItem] { try readItems().map(\.item) }
+
+    /// Each item's kind, and the items marked permanently deleted, as
+    /// `items()` reads them. Kept until the catalog changes, as sync asks
+    /// for them once per received record.
+    func itemKindsAndDeletions() throws -> (kinds: [UUID: NotebookItemKind], deleted: Set<UUID>) {
+        let entries = try readItems()
+        let currentHeads = itemsCache?.heads ?? document.heads()
+        if let kindsCache, kindsCache.heads == currentHeads {
+            return (kindsCache.kinds, kindsCache.deleted)
+        }
+        var kinds: [UUID: NotebookItemKind] = [:]
+        var deleted = Set<UUID>()
+        for entry in entries {
+            // Should an ID ever appear twice, a kind other than note wins,
+            // as sync refuses a note body for such an item.
+            if kinds[entry.item.id] == nil || entry.item.kind != .note {
+                kinds[entry.item.id] = entry.item.kind
+            }
+            if entry.item.isPermanentlyDeleted { deleted.insert(entry.item.id) }
+        }
+        kindsCache = (currentHeads, kinds, deleted)
+        return (kinds, deleted)
+    }
 
     /// The change history of `snapshot`, without the full item validation.
     /// Only for bytes that already passed it.

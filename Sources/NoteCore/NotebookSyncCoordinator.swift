@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-struct NotebookSyncState: Codable {
+struct NotebookSyncState: Codable, Equatable, Sendable {
     var version = 2
     let scope: String
     var notebookID: UUID?
@@ -96,6 +96,11 @@ public final class NotebookSyncCoordinator {
     @ObservationIgnored private var skippedUploadCount = 0
     @ObservationIgnored private var phaseStartedAt = ContinuousClock.now
     @ObservationIgnored private var validatedProposalCache: ValidatedProposalCache?
+    /// The state file's contents, as read or written by the running exchange.
+    @ObservationIgnored private var savedInExchange: NotebookSyncState?
+    /// A failed write can leave new bytes visible before they are durable,
+    /// so the next exchange must not trust the file until a write succeeds.
+    @ObservationIgnored private var stateWritePending = false
 
     public init(
         replica: NotebookReplica,
@@ -322,6 +327,10 @@ public final class NotebookSyncCoordinator {
     private func exchange() async throws {
         try await replica.load()
         var state = try loadState()
+        // A missing file is written even when the state is still empty.
+        savedInExchange = !stateWritePending
+            && FileManager.default.fileExists(atPath: stateURL.path) ? state : nil
+        defer { savedInExchange = nil }
         try replica.validateOfflineJoinScope(transport.scope)
         diagnosticLog?.record(
             "checkpoints_loaded",
@@ -335,7 +344,7 @@ public final class NotebookSyncCoordinator {
         // rollback and are reapplied before old files can be republished.
         try await replica.rememberDeletions(state.deletedIDs)
         state.deletedIDs.formUnion(try replica.deletedIDs)
-        try save(state)
+        try await save(state)
         let proposal = try durableProposal()
         let bootstrapRecord =
             replica.catalogSnapshot.map { SyncRecord(catalog: $0) } ?? proposal.record
@@ -388,7 +397,7 @@ public final class NotebookSyncCoordinator {
             recordCatalogAcceptance(seed, before: before)
         }
         state.notebookID = notebookID
-        try save(state)
+        try await save(state)
         try replica.completeFirstSyncJoin(scope: transport.scope, notebookID: notebookID)
         let remembered = state.deletedIDs.union(try replica.deletedIDs)
         let checkpoints = state.appliedHeads.merging(state.acknowledgedHeads) { $0.union($1) }
@@ -421,7 +430,7 @@ public final class NotebookSyncCoordinator {
             state.cursor = nil
             state.appliedHeads = [:]
             state.acknowledgedHeads = [:]
-            try save(state)
+            try await save(state)
         }
 
         try await transport.beginExchange()
@@ -438,7 +447,7 @@ public final class NotebookSyncCoordinator {
             {
                 diagnosticLog?.record("replay_invalid_cursor")
                 state.cursor = nil
-                try save(state)
+                try await save(state)
                 replayedInvalidCursor = true
                 continue
             }
@@ -490,7 +499,7 @@ public final class NotebookSyncCoordinator {
                 uniqueKeysWithValues: persisted.map { ($0.documentKey, $0.snapshot.heads) })
             state.deletedIDs.formUnion(try replica.deletedIDs)
             state.cursor = page.cursor
-            try save(state)
+            try await save(state)
             diagnosticLog?.record(
                 "page_received",
                 counts: [
@@ -521,7 +530,7 @@ public final class NotebookSyncCoordinator {
             if !lost.isEmpty {
                 diagnosticLog?.record("storage_missing_documents", counts: ["documents": lost.count])
                 for key in lost { state.acknowledgedHeads[key] = nil }
-                try save(state)
+                try await save(state)
             }
         }
         updateProgress(phase: .comparing)
@@ -533,7 +542,7 @@ public final class NotebookSyncCoordinator {
             )
         })
         diagnosticLog?.record("outgoing_scan_end", counts: ["records": outgoing.count])
-        let catalogNotes = try replica.catalogNoteCounts()
+        let catalogNotes = try await replica.catalogNoteCounts()
         diagnosticLog?.record("catalog_notes", counts: [
             "listed": catalogNotes.listed,
             "withoutBody": catalogNotes.withoutBody,
@@ -588,7 +597,7 @@ public final class NotebookSyncCoordinator {
             if skipped > 0 {
                 skippedUploadCount += skipped
                 state.deletedIDs.formUnion(deleted)
-                try save(state)
+                try await save(state)
                 updateProgress(
                     phase: .uploadingNotes,
                     totalNotes: max(0, (progress?.totalNotes ?? 0) - skipped),
@@ -619,7 +628,7 @@ public final class NotebookSyncCoordinator {
         }
         updateProgress(phase: .uploadingCatalog, phaseFraction: 1)
         state.deletedIDs.formUnion(try replica.deletedIDs)
-        try save(state)
+        try await save(state)
         // Purge only identities represented by a remotely acknowledged catalog.
         // A deletion made during an upload remains pending until its own marker
         // has been published; removing its body earlier could strand a peer.
@@ -714,7 +723,7 @@ public final class NotebookSyncCoordinator {
         }
         if !result.acknowledgedIDs.isEmpty {
             state.deletedIDs.formUnion(try replica.deletedIDs)
-            try save(state)
+            try await save(state)
             diagnosticLog?.record("batch_checkpoint_saved", counts: [
                 "acknowledged": result.acknowledgedIDs.count
             ])
@@ -939,7 +948,25 @@ public final class NotebookSyncCoordinator {
         return state
     }
 
-    private func save(_ state: NotebookSyncState) throws {
-        try SyncFileIO.replace(JSONEncoder().encode(state), at: stateURL)
+    /// Writes are awaited in order, so progress still follows durable
+    /// document writes; only the encoding and disk work leave the main
+    /// thread. A state the exchange already wrote is not written again,
+    /// unless its file is gone.
+    private func save(_ state: NotebookSyncState) async throws {
+        if let savedInExchange, savedInExchange == state,
+           FileManager.default.fileExists(atPath: stateURL.path) {
+            return
+        }
+        savedInExchange = nil
+        stateWritePending = true
+        try await Self.write(state, to: stateURL)
+        stateWritePending = false
+        savedInExchange = state
+    }
+
+    @concurrent nonisolated private static func write(
+        _ state: NotebookSyncState, to url: URL
+    ) async throws {
+        try SyncFileIO.replace(JSONEncoder().encode(state), at: url)
     }
 }

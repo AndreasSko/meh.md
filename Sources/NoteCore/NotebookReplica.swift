@@ -172,6 +172,11 @@ public final class NotebookReplica {
     @ObservationIgnored private var acceptedCatalog: AcceptedCatalog?
     @ObservationIgnored private var recordReadCache:
         [UUID: NoteFileStorage.ValidatedSnapshot] = [:]
+    /// Each note's file URLs, and its storage while something holds it. A
+    /// held storage is shared, so an open note's saves and the sync scans
+    /// use the one that knows what it wrote. Storages aren't kept beyond
+    /// that: each holds the last bytes it wrote.
+    @ObservationIgnored private var noteFiles: [UUID: NoteFiles] = [:]
     @ObservationIgnored private var sessions: [UUID: NoteSession] = [:] {
         didSet { sessionsGeneration &+= 1 }
     }
@@ -456,8 +461,7 @@ public final class NotebookReplica {
     public var deletedIDs: Set<UUID> {
         get throws {
             guard let catalog else { return rememberedDeletions }
-            return rememberedDeletions.union(
-                try catalog.items().filter(\.isPermanentlyDeleted).map(\.id))
+            return rememberedDeletions.union(try catalog.itemKindsAndDeletions().deleted)
         }
     }
 
@@ -2113,7 +2117,7 @@ public final class NotebookReplica {
             return
         }
         let id = record.snapshot.noteID
-        if try catalog.items().contains(where: { $0.id == id && $0.kind != .note }) {
+        if let kind = try catalog.itemKindsAndDeletions().kinds[id], kind != .note {
             throw SyncError.identityConflict
         }
         if try deletedIDs.contains(id) { return }
@@ -2150,7 +2154,7 @@ public final class NotebookReplica {
                     guard session.isEditingEnabled else {
                         throw NotebookReplicaError.noteUnavailable(id)
                     }
-                    try session.mergeRemote(record.snapshot)
+                    try await session.mergeRemoteInBackground(record.snapshot)
                     try await session.flush()
                 }
                 checkLinks(in: [id])
@@ -2203,9 +2207,9 @@ public final class NotebookReplica {
         var unreadable = brokenSessions
         var nextCache: [UUID: NoteFileStorage.ValidatedSnapshot] = [:]
         var cachedBytes = 0
-        let ids = try storedNoteIDs().filter {
+        let ids = try await Self.storedNoteIDs(in: directory).filter {
             !deleted.contains($0) && (includeUnlisted || listed.contains($0))
-        }.sorted(by: { $0.uuidString < $1.uuidString })
+        }
         let total = ids.count + 1 // The catalog is appended after note bodies.
         let progressInterval = max(1, (total + 99) / 100)
         progress?(0, total)
@@ -2329,25 +2333,57 @@ public final class NotebookReplica {
     }
 
     func noteStorage(_ id: UUID) -> NoteFileStorage {
-        NoteFileStorage(directory: directory.appending(path: "notes/\(id.uuidString)"))
+        if let storage = noteFiles[id]?.storage { return storage }
+        let files = noteFiles[id] ?? NoteFiles(
+            directory: directory.appending(path: "notes/\(id.uuidString)"))
+        let storage = NoteFileStorage(
+            currentURL: files.currentURL, previousURL: files.previousURL)
+        files.storage = storage
+        noteFiles[id] = files
+        return storage
+    }
+
+    private final class NoteFiles {
+        let currentURL: URL
+        let previousURL: URL
+        weak var storage: NoteFileStorage?
+
+        init(directory: URL) {
+            let storage = NoteFileStorage(directory: directory)
+            currentURL = storage.currentURL
+            previousURL = storage.previousURL
+        }
     }
 
     /// Notes the catalog lists, and how many of them have no local body.
-    func catalogNoteCounts() throws -> (listed: Int, withoutBody: Int) {
+    func catalogNoteCounts() async throws -> (listed: Int, withoutBody: Int) {
         guard let catalog else { throw NotebookReplicaError.notJoined }
         let listed = Set(try catalog.items().filter {
             $0.kind == .note && !$0.isPermanentlyDeleted
         }.map(\.id))
-        return (listed.count, listed.subtracting(try storedNoteIDs()).count)
+        let stored = try await Self.storedNoteIDs(in: directory)
+        return (listed.count, listed.subtracting(stored).count)
     }
 
-    private func storedNoteIDs() throws -> [UUID] {
+    /// The notes with a folder on disk, in the order of their UUID strings.
+    @concurrent nonisolated private static func storedNoteIDs(
+        in directory: URL
+    ) async throws -> [UUID] {
         let url = directory.appending(path: "notes")
         do {
             return try FileManager.default.contentsOfDirectory(
                 at: url, includingPropertiesForKeys: nil
             )
             .compactMap { UUID(uuidString: $0.lastPathComponent) }
+            // Uppercase hex digits sort like the bytes they stand for, so
+            // comparing bytes keeps the order without building strings.
+            .sorted { lhs, rhs in
+                withUnsafeBytes(of: lhs.uuid) { left in
+                    withUnsafeBytes(of: rhs.uuid) { right in
+                        left.lexicographicallyPrecedes(right)
+                    }
+                }
+            }
         } catch CocoaError.fileReadNoSuchFile { return [] }
     }
 

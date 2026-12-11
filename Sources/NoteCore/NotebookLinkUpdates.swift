@@ -48,13 +48,20 @@ struct NotebookLinkCharge: Codable, Equatable {
     }
 }
 
-struct NotebookLinkUpdateStorage {
+final class NotebookLinkUpdateStorage {
     private struct File: Codable {
         let schemaVersion: UInt64
         let journal: NotebookLinkUpdateJournal
     }
 
     let directory: URL
+    /// The journal this storage last read or wrote. Link upkeep saves after
+    /// every received note, mostly without a change.
+    private var saved: NotebookLinkUpdateJournal?
+
+    init(directory: URL) {
+        self.directory = directory
+    }
 
     var url: URL { directory.appending(path: "link-updates.json") }
 
@@ -62,13 +69,20 @@ struct NotebookLinkUpdateStorage {
         guard let data = try? Data(contentsOf: url),
               let file = try? JSONDecoder().decode(File.self, from: data),
               file.schemaVersion == 1, file.journal.notebookID == notebookID
-        else { return NotebookLinkUpdateJournal(notebookID: notebookID) }
+        else {
+            saved = nil
+            return NotebookLinkUpdateJournal(notebookID: notebookID)
+        }
+        saved = file.journal
         return file.journal
     }
 
     func save(_ journal: NotebookLinkUpdateJournal) throws {
+        if journal == saved, FileManager.default.fileExists(atPath: url.path) { return }
+        saved = nil
         let data = try JSONEncoder().encode(File(schemaVersion: 1, journal: journal))
         try data.write(to: url, options: .atomic)
+        saved = journal
     }
 }
 
