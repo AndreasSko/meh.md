@@ -18,6 +18,15 @@ extension UTType {
 final class NotebookBrowserDragState {
     var drag: NotebookBrowserDrag?
     var target: NotebookBrowserDropTarget?
+    /// Turns the target's highlight off for a moment, as Finder blinks a
+    /// folder just before it springs open.
+    private(set) var springFlash = false
+    /// Dropped rows stay hidden until they land, so a row never shows twice
+    /// or slides across the list.
+    private(set) var landingIDs: Set<UUID> = []
+    @ObservationIgnored private var landingToken: UUID?
+    @ObservationIgnored private var landingSteps = 0
+    @ObservationIgnored private var landingTimeout: Task<Void, Never>?
     @ObservationIgnored var rowFrames: [UUID: CGRect] = [:]
     @ObservationIgnored var filesHeaderFrame: CGRect = .zero
     @ObservationIgnored var faceFrame: CGRect = .zero
@@ -47,6 +56,9 @@ final class NotebookBrowserDragState {
     @ObservationIgnored private(set) var link: URL?
     @ObservationIgnored private(set) var latestToken: UUID?
     @ObservationIgnored var isSessionActive = false
+    /// Whether the finger has moved since the lift, in any list, so drop
+    /// indicators don't show for the lift itself.
+    @ObservationIgnored var hasMoved = false
     @ObservationIgnored private var springTask: Task<Void, Never>?
 
     func rowFrame(for itemID: UUID) -> CGRect? {
@@ -89,6 +101,7 @@ final class NotebookBrowserDragState {
         reset()
         self.drag = drag
         latestToken = drag.token
+        hasMoved = false
         let provider = NSItemProvider()
         provider.suggestedName = drag.token.uuidString
         let data = Data(drag.token.uuidString.utf8)
@@ -105,18 +118,55 @@ final class NotebookBrowserDragState {
         return provider
     }
 
-    func hover(_ target: NotebookBrowserDropTarget?, expand: @escaping (UUID?) -> Void) {
+    func hover(
+        _ target: NotebookBrowserDropTarget?, expand: @escaping (UUID?) -> Void,
+        canExpand: (UUID?) -> Bool
+    ) {
         guard self.target != target else { return }
         springTask?.cancel()
+        springFlash = false
         self.target = target
-        guard let target, target.position == .into || target.position == .root else { return }
+        guard let target, target.position == .into || target.position == .root,
+              canExpand(target.rowID) else { return }
         let token = drag?.token
         springTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(650))
-            guard !Task.isCancelled, let self, self.drag?.token == token,
-                  self.target == target else { return }
+            for (delay, flash) in [(470, true), (70, false), (70, true), (70, false)] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, let self, self.drag?.token == token,
+                      self.target == target else { return }
+                self.springFlash = flash
+            }
             expand(target.rowID)
         }
+    }
+
+    /// Hides the dropped rows until both the drop preview and the move have
+    /// finished. Steps of an earlier drop don't count toward a later one.
+    func beginLanding(_ ids: [UUID], token: UUID) {
+        landingToken = token
+        landingIDs = Set(ids)
+        landingSteps = 2
+        landingTimeout?.cancel()
+        landingTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.endLanding(token)
+        }
+    }
+
+    func landingStepDone(_ token: UUID) {
+        guard landingToken == token, landingSteps > 0 else { return }
+        landingSteps -= 1
+        if landingSteps == 0 { endLanding(token) }
+    }
+
+    /// Shows the rows right away, as when the drop is turned down.
+    func endLanding(_ token: UUID) {
+        guard landingToken == token else { return }
+        landingTimeout?.cancel()
+        landingToken = nil
+        landingSteps = 0
+        landingIDs = []
     }
 
     #if os(iOS)
@@ -142,6 +192,7 @@ final class NotebookBrowserDragState {
         #endif
         springTask?.cancel()
         springTask = nil
+        springFlash = false
         target = nil
         drag = nil
         provider = nil
@@ -157,6 +208,40 @@ struct NotebookBrowserDropInteraction {
     let resolve: (CGPoint) -> NotebookBrowserDropTarget?
     let expand: (UUID?) -> Void
     let commit: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> Void
+    /// Whether holding over the target would open something.
+    var canExpand: (UUID?) -> Bool = { _ in false }
+    /// Where the drop preview goes once the move is done.
+    var landing: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> NotebookBrowserLanding? = {
+        _, _ in nil
+    }
+
+    func hover(_ target: NotebookBrowserDropTarget?) {
+        state.hover(target, expand: expand, canExpand: canExpand)
+    }
+}
+
+/// In window coordinates.
+struct NotebookBrowserLanding {
+    /// The middle of the first dropped row's icon, where the preview's icon
+    /// lands. For a closed folder, it is the folder's icon and the preview
+    /// shrinks into it.
+    let icon: CGPoint
+    let isRow: Bool
+}
+
+extension Animation {
+    /// Files rows that open, close or move. The Mac's native list keeps
+    /// its own behaviour.
+    @MainActor static var notebookBrowserRows: Animation? {
+        #if os(iOS)
+        UIAccessibility.isReduceMotionEnabled ? nil : .snappy(duration: 0.3)
+        #else
+        nil
+        #endif
+    }
+
+    /// Drop indicators fading in and out.
+    static let notebookDropIndicator = Animation.easeOut(duration: 0.12)
 }
 
 /// Native macOS cells can move independently of their SwiftUI contents. UIKit
@@ -196,8 +281,9 @@ extension View {
     }
 
     @ViewBuilder
-    func notebookDragSource(
-        enabled: Bool, provider: @escaping () -> NSItemProvider
+    func notebookDragSource<Preview: View>(
+        enabled: Bool, provider: @escaping () -> NSItemProvider,
+        @ViewBuilder preview: () -> Preview
     ) -> some View {
         #if os(macOS)
         // AppKit owns source tracking. Keep native row identity stable when
@@ -208,7 +294,7 @@ extension View {
             // No outside-app setting: with copying forbidden outright, the
             // system doesn't open a single note's link in a new window at the
             // screen's edge.
-            onDrag(provider)
+            onDrag(provider, preview: preview)
                 .dragConfiguration(DragConfiguration(
                     operationsWithinApp: .init(allowMove: true)
                 ))

@@ -139,6 +139,9 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
         private weak var collectionView: UICollectionView?
         private weak var originalDelegate: (any UICollectionViewDropDelegate)?
         private var acceptedToken: UUID?
+        /// Where the drag was lifted. Right after a lift, the finger sits on
+        /// the row's own edge, which would show a drop target at once.
+        private var liftPoint: CGPoint?
         private lazy var tap: UITapGestureRecognizer = {
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
             tap.cancelsTouchesInView = false
@@ -196,7 +199,7 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
             collectionView?.removeGestureRecognizer(tap)
             collectionView = nil
             originalDelegate = nil
-            interaction.state.hover(nil, expand: interaction.expand)
+            interaction.hover(nil)
         }
 
         private func canHandle(_ session: any UIDropSession) -> Bool {
@@ -226,8 +229,17 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
             dropSessionDidUpdate session: any UIDropSession,
             withDestinationIndexPath destinationIndexPath: IndexPath?
         ) -> UICollectionViewDropProposal {
-            let target = canHandle(session) ? location(session).flatMap(interaction.resolve) : nil
-            interaction.state.hover(target, expand: interaction.expand)
+            let point = location(session)
+            let target = canHandle(session) ? point.flatMap(interaction.resolve) : nil
+            let state = interaction.state
+            if !state.hasMoved, let point {
+                if let liftPoint {
+                    state.hasMoved = hypot(point.x - liftPoint.x, point.y - liftPoint.y) > 12
+                } else {
+                    liftPoint = point
+                }
+            }
+            interaction.hover(state.hasMoved ? target : nil)
             return UICollectionViewDropProposal(
                 operation: target == nil ? .forbidden : .move, intent: .unspecified
             )
@@ -252,18 +264,37 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
                 drag: drag, target: target, state: state,
                 providerCount: providers.count, commit: interaction.commit
             )
+            let landing = interaction.landing(drag, target)
             state.reset()
-            let previewPoint = target.rowID.flatMap { state.rowFrame(for: $0)?.center }
-                ?? point
-            // The list moves its rows while the preview lands. At full size
-            // the preview would fade out over whichever row now sits there,
-            // so it shrinks away into the target instead.
-            let previewTarget = UIDragPreviewTarget(
-                container: window, center: previewPoint,
-                transform: CGAffineTransform(scaleX: 0.01, y: 0.01)
-            )
-            for item in coordinator.items {
-                coordinator.drop(item.dragItem, to: previewTarget)
+            state.beginLanding(drag.itemIDs, token: drag.token)
+            // The list moves its rows while the preview lands. The preview
+            // settles where the first dropped row appears, or shrinks into
+            // a closed folder.
+            let animators = coordinator.items.map { item in
+                let previewTarget: UIDragPreviewTarget
+                if let landing, landing.isRow {
+                    previewTarget = UIDragPreviewTarget(
+                        container: window,
+                        center: CGPoint(
+                            x: landing.icon.x - NotebookDragPreview.iconCenter
+                                + item.previewSize.width / 2,
+                            y: landing.icon.y))
+                } else {
+                    previewTarget = UIDragPreviewTarget(
+                        container: window,
+                        center: landing?.icon
+                            ?? target.rowID.flatMap { state.rowFrame(for: $0)?.center }
+                            ?? point,
+                        transform: CGAffineTransform(scaleX: 0.01, y: 0.01))
+                }
+                return coordinator.drop(item.dragItem, to: previewTarget)
+            }
+            if let first = animators.first {
+                first.addCompletion { _ in
+                    Task { @MainActor in state.landingStepDone(drag.token) }
+                }
+            } else {
+                state.landingStepDone(drag.token)
             }
             // List can lift one native item per selected row. Each provider
             // must carry this gesture's token; the captured roots move once.
@@ -284,14 +315,15 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
         ) {
             // Exiting one destination is not the end of the source session.
             // Keep its token so the user can drag back into the collection.
-            interaction.state.hover(nil, expand: interaction.expand)
+            interaction.hover(nil)
         }
 
         func collectionView(
             _ collectionView: UICollectionView,
             dropSessionDidEnd session: any UIDropSession
         ) {
-            interaction.state.hover(nil, expand: interaction.expand)
+            liftPoint = nil
+            interaction.hover(nil)
         }
     }
 
@@ -330,6 +362,7 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
             guard remainingProviders == 0 else { return }
             completed = true
             guard providersMatch, state.latestToken == drag.token, state.drag == nil else {
+                state.endLanding(drag.token)
                 return
             }
             commit(drag, target)

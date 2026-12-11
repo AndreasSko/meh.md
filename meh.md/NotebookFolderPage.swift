@@ -442,6 +442,11 @@ private struct NotebookFolderList<Header: View>: View {
                             scene.beginBrowserDrag(
                                 placement.item.id,
                                 selection: selection.orderedIDs(in: children.map(\.item.id)))
+                        } preview: {
+                            NotebookDragPreview(
+                                scene: scene, id: placement.item.id,
+                                count: selection.contains(placement.item.id)
+                                    ? selection.count : 1)
                         }
                         .tag(placement.item.id)
                         .listRowInsets(.horizontal, rowInset)
