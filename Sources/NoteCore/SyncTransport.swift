@@ -68,6 +68,73 @@ public struct SyncRecord: Codable, Equatable, Sendable {
         Self.validated.withLock { $0.store((), for: self) }
     }
 
+    /// Checks that the ID matches the record's contents and kind, without
+    /// reading the document. Much faster than `validate()`.
+    func validateIdentity() throws {
+        guard id == Self.digest(snapshot: snapshot, kind: kind, notebookID: notebookID) else {
+            throw SyncError.invalidRecord
+        }
+        switch protocolVersion {
+        case 1:
+            guard kind == .note, notebookID == nil else { throw SyncError.invalidRecord }
+        case 2:
+            guard let notebookID,
+                  kind == .note || snapshot.noteID == notebookID else {
+                throw SyncError.invalidRecord
+            }
+        default:
+            throw SyncError.invalidRecord
+        }
+    }
+
+    /// Runs `check` (by default, full validation) on every core, as each
+    /// record is read on its own. Throws the first failure; once one fails or
+    /// `isCancelled` returns true, the others stop. Progress counts checked
+    /// records, in order.
+    static func validateAll(
+        _ records: [SyncRecord],
+        check: @Sendable (SyncRecord) throws -> Void = { try $0.validate() },
+        progress: (@Sendable (_ completed: Int, _ total: Int) -> Void)? = nil,
+        isCancelled: @Sendable () -> Bool = { false }
+    ) throws {
+        let total = records.count
+        let interval = max(1, total / 100)
+        progress?(0, total)
+        guard total > 0 else { return }
+        final class Shared: @unchecked Sendable {
+            let lock = NSLock()
+            var completed = 0
+            var failure: (any Error)?
+        }
+        let shared = Shared()
+        let workers = min(total, ProcessInfo.processInfo.activeProcessorCount)
+        DispatchQueue.concurrentPerform(iterations: workers) { worker in
+            for index in stride(from: worker, to: total, by: workers) {
+                let failure: (any Error)?
+                if isCancelled() {
+                    failure = CancellationError()
+                } else {
+                    do {
+                        try check(records[index])
+                        failure = nil
+                    } catch { failure = error }
+                }
+                let stop = shared.lock.withLock {
+                    if let failure, shared.failure == nil { shared.failure = failure }
+                    guard shared.failure == nil else { return true }
+                    shared.completed += 1
+                    if shared.completed == total || shared.completed.isMultiple(of: interval) {
+                        progress?(shared.completed, total)
+                    }
+                    return false
+                }
+                if stop { return }
+            }
+        }
+        if let failure = shared.failure { throw failure }
+        if isCancelled() { throw CancellationError() }
+    }
+
     /// Validates a catalog record and returns the catalog it read, so the
     /// caller doesn't read it again. The caller owns the returned catalog.
     func validatedCatalog() throws -> NotebookCatalogDocument {
@@ -82,28 +149,14 @@ public struct SyncRecord: Codable, Equatable, Sendable {
 
     /// Returns the catalog read while validating a catalog record.
     private func validatedContents() throws -> NotebookCatalogDocument? {
-        guard id == Self.digest(snapshot: snapshot, kind: kind, notebookID: notebookID) else {
-            throw SyncError.invalidRecord
-        }
-        switch protocolVersion {
-        case 1:
-            guard kind == .note, notebookID == nil else { throw SyncError.invalidRecord }
+        try validateIdentity()
+        switch kind {
+        case .note:
             _ = try NoteDocument(snapshot: snapshot)
             return nil
-        case 2:
-            guard let notebookID else { throw SyncError.invalidRecord }
-            switch kind {
-            case .note:
-                _ = try NoteDocument(snapshot: snapshot)
-                return nil
-            case .catalog:
-                guard snapshot.noteID == notebookID, let catalogSnapshot else {
-                    throw SyncError.invalidRecord
-                }
-                return try NotebookCatalogDocument(snapshot: catalogSnapshot, forSync: true)
-            }
-        default:
-            throw SyncError.invalidRecord
+        case .catalog:
+            guard let catalogSnapshot else { throw SyncError.invalidRecord }
+            return try NotebookCatalogDocument(snapshot: catalogSnapshot, forSync: true)
         }
     }
 

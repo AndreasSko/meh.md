@@ -462,7 +462,7 @@ struct CloudKitTransportState: Codable, Equatable {
     fileprivate func validate(
         expectedProtocolVersion: Int,
         reusing previous: CloudKitTransportState?,
-        progress: ((_ completed: Int, _ total: Int) -> Void)? = nil
+        progress: CloudKitStateValidationProgress? = nil
     ) throws {
         guard protocolVersion == expectedProtocolVersion else {
             throw SyncError.scopeChanged
@@ -470,36 +470,26 @@ struct CloudKitTransportState: Codable, Equatable {
         guard hasUnexpectedDeletion || remoteDeletionHaltReason == nil else {
             throw SyncError.invalidRecord
         }
-        let total = progress == nil ? 0 : inbox.count + outbox.count
-        let interval = max(1, total / 100)
-        var completed = 0
-        func advance() {
-            completed += 1
-            if completed == total || completed.isMultiple(of: interval) {
-                progress?(completed, total)
-            }
-        }
-        progress?(0, total)
+        var changed: [SyncRecord] = []
         for (index, slot) in inboxSlots.enumerated() {
             guard let record = slot else { continue }
             let unchanged = previous.map {
                 $0.inboxSlots.indices.contains(index)
                     && $0.inboxSlots[index] == record
             } ?? false
-            if !unchanged { try record.validate() }
+            if !unchanged { changed.append(record) }
             guard record.protocolVersion == protocolVersion else {
                 throw SyncError.invalidRecord
             }
-            advance()
         }
         for (id, record) in outbox {
-            if previous?.outbox[id] != record { try record.validate() }
+            if previous?.outbox[id] != record { changed.append(record) }
             guard id == record.id,
                   record.protocolVersion == protocolVersion else {
                 throw SyncError.invalidRecord
             }
-            advance()
         }
+        try SyncRecord.validateAll(changed, progress: progress)
         guard purgedRecordIDs.allSatisfy({ id in
             id.count == 64 && id.utf8.allSatisfy {
                 ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102)

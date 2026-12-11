@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 @testable import NoteCore
 import XCTest
 import TestSupport
@@ -377,6 +378,30 @@ final class CloudKitStateValidationTests: XCTestCase {
         XCTAssertTrue(reports.values.isEmpty)
     }
 
+    func testValidateAllReportsProgressInOrderAndThrowsAFailure() throws {
+        let records = try (0..<40).map { try makeRecord(text: "record \($0)") }
+        SyncRecord.forgetValidatedRecords()
+        let reports = ProgressReports()
+        try SyncRecord.validateAll(records, progress: { reports.append($0, $1) })
+        XCTAssertEqual(reports.values.map(\.0), Array(0...40))
+
+        SyncRecord.forgetValidatedRecords()
+        var withFailure = records
+        withFailure[17] = try changedHeads(records[17])
+        XCTAssertThrowsError(try SyncRecord.validateAll(withFailure))
+        XCTAssertThrowsError(try SyncRecord.validateAll(records, isCancelled: { true })) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        // Cancelled part-way, including during the last records.
+        for limit in [5, records.count] {
+            SyncRecord.forgetValidatedRecords()
+            let asked = Atomic(0)
+            XCTAssertThrowsError(try SyncRecord.validateAll(records, isCancelled: {
+                asked.add(1, ordering: .relaxed).newValue > limit
+            })) { XCTAssertTrue($0 is CancellationError) }
+        }
+    }
+
     func testBuildStampIsTheImageUUID() throws {
         let stamp = try XCTUnwrap(CloudKitStateDiskStorage.buildStamp)
         XCTAssertNotNil(UUID(uuidString: stamp))
@@ -401,6 +426,14 @@ final class CloudKitStateValidationTests: XCTestCase {
             )
         }
         return SyncRecord(snapshot: document.snapshot())
+    }
+
+    private func changedHeads(_ record: SyncRecord) throws -> SyncRecord {
+        try alteredRecord(record) { json in
+            var snapshot = try XCTUnwrap(json["snapshot"] as? [String: Any])
+            snapshot["heads"] = [String(repeating: "a", count: 64)]
+            json["snapshot"] = snapshot
+        }
     }
 
     private func alteredRecord(
