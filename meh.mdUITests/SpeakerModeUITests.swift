@@ -121,6 +121,15 @@ final class SpeakerModeUITests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 5),
                       "Dragged back up, the island docks in the toolbar")
         XCTAssertLessThan(island.frame.maxY, window.frame.height * 0.15)
+        // Too wide for the screen's centre, the island sits in the middle
+        // between Back and Edit, where it flew to before docking.
+        let back = app.buttons.matching(identifier: "BackButton").firstMatch
+        if back.exists {
+            let docked = island.frame.union(startPause.frame)
+            let edit = app.buttons["notebook-reading-edit"]
+            XCTAssertEqual(docked.minX - back.frame.maxX, edit.frame.minX - docked.maxX,
+                           accuracy: 4)
+        }
 
         drag(island, to: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(close.waitForExistence(timeout: 5))
