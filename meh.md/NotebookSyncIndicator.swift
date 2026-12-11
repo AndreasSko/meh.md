@@ -105,7 +105,7 @@ nonisolated struct NotebookSyncActivityPresentation {
                 : "Removing copies of deleted notes"
         case .cleaningUpSnapshots: return "Removing extra sync copies from \(storageName)"
         case .verifyingSavedState:
-            return "Usually once after an app update, before sync starts"
+            return "Rarely needed, before sync starts"
         case .checking, .checkingRemoteHistory, .receiving, .uploadingNotes,
              .comparing, .finalizing: return nil
         }

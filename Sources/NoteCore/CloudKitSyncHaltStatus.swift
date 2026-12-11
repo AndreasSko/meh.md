@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 extension SyncHaltStatus {
     /// Maps a CloudKit transport failure to the reason it halted.
@@ -7,7 +8,8 @@ extension SyncHaltStatus {
             underlyingError = failure.underlyingError
             reason = .localStorageFailure
             isRecoverable = failure.isRecoverable
-        } else if error is CancellationError {
+        } else if error is CancellationError
+                    || error is CloudKitSavedRecordsFailedVerification {
             underlyingError = error
             reason = .interrupted
             isRecoverable = true
@@ -71,6 +73,29 @@ struct CloudKitStateWriteFailure: Error, LocalizedError {
             return isRecoverable(cause)
         }
         return false
+    }
+}
+
+/// A saved record failed this build's deferred check. A new transport
+/// opening the same state sets it aside as damaged, so no user action is
+/// needed.
+struct CloudKitSavedRecordsFailedVerification: Error, LocalizedError {
+    let underlyingError: any Error
+
+    var errorDescription: String? {
+        "Saved iCloud sync data failed a check and will be fetched again."
+    }
+}
+
+/// Set by the state store when its saved records fail this build's check,
+/// so the transport halts even when the check ran inside another operation.
+final class CloudKitSavedRecordsCheck: Sendable {
+    private let stored = Mutex<CloudKitSavedRecordsFailedVerification?>(nil)
+
+    var failure: CloudKitSavedRecordsFailedVerification? { stored.withLock { $0 } }
+
+    func latch(_ failure: CloudKitSavedRecordsFailedVerification) {
+        stored.withLock { if $0 == nil { $0 = failure } }
     }
 }
 

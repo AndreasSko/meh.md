@@ -231,10 +231,12 @@ rules, and canonical record checks. Records are also still validated when
 they are applied to the notebook and before they are uploaded.
 
 A different build, any app update, a manifest without a build stamp, or the
-older inline format still validates every record in full. After that full
-pass, a payload manifest is rewritten with the new stamp; if that write
-fails, the next launch validates in full again. Inline state keeps its
-existing migration: it is stamped with its first changed commit.
+older inline format still validates every record in full. For a payload
+manifest this now usually happens in the background; the exceptions, which
+are still checked in full on open, are in the next section.
+After that full pass, a payload manifest is rewritten with the new stamp;
+if that write fails, the next launch validates in full again. Inline state
+keeps its existing migration: it is stamped with its first changed commit.
 
 With 100 notes and 30 revisions each (3,001 records), a release build on
 macOS 27 reopened the store in 219 ms instead of 593 ms (median of five).
@@ -251,6 +253,53 @@ full and stamped the manifest; the second took the trusted path:
 
 Most of what remains is the exchange itself (3.3 s), including the history
 check of saved checkpoints (2.0 s).
+
+## Check saved records after an update without holding up sync
+
+The full check above still ran at the first launch after every update, and
+sync waited for it: about 17 s on that iPhone. Opening a manifest from
+another build now does the same quick checks as the trusted path, plus a
+check that each record's ID matches its contents (a hash, without reading
+the document), so sync starts right away. That is safe because the digests
+prove each record is unchanged since an earlier build checked it, and every
+record is checked again by this build when it is applied to the notebook or
+sent. The ID check matters because record IDs choose which cloud copies a
+deletion removes, before any record is applied.
+
+What remains is the question whether this build still accepts every saved
+record. After the first sync pass, the workspace runs that check at
+background priority, on its own copy of the records, so sync passes don't
+wait for it or cancel it. Until it passes, saved manifests carry no build
+stamp, so a relaunch checks again. When it passes, the manifest gets this
+build's stamp. Records saved in the meantime were checked before they were
+saved.
+
+Some work reads saved records without applying them, and decides from them
+what is deleted: resolving remote note deletions, purging permanently
+deleted notes, planning snapshot cleanup, and retiring snapshots. Some of these reads skip full validation
+on purpose, as the store only holds records that passed it. So the store
+runs the check itself before any of them, if it hasn't passed yet; usually
+it already has, and the workspace starts snapshot cleanup only after the
+check passed. Callers that arrive while a check runs wait for that same
+check, so it never runs twice at once. Pending uploads, which the sync engine may send right away,
+are few and get the full check when the state is opened. So nothing this
+build deletes, applies or sends relies on a record it hasn't checked.
+
+When a record fails, the result is the same as when opening found it
+before: the transport halts as interrupted, the next refresh replaces it,
+and the new one sets the saved state aside and fetches it again from
+iCloud. The manifest saves that the check failed, so that open checks
+every record in full first; if saving fails, the app still remembers it
+until it quits. Interrupted halts now get the usual retry backoff, so a
+replacement that fails to open, for example offline, is tried again. The
+older inline format, which has no digests, and state that still needs the
+legacy deletion recovery, which reads histories before sync starts, also
+still get the full check when opening.
+
+The full check, in either place, now reads records on every core at once.
+Each record is decoded on its own, and the first failure stops the rest.
+For 3,000 note records on a 14-core Mac (debug build), the check took
+0.38 s instead of 2.6 s.
 
 ## Compare checkpoint history as raw hashes
 
