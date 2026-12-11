@@ -2184,6 +2184,17 @@ public final class NotebookReplica {
         includeUnlisted: Bool = false,
         progress: (@MainActor @Sendable (Int, Int) -> Void)? = nil
     ) async throws -> [SyncRecord] {
+        let scan = try await scanRecords(includeUnlisted: includeUnlisted, progress: progress)
+        return includeUnlisted ? scan.all : scan.listed
+    }
+
+    /// One scan of the stored notes. `all` holds what
+    /// `records(includeUnlisted:)` returns, and `listed` what `records()`
+    /// returns from the same reads.
+    func scanRecords(
+        includeUnlisted: Bool,
+        progress: (@MainActor @Sendable (Int, Int) -> Void)? = nil
+    ) async throws -> (all: [SyncRecord], listed: [SyncRecord]) {
         await waitForWrites()
         try await withCatalogWrite {
             try await self.reconcileDeletionLedgerIntoCatalog()
@@ -2248,11 +2259,14 @@ public final class NotebookReplica {
         }
         // Bodies before metadata reduces missing-content intervals but the
         // receiver must remain correct for either arrival order.
-        records.append(SyncRecord(catalog: catalogSnapshot!))
+        let catalogRecord = SyncRecord(catalog: catalogSnapshot!)
+        var listedRecords = records.filter { listed.contains($0.snapshot.noteID) }
+        listedRecords.append(catalogRecord)
+        records.append(catalogRecord)
         recordReadCache = nextCache
         unreadableNoteIDs = unreadable
         progress?(total, total)
-        return records
+        return (records, listedRecords)
     }
 
     private struct ScannedNote: Sendable {
@@ -2301,17 +2315,41 @@ public final class NotebookReplica {
         scanProgress: (@MainActor @Sendable (Int, Int) -> Void)? = nil,
         progress: (@MainActor @Sendable (Int, Int) -> Void)? = nil
     ) async throws -> Bool {
-        let records = try await records(includeUnlisted: true, progress: scanProgress)
+        try await checkHistory(
+            checkpoints, deleted: deleted, scanProgress: scanProgress, progress: progress
+        ).contains
+    }
+
+    /// `containsHistory`, plus the records its scan read.
+    func checkHistory(
+        _ checkpoints: [String: Set<String>],
+        deleted: Set<UUID>,
+        scanProgress: (@MainActor @Sendable (Int, Int) -> Void)? = nil,
+        progress: (@MainActor @Sendable (Int, Int) -> Void)? = nil
+    ) async throws -> (contains: Bool, scan: (all: [SyncRecord], listed: [SyncRecord])) {
+        let scan = try await scanRecords(includeUnlisted: true, progress: scanProgress)
+        let records = scan.all
         // This scan read every record's heads from its own bytes, and a
         // document's heads are part of its history. Only checkpoints that
         // differ from them need the full history.
         let heads = Dictionary(uniqueKeysWithValues: records.map {
             ($0.documentKey, $0.snapshot.heads)
         })
-        let unmatched = checkpoints.filter { heads[$0.key] != $0.value }
-        return try await historyChecker.containsHistory(
+        var unmatched = checkpoints.filter { heads[$0.key] != $0.value }
+        // A note this device saved since knows the versions its save
+        // replaced, which usually include the checkpoint.
+        let byKey = Dictionary(uniqueKeysWithValues: records.map { ($0.documentKey, $0) })
+        for (key, checkpoint) in unmatched {
+            guard let record = byKey[key], record.kind == .note,
+                  await noteStorage(record.snapshot.noteID).knownHistory(
+                      of: record.snapshot.data, contains: checkpoint) == true
+            else { continue }
+            unmatched[key] = nil
+        }
+        let contains = try await historyChecker.containsHistory(
             unmatched, records: records, deleted: deleted, progress: progress
         )
+        return (contains, scan)
     }
 
     func rememberDeletions(_ ids: Set<UUID>) async throws {

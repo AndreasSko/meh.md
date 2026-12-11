@@ -402,7 +402,7 @@ public final class NotebookSyncCoordinator {
         let remembered = state.deletedIDs.union(try replica.deletedIDs)
         let checkpoints = state.appliedHeads.merging(state.acknowledgedHeads) { $0.union($1) }
         diagnosticLog?.record("history_check_start", counts: ["checkpoints": checkpoints.count])
-        let hasHistory = try await replica.containsHistory(
+        let (hasHistory, historyScan) = try await replica.checkHistory(
             checkpoints, deleted: remembered,
             scanProgress: { [weak self] completed, total in
                 self?.updateProgress(
@@ -433,6 +433,11 @@ public final class NotebookSyncCoordinator {
             try await save(state)
         }
 
+        // The latest scan of every stored note. Only received records that
+        // change a file need a new one; the outgoing records come from it
+        // too. Edits saved since still show in the final scan, which marks
+        // the pass pending.
+        var latestScan = historyScan
         try await transport.beginExchange()
         var replayedInvalidCursor = false
         var pages = 0
@@ -486,7 +491,17 @@ public final class NotebookSyncCoordinator {
             }
             diagnosticLog?.record("page_applied")
             if page.hasMore && page.cursor == state.cursor { throw SyncError.invalidCursor }
-            let persisted = try await replica.records(includeUnlisted: true)
+            // Records the files already held, such as this device's own
+            // uploads coming back, leave them as they were.
+            let scannedHeads = Dictionary(uniqueKeysWithValues: latestScan.all.map {
+                ($0.documentKey, $0.snapshot.heads)
+            })
+            if page.records.contains(where: {
+                scannedHeads[$0.documentKey] != $0.snapshot.heads
+            }) {
+                latestScan = try await replica.scanRecords(includeUnlisted: true)
+            }
+            let persisted = latestScan.all
             let persistedByKey = Dictionary(
                 uniqueKeysWithValues: persisted.map { ($0.documentKey, $0) })
             var exactAcknowledgements = 0
@@ -535,12 +550,7 @@ public final class NotebookSyncCoordinator {
         }
         updateProgress(phase: .comparing)
         diagnosticLog?.record("outgoing_scan_start")
-        let outgoing = try await replica.records(progress: { [weak self] completed, total in
-            self?.updateProgress(
-                phase: .comparing, phaseFraction: Self.fraction(completed, total),
-                completedUnits: completed, totalUnits: total
-            )
-        })
+        let outgoing = latestScan.listed
         diagnosticLog?.record("outgoing_scan_end", counts: ["records": outgoing.count])
         let catalogNotes = try await replica.catalogNoteCounts()
         diagnosticLog?.record("catalog_notes", counts: [

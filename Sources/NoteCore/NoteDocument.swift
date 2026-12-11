@@ -996,6 +996,17 @@ final class NoteDocument {
         return try merged.document.encodeChangesSince(heads: baseHeads)
     }
 
+    /// Whether the two histories have a change in common. A head one side
+    /// already has answers that without listing either history, as when
+    /// one side only adds changes to the other.
+    private func sharesHistory(with other: NoteDocument) -> Bool {
+        if other.document.heads().contains(where: { document.change(hash: $0) != nil })
+            || document.heads().contains(where: { other.document.change(hash: $0) != nil }) {
+            return true
+        }
+        return !historyHashes.isDisjoint(with: other.historyHashes)
+    }
+
     /// Whether every one of these change hashes is in this history.
     func contains(heads: Set<String>) -> Bool {
         guard let hashes = NotebookHistoryChecker.changeHashes(heads) else { return false }
@@ -1024,7 +1035,7 @@ final class NoteDocument {
         // ObjId's opaque bytes may contain replica-local lookup hints. Shared
         // change hashes, rather than byte equality of handles from different
         // Document instances, establish a common persisted history.
-        guard !historyHashes.isDisjoint(with: other.historyHashes) else {
+        guard sharesHistory(with: other) else {
             throw SyncError.disconnectedHistory
         }
         try document.merge(other: other.document)
