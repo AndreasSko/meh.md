@@ -1,6 +1,7 @@
 import CloudKit
 import Darwin
 import Foundation
+import Synchronization
 
 public enum CloudKitSyncTransportError: Error, Equatable, LocalizedError {
     /// No iCloud account is signed in. Other statuses, such as restricted or
@@ -110,7 +111,7 @@ struct CloudKitTransportState: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case diskFormatVersion, recordValidationStamp
+        case diskFormatVersion, recordValidationStamp, recordsFailedVerification
         case accountRecordName, zoneName, protocolVersion, inboxGeneration
         case engineState, zoneChangeToken, canonicalSnapshotID, inbox, outbox, deletedNoteIDs, purgedRecordIDs
         case pendingRemoteDeletionIDs, scannedDeletedNoteIDs
@@ -219,9 +220,14 @@ struct CloudKitTransportState: Codable, Equatable {
         if let disk = encoder.userInfo[CloudKitStateDiskStorage.contextKey]
             as? CloudKitStateDiskStorage {
             try values.encode(CloudKitStateDiskStorage.formatVersion, forKey: .diskFormatVersion)
-            try values.encodeIfPresent(
-                disk.recordValidationStamp, forKey: .recordValidationStamp
-            )
+            if disk.recordsVerified {
+                try values.encodeIfPresent(
+                    disk.recordValidationStamp, forKey: .recordValidationStamp
+                )
+            }
+            if disk.recordsFailedVerification {
+                try values.encode(true, forKey: .recordsFailedVerification)
+            }
             try values.encode(
                 inboxSlots.map { try $0.map { try disk.reference(for: $0) } },
                 forKey: .inbox
@@ -566,13 +572,19 @@ actor CloudKitTransportStateStore {
     private var lastMarkerInbox: [SyncRecord?]?
     private var lastMarkerUnresolved: Set<String>?
     private var lastMarkerPurged: Set<String>?
+    private var runningVerification: Task<Void, any Error>?
     private var historyCache = CloudKitRecordEvidenceCache<Set<String>>(
         maximumEntries: 256, maximumPayloadBytes: 64 * 1_024 * 1_024
     )
     nonisolated let writeHealth = CloudKitWriteHealth()
+    nonisolated let savedRecordsCheck = CloudKitSavedRecordsCheck()
     /// Damaged saved state was set aside and replaced when opening.
     nonisolated let rebuiltDamagedState: Bool
     private let writeState: @Sendable (Data, URL) throws -> Void
+
+    /// State files whose deferred check failed in this process. Their next
+    /// open checks every record even if saving that failure did not work.
+    private static let failedVerification = Mutex<Set<String>>([])
 
     /// Decoding and validating the durable inbox can be substantial. Leave
     /// the caller's executor before opening it, including MainActor callers.
@@ -584,6 +596,7 @@ actor CloudKitTransportStateStore {
         protocolVersion: Int = 1,
         recordValidationStamp: String? = CloudKitStateDiskStorage.buildStamp,
         writeState: (@Sendable (Data, URL) throws -> Void)? = nil,
+        defersRecordVerification: Bool = false,
         validationProgress: CloudKitStateValidationProgress? = nil
     ) async throws -> CloudKitTransportStateStore {
         try CloudKitTransportStateStore(
@@ -591,6 +604,7 @@ actor CloudKitTransportStateStore {
             zoneName: zoneName, protocolVersion: protocolVersion,
             recordValidationStamp: recordValidationStamp,
             writeState: writeState,
+            defersRecordVerification: defersRecordVerification,
             validationProgress: validationProgress
         )
     }
@@ -602,6 +616,7 @@ actor CloudKitTransportStateStore {
         protocolVersion: Int = 1,
         recordValidationStamp: String? = CloudKitStateDiskStorage.buildStamp,
         writeState: (@Sendable (Data, URL) throws -> Void)? = nil,
+        defersRecordVerification: Bool = false,
         validationProgress: CloudKitStateValidationProgress? = nil
     ) throws {
         try FileManager.default.createDirectory(
@@ -613,6 +628,10 @@ actor CloudKitTransportStateStore {
             directory: directory, recordValidationStamp: recordValidationStamp
         )
         fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let statePath = fileURL.standardizedFileURL.path
+        // Kept until an open checks every record or replaces the state, so
+        // an open that fails to read the file doesn't lose it.
+        let failedEarlier = Self.failedVerification.withLock { $0.contains(statePath) }
         var rebuilt = false
         var loaded: CloudKitTransportState?
         if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -633,6 +652,26 @@ actor CloudKitTransportStateStore {
                     try decoded.state.validate(
                         expectedProtocolVersion: protocolVersion, reusing: decoded.state
                     )
+                } else if defersRecordVerification, !decoded.legacy,
+                          !decoded.failedVerification, !failedEarlier,
+                          // Legacy recovery reads histories before sync starts.
+                          !decoded.state.needsLegacySnapshotDeletionRecovery {
+                    // Another build validated these records, and the digests
+                    // prove they are unchanged. Records are validated again
+                    // when applied or sent, so the check against this build's
+                    // rules can wait for verifySavedRecords(), and sync can start.
+                    // Record IDs select what deletions remove from iCloud, so
+                    // they must match their contents now.
+                    try decoded.state.validate(
+                        expectedProtocolVersion: protocolVersion, reusing: decoded.state
+                    )
+                    try SyncRecord.validateAll(
+                        decoded.state.inbox, check: { try $0.validateIdentity() }
+                    )
+                    // Pending uploads may be sent at once, before any later
+                    // check, and are usually few.
+                    try SyncRecord.validateAll(Array(decoded.state.outbox.values))
+                    diskStorage.recordsVerified = false
                 } else {
                     try decoded.state.validate(
                         expectedProtocolVersion: protocolVersion, reusing: nil,
@@ -647,6 +686,7 @@ actor CloudKitTransportStateStore {
                 // Keep a recovered retry deadline on disk until initialize()
                 // records that recovery.
                 if !decoded.legacy, !decoded.validatedByThisBuild,
+                   diskStorage.recordsVerified,
                    !decoded.state.recoveredInvalidRetryDeadline,
                    recordValidationStamp != nil {
                     // Records were already validated above, so a failed stamp
@@ -705,6 +745,9 @@ actor CloudKitTransportStateStore {
             try self.writeState(diskStorage.encode(state), fileURL)
         }
         rebuiltDamagedState = rebuilt
+        if failedEarlier, diskStorage.recordsVerified {
+            Self.failedVerification.withLock { _ = $0.remove(statePath) }
+        }
     }
 
     /// A file that is present but could not be read, as on a locked device,
@@ -724,10 +767,93 @@ actor CloudKitTransportStateStore {
 
     func snapshot() -> CloudKitTransportState { state }
 
+    /// Saved records that this build has not checked yet, or nil once every
+    /// record has passed its validation. Pending uploads were checked when
+    /// the state was opened.
+    func recordsAwaitingVerification() -> [SyncRecord]? {
+        guard !diskStorage.recordsVerified, !isRetired else { return nil }
+        return state.inbox
+    }
+
+    /// Checks the saved records this build has not checked yet, at the
+    /// caller's priority, and returns how many it checked. A failure is
+    /// saved, latched in `savedRecordsCheck`, and retires this instance.
+    /// Callers that arrive while a check runs wait for that one; cancelling a
+    /// caller doesn't stop it, retiring this instance does.
+    @discardableResult
+    func verifyRecords() async throws -> Int {
+        guard let records = recordsAwaitingVerification() else {
+            if let failure = savedRecordsCheck.failure { throw failure }
+            return 0
+        }
+        let check: Task<Void, any Error>
+        if let running = runningVerification {
+            check = running
+        } else {
+            check = Task { try await Self.validate(records) }
+            runningVerification = check
+        }
+        do {
+            try await check.value
+        } catch is CancellationError {
+            if runningVerification == check { runningVerification = nil }
+            throw CancellationError()
+        } catch {
+            if runningVerification == check { runningVerification = nil }
+            savedRecordsCheck.latch(
+                CloudKitSavedRecordsFailedVerification(underlyingError: error))
+            recordsFailedVerification()
+            throw savedRecordsCheck.failure!
+        }
+        if runningVerification == check { runningVerification = nil }
+        recordsPassedVerification()
+        return records.count
+    }
+
+    /// A failed check, rather than the retirement it caused, explains why
+    /// this instance refuses work.
+    private var retiredError: any Error {
+        savedRecordsCheck.failure ?? CloudKitRetiredTransportError()
+    }
+
+    @concurrent nonisolated private static func validate(_ records: [SyncRecord]) async throws {
+        let cancelled = Atomic(false)
+        try await withTaskCancellationHandler {
+            try SyncRecord.validateAll(records, isCancelled: {
+                cancelled.load(ordering: .relaxed)
+            })
+        } onCancel: {
+            cancelled.store(true, ordering: .relaxed)
+        }
+    }
+
+    /// The records from `recordsAwaitingVerification()` passed. Records saved
+    /// since then passed the same check before they were saved, so the
+    /// manifest may now carry this build's stamp.
+    func recordsPassedVerification() {
+        guard !diskStorage.recordsVerified, !isRetired,
+              writeHealth.failure == nil else { return }
+        diskStorage.recordsVerified = true
+        // A failed write only means the next launch checks them again.
+        try? writeState(diskStorage.encode(state), fileURL)
+    }
+
+    /// Saves that a record failed, so the next open checks every record
+    /// before using the state and sets it aside as damaged. This instance
+    /// takes no more writes.
+    func recordsFailedVerification() {
+        guard !isRetired else { return }
+        isRetired = true
+        Self.failedVerification.withLock { _ = $0.insert(fileURL.standardizedFileURL.path) }
+        diskStorage.recordsFailedVerification = true
+        try? writeState(diskStorage.encode(state), fileURL)
+    }
+
     /// Revokes writes on this instance before a replacement opens the same
     /// state file. An update already executing in this actor finishes first.
     func retire() {
         isRetired = true
+        runningVerification?.cancel()
         markerCache.removeAll()
         historyCache.removeAll()
         lastMarkerInbox = nil
@@ -735,9 +861,13 @@ actor CloudKitTransportStateStore {
         lastMarkerPurged = nil
     }
 
-    func resolveRemoteNoteDeletions() throws {
+    // These read stored records, some without full validation, and decide
+    // what is deleted, so they first need this build's check of them.
+
+    func resolveRemoteNoteDeletions() async throws {
+        try await verifyRecords()
         if let failure = writeHealth.failure { throw failure }
-        guard !isRetired else { throw CloudKitRetiredTransportError() }
+        guard !isRetired else { throw retiredError }
         if lastMarkerInbox == state.inboxSlots,
            lastMarkerUnresolved == state.unresolvedRemoteDeletionRecordIDs,
            lastMarkerPurged == state.purgedRecordIDs { return }
@@ -756,7 +886,8 @@ actor CloudKitTransportStateStore {
         lastMarkerPurged = state.purgedRecordIDs
     }
 
-    func retirementCandidates() throws -> [SyncRecord] {
+    func retirementCandidates() async throws -> [SyncRecord] {
+        try await verifyRecords()
         var cache = historyCache
         defer { historyCache = cache }
         return try state.retirementCandidates { record in
@@ -764,7 +895,8 @@ actor CloudKitTransportStateStore {
         }
     }
 
-    func resolveSnapshotRetirements(confirmedRecords: [SyncRecord]) throws {
+    func resolveSnapshotRetirements(confirmedRecords: [SyncRecord]) async throws {
+        try await verifyRecords()
         var cache = historyCache
         defer { historyCache = cache }
         try update { state in
@@ -805,13 +937,15 @@ actor CloudKitTransportStateStore {
         )
     }
 
-    func proposedSnapshotCleanupPlans() throws -> [CloudKitSnapshotCleanupPlan] {
+    func proposedSnapshotCleanupPlans() async throws -> [CloudKitSnapshotCleanupPlan] {
+        try await verifyRecords()
         try Task.checkCancellation()
         return try state.proposedSnapshotCleanupPlans()
     }
 
-    func snapshotCleanupRecords(for plans: [CloudKitSnapshotCleanupPlan]) throws
+    func snapshotCleanupRecords(for plans: [CloudKitSnapshotCleanupPlan]) async throws
         -> [String: (victim: SyncRecord, survivor: SyncRecord)] {
+        try await verifyRecords()
         try Task.checkCancellation()
         return try state.snapshotCleanupRecords(for: plans)
     }
@@ -821,7 +955,7 @@ actor CloudKitTransportStateStore {
         _ body: (inout CloudKitTransportState) throws -> Result
     ) throws -> Result {
         if let writeFailure = writeHealth.failure { throw writeFailure }
-        guard !isRetired else { throw CloudKitRetiredTransportError() }
+        guard !isRetired else { throw retiredError }
         var next = state
         let result = try body(&next)
         // The closure still validates incoming records, and retired/failed
@@ -2183,6 +2317,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
             zoneName: zoneName,
             protocolVersion: mode.protocolVersion,
             writeState: writeState,
+            defersRecordVerification: true,
             validationProgress: validationProgress
         )
         if let expectedNotebookID {
@@ -3226,6 +3361,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
             $0.kind == .catalog && $0.notebookID == notebookID
         }) else { throw SyncError.identityConflict }
         if !noteIDs.isSubset(of: state.deletedNoteIDs) {
+            // Removes saved records and queues their cloud deletion.
+            try await verifySavedRecords()
             try await store.update { state in
                 _ = try state.purgeDeletedNotes(
                     noteIDs, notebookID: notebookID
@@ -3547,8 +3684,27 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         retryThrottle.notBefore
     }
 
+    /// Checks saved records that an earlier build validated against this
+    /// build's rules. Opening leaves this out so sync can start at once, and
+    /// each record is still validated when it is applied or sent. Runs at the
+    /// caller's priority. A record that fails halts this transport, and the
+    /// next one sets the saved state aside as damaged when it opens.
+    public func verifySavedRecords() async throws {
+        guard !isRetired else { return }
+        let checked: Int
+        do {
+            checked = try await store.verifyRecords()
+        } catch let failure as CloudKitSavedRecordsFailedVerification {
+            latchFailure(failure)
+            await diagnose("saved_records_check_failed")
+            throw failure
+        }
+        if checked > 0 { await diagnose("saved_records_check_end", counts: ["records": checked]) }
+    }
+
     public func haltStatus() async -> SyncHaltStatus? {
         if let failure = store.writeHealth.failure { latchFailure(failure) }
+        if let failure = store.savedRecordsCheck.failure { latchFailure(failure) }
         if let delegateFailure {
             return SyncHaltStatus(cloudKitError: delegateFailure)
         }
@@ -3790,6 +3946,10 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
             latchFailure(failure)
             throw failure
         }
+        if let failure = store.savedRecordsCheck.failure {
+            latchFailure(failure)
+            throw failure
+        }
     }
 
     private func latchFailure(_ error: any Error) {
@@ -3801,6 +3961,10 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         if error as? SyncError == .scopeChanged
             || (error as? CloudKitSyncTransportError == .signedOut
                 && delegateFailure as? SyncError != .scopeChanged) {
+            delegateFailure = error
+        } else if error is CloudKitSavedRecordsFailedVerification,
+                  delegateFailure is CloudKitRetiredTransportError {
+            // The store retired itself because of this failure.
             delegateFailure = error
         } else if delegateFailure == nil {
             delegateFailure = error

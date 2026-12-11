@@ -155,6 +155,10 @@ final class NotebookWorkspace {
     @ObservationIgnored private var snapshotMaintenanceTask: Task<Void, Never>?
     @ObservationIgnored private var snapshotMaintenanceTaskID: UUID?
     @ObservationIgnored private var manualSnapshotCleanupRequested = false
+    @ObservationIgnored private var savedRecordCheck: Task<Void, Never>?
+    @ObservationIgnored private var savedRecordCheckID: UUID?
+    /// The transport generation whose saved records passed their check.
+    @ObservationIgnored private var savedRecordsCheckedGeneration: UUID?
 
     var canCleanCloudCopies: Bool {
         snapshotMaintenanceStatus != nil && !isResetPending && !isLoading
@@ -188,11 +192,67 @@ final class NotebookWorkspace {
         snapshotMaintenanceTask?.cancel()
     }
 
+    /// After an app update, checks saved sync records against this build's
+    /// rules, so opening the transport doesn't hold up sync. Works on its own
+    /// copy of the records, so sync passes don't cancel it.
+    /// Startup schedules it once loading ends, so a failure's refresh runs.
+    private func scheduleSavedRecordCheck() {
+        guard savedRecordCheck == nil, !isResetPending, !isLoading,
+              let transport = notebookTransport as? CloudKitSyncTransport else { return }
+        let checkID = UUID()
+        let generation = transportGeneration
+        savedRecordCheckID = checkID
+        savedRecordCheck = Task(priority: .background) { @MainActor [weak self] in
+            let failed: Bool
+            do {
+                try await transport.verifySavedRecords()
+                failed = false
+            } catch is CancellationError {
+                // Not checked yet; the next refresh starts it again.
+                if let self, self.savedRecordCheckID == checkID {
+                    self.savedRecordCheck = nil
+                    self.savedRecordCheckID = nil
+                }
+                return
+            } catch {
+                failed = true
+            }
+            // A replaced transport's check no longer owns the slot.
+            guard let self, self.savedRecordCheckID == checkID else { return }
+            self.savedRecordCheck = nil
+            self.savedRecordCheckID = nil
+            guard failed else {
+                self.savedRecordsCheckedGeneration = generation
+                self.scheduleSnapshotMaintenance()
+                return
+            }
+            self.syncEventLog.record("saved sync records failed their check")
+            // The halted transport is replaced, and the new one sets the
+            // saved state aside.
+            self.startRefresh {
+                await self.refresh(trigger: "saved sync records failed their check")
+            }
+        }
+    }
+
+    /// Lets the next transport schedule its own check right away. The store
+    /// stops the scan itself once its transport is retired.
+    private func dropSavedRecordCheck() {
+        savedRecordCheck?.cancel()
+        savedRecordCheck = nil
+        savedRecordCheckID = nil
+    }
+
+
     private func scheduleSnapshotMaintenance() {
         #if os(iOS)
         guard isForeground else { return }
         #endif
-        guard snapshotMaintenanceTask == nil, !isResetPending,
+        // Cleanup reads saved records to decide what to delete, so it waits
+        // for their check; the transport would otherwise run it first.
+        let savedRecordsChecked = !(notebookTransport is CloudKitSyncTransport)
+            || savedRecordsCheckedGeneration == transportGeneration
+        guard snapshotMaintenanceTask == nil, savedRecordsChecked, !isResetPending,
               !isSyncUpdateRequired, syncHalt == nil,
               syncFailure == nil, !needsAnotherRefresh,
               scheduledRefresh == nil, let coordinator = sync,
@@ -691,6 +751,7 @@ final class NotebookWorkspace {
         storagePollTask?.cancel()
         accountAvailabilityTask?.cancel()
         snapshotMaintenanceTask?.cancel()
+        savedRecordCheck?.cancel()
     }
 
     private static let backupFrequencyKey = "meh.md.backupFrequency"
@@ -827,7 +888,10 @@ final class NotebookWorkspace {
 
         errorMessage = nil
         recoveryAction = nil
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            scheduleSavedRecordCheck()
+        }
         do {
             // Reject malformed test requests before reset or disk/network work.
             if case .invalid = mode {
@@ -1180,6 +1244,7 @@ final class NotebookWorkspace {
         guard !isResetPending else { return }
         isResetPending = true
         cancelSnapshotMaintenance()
+        dropSavedRecordCheck()
         snapshotMaintenanceStatus = nil
         cloudCleanupError = nil
         manualSnapshotCleanupRequested = false
@@ -1441,6 +1506,7 @@ final class NotebookWorkspace {
             isRefreshing = false
             startedRefreshAt = nil
             if !needsAnotherRefresh { scheduleSnapshotMaintenance() }
+            scheduleSavedRecordCheck()
             if needsAnotherRefresh {
                 needsAnotherRefresh = false
                 if needsImmediateRefresh {
@@ -1539,9 +1605,11 @@ final class NotebookWorkspace {
                 recordUpdateRequirement(from: failure)
                 if let syncHalt { recordUpdateRequirement(from: syncHalt.underlyingError) }
                 let now = syncClock.now()
-                // A halt without a known cause is rebuilt on the next
-                // refresh, so schedule one with the usual backoff.
+                // A halt without a known cause, or one that needs no user
+                // action, is rebuilt on the next refresh, so schedule one
+                // with the usual backoff.
                 plannedRetryDate = syncHalt == nil || syncHalt?.reason == .other
+                    || syncHalt?.reason == .interrupted
                     ? retryPolicy.retryDate(
                         for: failure, now: now,
                         serverNotBefore: syncRetryNotBefore,
@@ -1761,6 +1829,7 @@ final class NotebookWorkspace {
             // pass against the replacement coordinator.
             transportGeneration = UUID()
             snapshotMaintenanceStatus = nil
+            dropSavedRecordCheck()
             cloudCleanupError = nil
             publicationRetryPending = false
             cloudActivityTask?.cancel()
@@ -2123,12 +2192,18 @@ final class NotebookWorkspace {
         }
         // No new exchange may start against the old transports from here on.
         isChangingStorage = true
-        defer { isChangingStorage = false }
+        defer {
+            isChangingStorage = false
+            // Resumes the check, or the recovery after a failed one, for the
+            // transport this leaves in place.
+            scheduleSavedRecordCheck()
+        }
         while isRefreshing || isLoading || startingRefreshes > 0 {
             try await Task.sleep(for: .milliseconds(100))
         }
         cancelSnapshotMaintenance()
         await snapshotMaintenanceTask?.value
+        dropSavedRecordCheck()
         if replica != nil {
             try await backupBeforeChange()
         }
@@ -2242,6 +2317,7 @@ final class NotebookWorkspace {
         scheduledRefresh = nil
         cancelSnapshotMaintenance()
         await snapshotMaintenanceTask?.value
+        dropSavedRecordCheck()
         if let haltable = notebookTransport as? any HaltableSyncTransport {
             await haltable.retire()
         }

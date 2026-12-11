@@ -17,12 +17,19 @@ final class CloudKitStateDiskStorage {
     private struct Header: Decodable {
         let diskFormatVersion: Int?
         let recordValidationStamp: String?
+        let recordsFailedVerification: Bool?
     }
 
     private let directory: URL
     /// Identifies the build whose record validation every manifest written
     /// here has passed. Nil never matches, so such stores always revalidate.
     let recordValidationStamp: String?
+    /// False while records saved by another build still wait for this
+    /// build's check. Until then a saved manifest carries no stamp.
+    var recordsVerified = true
+    /// A deferred check found a record this build rejects. Saved, so the next
+    /// open checks every record first and sets the state aside as damaged.
+    var recordsFailedVerification = false
     private var cached: [String: (record: SyncRecord, reference: Reference)] = [:]
     /// Saved state from a newer app, or a payload path that is a link. Neither
     /// is damage, so such state is refused and never replaced.
@@ -35,9 +42,11 @@ final class CloudKitStateDiskStorage {
 
     /// `validatedByThisBuild` is true only for the payload format, where each
     /// record was read through its full-file digest, and only when this same
-    /// build wrote the manifest.
+    /// build wrote the manifest. `failedVerification` is true when a deferred
+    /// check of this state found a record it rejects.
     func decode(_ data: Data) throws -> (
-        state: CloudKitTransportState, legacy: Bool, validatedByThisBuild: Bool
+        state: CloudKitTransportState, legacy: Bool, validatedByThisBuild: Bool,
+        failedVerification: Bool
     ) {
         let decoder = JSONDecoder()
         let header = try decoder.decode(Header.self, from: data)
@@ -53,7 +62,8 @@ final class CloudKitStateDiskStorage {
             try decoder.decode(CloudKitTransportState.self, from: data),
             version == nil,
             version != nil && recordValidationStamp != nil
-                && header.recordValidationStamp == recordValidationStamp
+                && header.recordValidationStamp == recordValidationStamp,
+            header.recordsFailedVerification == true
         )
     }
 

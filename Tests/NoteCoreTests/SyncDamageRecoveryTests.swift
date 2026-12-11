@@ -256,6 +256,93 @@ final class SyncDamageRecoveryTests: XCTestCase {
         XCTAssertEqual(Set(received.map(\.id)), Set(notes.map(\.id) + [catalog.id]))
     }
 
+    func testStateFromAnEarlierBuildOpensBeforeItsRecordsAreChecked() async throws {
+        let catalog = try makeCatalog()
+        let notes = try (0..<3).map { try makeNote("note \($0)") }
+        let reader = try await syncedReader(catalog: catalog, notes: notes)
+        await reader.retire()
+        try await saveAsEarlierBuild("reader")
+
+        let reopened = try await open("reader")
+        let events = await (reopened as any SyncTransport).recoveryEvents()
+        XCTAssertEqual(events, [])
+        XCTAssertEqual(try manifestStamp("reader"), "earlier-build")
+        // Sync runs first; the check follows it.
+        _ = try await reopened.bootstrap(proposing: catalog)
+        let received = try await fetchAll(reopened)
+        XCTAssertEqual(Set(received.map(\.id)), Set(notes.map(\.id) + [catalog.id]))
+        let later = try makeNote("sent before the check")
+        let result = try await reopened.publishBatch([later])
+        XCTAssertNil(result.error)
+        try await reopened.verifySavedRecords()
+        XCTAssertEqual(try manifestStamp("reader"), CloudKitStateDiskStorage.buildStamp)
+        let halt = await reopened.haltStatus()
+        XCTAssertNil(halt)
+    }
+
+    func testRecordAnEarlierBuildSavedThatFailsItsCheckIsFetchedAgain() async throws {
+        let catalog = try makeCatalog()
+        let notes = try (0..<3).map { try makeNote("note \($0)") }
+        let reader = try await syncedReader(catalog: catalog, notes: notes)
+        await reader.retire()
+        try await saveAsEarlierBuild("reader", damaging: notes[1].id)
+
+        let reopened = try await open("reader")
+        do {
+            try await reopened.verifySavedRecords()
+            XCTFail("A damaged saved record passed its check")
+        } catch is CloudKitSavedRecordsFailedVerification {}
+        let halt = await reopened.haltStatus()
+        XCTAssertEqual(halt?.reason, .interrupted)
+        XCTAssertEqual(halt?.isRecoverable, true)
+        await reopened.retire()
+
+        let replacement = try await open("reader")
+        let events = await (replacement as any SyncTransport).recoveryEvents()
+        XCTAssertEqual(events, ["damaged cloud sync state rebuilt"])
+        _ = try await replacement.bootstrap(proposing: catalog)
+        let received = try await fetchAll(replacement)
+        XCTAssertEqual(Set(received.map(\.id)), Set(notes.map(\.id) + [catalog.id]))
+    }
+
+    func testCleanupChecksRecordsAnEarlierBuildSavedFirst() async throws {
+        let catalog = try makeCatalog()
+        let notes = try (0..<3).map { try makeNote("note \($0)") }
+        let reader = try await syncedReader(catalog: catalog, notes: notes)
+        await reader.retire()
+        try await saveAsEarlierBuild("reader", damaging: notes[1].id)
+        SyncRecord.forgetValidatedRecords()
+
+        let reopened = try await open("reader")
+        do {
+            _ = try await reopened.cleanupRedundantSnapshots(notebookID: notebookID)
+            XCTFail("Cleanup used a record that fails this build's check")
+        } catch {}
+        let halt = await reopened.haltStatus()
+        XCTAssertEqual(halt?.reason, .interrupted)
+        XCTAssertEqual(halt?.isRecoverable, true)
+    }
+
+    func testPermanentDeletionChecksRecordsAnEarlierBuildSavedFirst() async throws {
+        let catalog = try makeCatalog()
+        let notes = try (0..<3).map { try makeNote("note \($0)") }
+        let reader = try await syncedReader(catalog: catalog, notes: notes)
+        await reader.retire()
+        try await saveAsEarlierBuild("reader", damaging: notes[1].id)
+        SyncRecord.forgetValidatedRecords()
+
+        let reopened = try await open("reader")
+        do {
+            try await reopened.purgeDeletedNotes(
+                [notes[1].snapshot.noteID], notebookID: notebookID)
+            XCTFail("A purge removed a record that fails this build's check unchecked")
+        } catch {
+            XCTAssertTrue(error is CloudKitSavedRecordsFailedVerification, "\(error)")
+        }
+        let halt = await reopened.haltStatus()
+        XCTAssertEqual(halt?.reason, .interrupted)
+    }
+
     func testRebuiltStateDoesNotRecreateADeletedZone() async throws {
         let catalog = try makeCatalog()
         let device = try await open("device")
@@ -483,6 +570,60 @@ final class SyncDamageRecoveryTests: XCTestCase {
             containerIdentifier: server.containerIdentifier,
             stateDirectory: root.appending(path: device)
         )
+    }
+
+    private func syncedReader(
+        catalog: SyncRecord, notes: [SyncRecord]
+    ) async throws -> CloudKitSyncTransport {
+        let writer = try await open("writer")
+        _ = try await writer.bootstrap(proposing: catalog)
+        _ = try await writer.publishBatch(notes)
+        let reader = try await open("reader")
+        _ = try await reader.bootstrap(proposing: catalog)
+        _ = try await fetchAll(reader)
+        return reader
+    }
+
+    /// Saves the device's state as another build would, optionally with one
+    /// record this build rejects although its payload digest matches.
+    private func saveAsEarlierBuild(
+        _ device: String, damaging recordID: String? = nil
+    ) async throws {
+        let directory = root.appending(path: device)
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(contentsOf: stateURL(device))) as? [String: Any])
+        let store = try CloudKitTransportStateStore(
+            directory: directory,
+            accountRecordName: try XCTUnwrap(manifest["accountRecordName"] as? String),
+            zoneName: try XCTUnwrap(manifest["zoneName"] as? String),
+            protocolVersion: 2
+        )
+        let saved = await store.snapshot()
+        var state = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(saved)) as? [String: Any])
+        if let recordID {
+            var inbox = try XCTUnwrap(state["inbox"] as? [Any])
+            let index = try XCTUnwrap(inbox.firstIndex {
+                ($0 as? [String: Any])?["id"] as? String == recordID
+            })
+            var record = try XCTUnwrap(inbox[index] as? [String: Any])
+            var snapshot = try XCTUnwrap(record["snapshot"] as? [String: Any])
+            snapshot["heads"] = [String(repeating: "a", count: 64)]
+            record["snapshot"] = snapshot
+            inbox[index] = record
+            state["inbox"] = inbox
+        }
+        let earlier = try JSONDecoder().decode(
+            CloudKitTransportState.self,
+            from: JSONSerialization.data(withJSONObject: state))
+        try CloudKitStateDiskStorage(directory: directory, recordValidationStamp: "earlier-build")
+            .encode(earlier).write(to: stateURL(device))
+    }
+
+    private func manifestStamp(_ device: String) throws -> String? {
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(contentsOf: stateURL(device))) as? [String: Any])
+        return manifest["recordValidationStamp"] as? String
     }
 
     private func stateURL(_ device: String) -> URL {

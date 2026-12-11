@@ -31,7 +31,7 @@ final class NotebookSyncActivityPresentationTests: XCTestCase {
         XCTAssertEqual(String(localized: activity.detail(at: Date())!),
                        "120 of 300 saved items verified")
         XCTAssertEqual(String(localized: activity.hint!),
-                       "Usually once after an app update, before sync starts")
+                       "Rarely needed, before sync starts")
         XCTAssertNil(activity.fraction)
     }
 

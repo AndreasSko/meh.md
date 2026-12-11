@@ -378,6 +378,386 @@ final class CloudKitStateValidationTests: XCTestCase {
         XCTAssertTrue(reports.values.isEmpty)
     }
 
+    func testDeferredStartupLeavesOtherBuildsRecordsForTheirCheck() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let original = try makeRecord(text: "saved record")
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-a"
+        )
+        try await store.update { try $0.appendToInbox(original) }
+        let invalid = try replacingFirstInboxRecord(
+            in: await store.snapshot(), with: changedHeads(original)
+        )
+        for stamp in ["build-a", nil] as [String?] {
+            try CloudKitStateDiskStorage(
+                directory: directory, recordValidationStamp: stamp
+            ).encode(invalid).write(to: fileURL)
+
+            let reports = ProgressReports()
+            let reopened = try CloudKitTransportStateStore(
+                directory: directory, accountRecordName: "account", zoneName: "zone",
+                recordValidationStamp: "build-b", defersRecordVerification: true,
+                validationProgress: { reports.append($0, $1) }
+            )
+            XCTAssertFalse(reopened.rebuiltDamagedState)
+            XCTAssertTrue(reports.values.isEmpty)
+            let awaiting = await reopened.recordsAwaitingVerification()
+            XCTAssertEqual(awaiting?.map(\.id), [original.id])
+            // Until the check passes, saved state claims no build's check.
+            try await reopened.update { $0.engineState = Data("changed".utf8) }
+            XCTAssertNil(try self.stamp(at: fileURL))
+        }
+    }
+
+    func testPassedCheckRecordsTheCurrentBuild() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-a"
+        )
+        let record = try makeRecord(text: "saved")
+        try await store.update { try $0.appendToInbox(record) }
+
+        let reopened = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        XCTAssertEqual(try stamp(at: fileURL), "build-a")
+        await reopened.recordsPassedVerification()
+        XCTAssertEqual(try stamp(at: fileURL), "build-b")
+        let awaiting = await reopened.recordsAwaitingVerification()
+        XCTAssertNil(awaiting)
+
+        let trusted = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        let trustedAwaiting = await trusted.recordsAwaitingVerification()
+        XCTAssertNil(trustedAwaiting)
+    }
+
+    func testFailedCheckMakesTheNextOpenSetTheStateAside() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let original = try makeRecord(text: "saved record")
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-a"
+        )
+        try await store.update { try $0.appendToInbox(original) }
+        let invalid = try replacingFirstInboxRecord(
+            in: await store.snapshot(), with: changedHeads(original)
+        )
+        try CloudKitStateDiskStorage(
+            directory: directory, recordValidationStamp: "build-a"
+        ).encode(invalid).write(to: fileURL)
+
+        let deferred = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        await deferred.recordsFailedVerification()
+        do {
+            try await deferred.update { $0.engineState = Data("late".utf8) }
+            XCTFail("A store whose records failed their check took a write")
+        } catch is CloudKitRetiredTransportError {}
+
+        let rebuilt = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        XCTAssertTrue(rebuilt.rebuiltDamagedState)
+        let state = await rebuilt.snapshot()
+        XCTAssertEqual(state.inbox, [])
+        let manifest = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        )
+        XCTAssertNil(manifest["recordsFailedVerification"])
+    }
+
+    func testFailedCheckIsRememberedWhenSavingItFails() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let original = try makeRecord(text: "saved record")
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-a"
+        )
+        try await store.update { try $0.appendToInbox(original) }
+        let invalid = try replacingFirstInboxRecord(
+            in: await store.snapshot(), with: changedHeads(original)
+        )
+        try CloudKitStateDiskStorage(
+            directory: directory, recordValidationStamp: "build-a"
+        ).encode(invalid).write(to: fileURL)
+
+        let deferred = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b",
+            writeState: { _, _ in throw POSIXError(.ENOSPC) },
+            defersRecordVerification: true
+        )
+        await deferred.recordsFailedVerification()
+        let manifest = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any]
+        )
+        XCTAssertNil(manifest["recordsFailedVerification"])
+
+        // An open that can't read the file keeps the remembered failure.
+        let saved = try Data(contentsOf: fileURL)
+        try Data().write(to: fileURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fileURL.path)
+        XCTAssertThrowsError(try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        ))
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fileURL.path)
+        try saved.write(to: fileURL)
+
+        let rebuilt = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        XCTAssertTrue(rebuilt.rebuiltDamagedState)
+    }
+
+    func testRecordSavedDuringTheCheckKeepsTheStamp() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-a"
+        )
+        let first = try makeRecord(text: "saved")
+        try await store.update { try $0.appendToInbox(first) }
+
+        let reopened = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        let pending = await reopened.recordsAwaitingVerification()
+        let awaiting = try XCTUnwrap(pending)
+        let second = try makeRecord(text: "saved during the check")
+        try await reopened.update { try $0.appendToInbox(second) }
+        XCTAssertNil(try stamp(at: fileURL))
+        try SyncRecord.validateAll(awaiting)
+        await reopened.recordsPassedVerification()
+        XCTAssertEqual(try stamp(at: fileURL), "build-b")
+
+        let trusted = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        let state = await trusted.snapshot()
+        XCTAssertEqual(state.inbox.map(\.id), [first.id, second.id])
+        let trustedAwaiting = await trusted.recordsAwaitingVerification()
+        XCTAssertNil(trustedAwaiting)
+    }
+
+    func testDeferredStartupStillChecksRecordIdentity() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let notebookID = UUID()
+        let original = try makeRecord(text: "live note", notebookID: notebookID)
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account",
+            zoneName: "meh-md-notebook-v2", protocolVersion: 2,
+            recordValidationStamp: "build-a"
+        )
+        try await store.update { try $0.appendToInbox(original) }
+        // Another note's identity under this record's ID.
+        let renamed = try alteredRecord(original) { json in
+            var snapshot = try XCTUnwrap(json["snapshot"] as? [String: Any])
+            snapshot["noteID"] = UUID().uuidString
+            json["snapshot"] = snapshot
+        }
+        let invalid = try replacingFirstInboxRecord(
+            in: await store.snapshot(), with: renamed
+        )
+        try CloudKitStateDiskStorage(
+            directory: directory, recordValidationStamp: "build-a"
+        ).encode(invalid).write(to: fileURL)
+
+        let rebuilt = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account",
+            zoneName: "meh-md-notebook-v2", protocolVersion: 2,
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        XCTAssertTrue(rebuilt.rebuiltDamagedState)
+    }
+
+    func testDeferredStartupChecksStateAwaitingLegacyRecoveryInFull() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let notebookID = UUID()
+        let original = try makeRecord(text: "saved", notebookID: notebookID)
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account",
+            zoneName: "meh-md-notebook-v2", protocolVersion: 2,
+            recordValidationStamp: "build-a"
+        )
+        try await store.update { try $0.appendToInbox(original) }
+        let saved = await store.snapshot()
+        let invalid = try replacingFirstInboxRecord(in: saved, with: changedHeads(original))
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(invalid)) as? [String: Any])
+        json["hasUnexpectedDeletion"] = true
+        json["completedSyncStateMigrations"] = [String]()
+        let legacy = try JSONDecoder().decode(
+            CloudKitTransportState.self,
+            from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertTrue(legacy.needsLegacySnapshotDeletionRecovery)
+        try CloudKitStateDiskStorage(
+            directory: directory, recordValidationStamp: "build-a"
+        ).encode(legacy).write(to: fileURL)
+
+        let rebuilt = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account",
+            zoneName: "meh-md-notebook-v2", protocolVersion: 2,
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        XCTAssertTrue(rebuilt.rebuiltDamagedState)
+    }
+
+    func testDeferredStartupChecksPendingUploadsInFull() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let original = try makeRecord(text: "waiting to upload")
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-a"
+        )
+        try await store.update { $0.outbox[original.id] = original }
+        let changed = try changedHeads(original)
+        var invalid = await store.snapshot()
+        invalid.outbox[original.id] = changed
+        try CloudKitStateDiskStorage(
+            directory: directory, recordValidationStamp: "build-a"
+        ).encode(invalid).write(to: fileURL)
+
+        let rebuilt = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        XCTAssertTrue(rebuilt.rebuiltDamagedState)
+    }
+
+    func testReadsThatDecideDeletionsCheckSavedRecordsFirst() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let original = try makeRecord(text: "saved record")
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-a"
+        )
+        try await store.update { try $0.appendToInbox(original) }
+        let valid = await store.snapshot()
+        let invalid = try replacingFirstInboxRecord(in: valid, with: changedHeads(original))
+
+        // Passing: the read first stamps the manifest with this build.
+        let passing = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        _ = try await passing.retirementCandidates()
+        XCTAssertEqual(try stamp(at: fileURL), "build-b")
+
+        let reads: [(String, (CloudKitTransportStateStore) async throws -> Void)] = [
+            ("note deletions", { try await $0.resolveRemoteNoteDeletions() }),
+            ("retirement candidates", { _ = try await $0.retirementCandidates() }),
+            ("retirements", { try await $0.resolveSnapshotRetirements(confirmedRecords: []) }),
+            ("cleanup plans", { _ = try await $0.proposedSnapshotCleanupPlans() }),
+            ("cleanup records", { _ = try await $0.snapshotCleanupRecords(for: []) }),
+        ]
+        for (name, read) in reads {
+            SyncRecord.forgetValidatedRecords()
+            try CloudKitStateDiskStorage(
+                directory: directory, recordValidationStamp: "build-a"
+            ).encode(invalid).write(to: fileURL)
+            let deferred = try CloudKitTransportStateStore(
+                directory: directory, accountRecordName: "account", zoneName: "zone",
+                recordValidationStamp: "build-b", defersRecordVerification: true
+            )
+            do {
+                try await read(deferred)
+                XCTFail("\(name) used a record that fails this build's check")
+            } catch is CloudKitSavedRecordsFailedVerification {}
+            XCTAssertNotNil(deferred.savedRecordsCheck.failure, name)
+            let rebuilt = try CloudKitTransportStateStore(
+                directory: directory, accountRecordName: "account", zoneName: "zone",
+                recordValidationStamp: "build-b", defersRecordVerification: true
+            )
+            XCTAssertTrue(rebuilt.rebuiltDamagedState, name)
+        }
+    }
+
+    func testConcurrentChecksShareOneResultAndAFailureExplainsLaterWrites() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        let records = try (0..<20).map { try makeRecord(text: "saved \($0)") }
+        let store = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-a"
+        )
+        try await store.update { state in
+            for record in records { try state.appendToInbox(record) }
+        }
+        let valid = await store.snapshot()
+
+        SyncRecord.forgetValidatedRecords()
+        let passing = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        async let first = passing.verifyRecords()
+        async let second = passing.verifyRecords()
+        _ = try await (first, second)
+        XCTAssertEqual(try stamp(at: fileURL), "build-b")
+
+        let invalid = try replacingFirstInboxRecord(in: valid, with: changedHeads(records[0]))
+        try CloudKitStateDiskStorage(
+            directory: directory, recordValidationStamp: "build-a"
+        ).encode(invalid).write(to: fileURL)
+        SyncRecord.forgetValidatedRecords()
+        let failing = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        async let third = Result { try await failing.verifyRecords() }
+        async let fourth = Result { try await failing.verifyRecords() }
+        for result in await [third, fourth] {
+            XCTAssertThrowsError(try result.get()) {
+                XCTAssertTrue($0 is CloudKitSavedRecordsFailedVerification)
+            }
+        }
+        do {
+            try await failing.update { $0.engineState = Data("late".utf8) }
+            XCTFail("A store whose records failed their check took a write")
+        } catch is CloudKitSavedRecordsFailedVerification {}
+    }
+
+    func testDeferredStartupStillChecksInlineStateInFull() async throws {
+        let directory = temporaryDirectory()
+        let fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        var state = CloudKitTransportState(accountRecordName: "account", zoneName: "zone")
+        let original = try makeRecord(text: "saved")
+        try state.appendToInbox(original)
+        let invalid = try replacingFirstInboxRecord(in: state, with: changedHeads(original))
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true
+        )
+        try JSONEncoder().encode(invalid).write(to: fileURL)
+
+        let rebuilt = try CloudKitTransportStateStore(
+            directory: directory, accountRecordName: "account", zoneName: "zone",
+            recordValidationStamp: "build-b", defersRecordVerification: true
+        )
+        XCTAssertTrue(rebuilt.rebuiltDamagedState)
+    }
+
     func testValidateAllReportsProgressInOrderAndThrowsAFailure() throws {
         let records = try (0..<40).map { try makeRecord(text: "record \($0)") }
         SyncRecord.forgetValidatedRecords()
