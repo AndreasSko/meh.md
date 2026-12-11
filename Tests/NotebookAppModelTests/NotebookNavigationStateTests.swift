@@ -470,6 +470,33 @@ final class NotebookNavigationStateTests: XCTestCase {
         XCTAssertTrue(state.previewText.isEmpty)
     }
 
+    func testCancelledPreviewRequestFinishesItsRead() async throws {
+        let fixture = try await Fixture()
+        let note = try await fixture.replica.createNote(name: "Note.md", text: "note")
+        try await fixture.replica.recordRecentActivity(for: note)
+        let state = fixture.makeState()
+        // Scrolling cancels the request while it reads the note.
+        let request = Task { await state.loadPreviews(for: [note]) }
+        await Task.yield()
+        request.cancel()
+        await request.value
+        XCTAssertEqual(state.previewText, [note: "note"])
+    }
+
+    func testReplacedPreviewRequestKeepsWhatItLoaded() async throws {
+        let fixture = try await Fixture()
+        let first = try await fixture.replica.createNote(name: "First.md", text: "first")
+        let second = try await fixture.replica.createNote(name: "Second.md", text: "second")
+        for id in [first, second] { try await fixture.replica.recordRecentActivity(for: id) }
+        let state = fixture.makeState()
+        // Scrolling replaces the request on every row. The newer request
+        // starts while this one reads its note, so this one stops early.
+        let newer = Task { await state.loadPreviews(for: [second]) }
+        await state.loadPreviews(for: [first])
+        await newer.value
+        XCTAssertEqual(state.previewText, [first: "first", second: "second"])
+    }
+
     func testExpandedPreviewRequestsAndCacheStayBounded() async throws {
         let fixture = try await Fixture()
         var ids: [UUID] = []

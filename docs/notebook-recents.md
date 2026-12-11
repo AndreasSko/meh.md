@@ -55,7 +55,12 @@ Expanded previews read only a visible batch with a small prefetch margin.
 Requests are capped at 64 notes; a cache retains 128 rendered excerpts. Stored
 notes are decoded transiently away from the main actor. Reads do not open an
 editor session or record activity, and live editor text takes precedence.
-Revision changes, cancellation, and notebook switches discard stale results.
+Notebook switches discard stale results. Scrolling replaces the request
+with each row that comes into view, so a read that has started finishes, and
+a replaced request still keeps the excerpts it read. An excerpt read before
+the note changed only fills an empty row: it never replaces newer text, and
+the next request for that row reads the note again. Each request updates
+the rows once rather than once per excerpt.
 Files shares this cache when Settings › Appearance › Previews in Files is
 on: its note rows on screen join the request after Recents. Both lists skip
 heading lines, so notes made from one template show their own words; a note
