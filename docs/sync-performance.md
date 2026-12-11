@@ -373,6 +373,103 @@ right before receiving. Overlapping the direct server read with the
 local checks could shorten this, but it would need to hold the fetched
 changes until both checks pass in the same pass.
 
+## Keep sync passes off the main thread
+
+A sync pass runs on the main thread, so whatever it does there can hold
+up typing. That kept automatic sync 10 seconds behind the last edit.
+This benchmark measures what a pass costs the main thread while a long
+note is open: two devices share the fake CloudKit server, both have the
+same note open, and each round types into it, runs the sender's pass,
+the receiver's pass, and then a pass with nothing to do.
+
+```sh
+MEH_WARM_SYNC_BENCHMARK=1 \
+MEH_WARM_SYNC_BENCHMARK_CASES=1000x20000 \
+swift test -c release --disable-sandbox \
+  --filter CloudKitWarmSyncPerformanceTests
+```
+
+A case is `notes x keystrokes`: the open note's history holds one change
+per keystroke. Besides wall time it reports the main thread's CPU time
+and its longest stall, the longest it went without running a 1 ms timer.
+`MEH_WARM_SYNC_BENCHMARK_TRACE=1` prints the sync log of the last round.
+
+A profile showed where the main thread's time went:
+
+- Every scan built a new storage object, with its file URLs, for every
+  note. A replica now keeps the URLs, and shares a note's storage while
+  something holds it, such as an open note.
+- Note IDs were sorted by their strings and the notes folder listed on
+  the main thread. Both now happen on another thread, sorted by bytes,
+  which gives the same order.
+- The sync state was encoded and written on the main thread, several
+  times per pass, mostly unchanged. It is now written on another thread,
+  still awaited in order, and only when it changed. The link journal is
+  also only written when it changed.
+- Each received record read the catalog's items twice. The catalog now
+  keeps item kinds and deletions until it changes.
+- A received version of an open note was decoded and merged on the main
+  thread. It is now merged into a copy of the last saved version on
+  another thread; the live document then applies only the missing
+  changes. It holds every change of the saved version, so none can be
+  left out. When the document was replaced meanwhile, or the histories
+  only connect through unsaved changes, the merge still runs on the main
+  thread as before.
+
+Each pass also did work twice:
+
+- It read every note file three to four times. It now reads them once at
+  the start, and again only after received records change a file. This
+  device's own uploads coming back change nothing. The final read still
+  runs, so edits saved during a pass leave it pending for the next one.
+- The history check decoded every note this device changed since the
+  last pass. A note save already checks that the new version's history
+  holds the replaced one, so the storage now remembers the heads it
+  replaced and the check trusts them. This only holds for the exact
+  bytes the storage last wrote; any other file is decoded as before.
+- Merging and saving listed both full histories to find a shared change.
+  They now look up the other side's heads first, which answers it
+  whenever one side only adds to the other.
+
+Medians of seven rounds, release build, macOS 27.2.1 on an M3 Max, main
+(`4f8cf8ec`) before and this change after. The open note has 20,000
+keystrokes, except 5,000 with 100 notes. Times in milliseconds:
+
+| Pass | Notes | Main CPU | Longest stall | Wall |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing to do | 100 | 34 → 7 | 3.0 → 1.1 | 44 → 15 |
+| Nothing to do | 1,000 | 249 → 34 | 17 → 4 | 313 → 78 |
+| Nothing to do | 2,000 | 555 → 81 | 40 → 8 | 739 → 215 |
+| Sending an edit | 1,000 | 218 → 45 | 16 → 10 | 575 → 240 |
+| Sending an edit | 2,000 | 413 → 84 | 33 → 11 | 867 → 379 |
+| Receiving an edit | 100 | 78 → 11 | 46 → 2.7 | 134 → 63 |
+| Receiving an edit | 1,000 | 360 → 64 | 145 → 8 | 555 → 303 |
+| Receiving an edit | 2,000 | 643 → 109 | 188 → 9 | 993 → 460 |
+
+The [full samples](benchmarks/sync-passes-2026-12-11.json) are saved.
+The receive benchmark above, a fresh launch receiving one edit, went
+from 656 to 534 ms for 1,000 notes, and from 1,859 to 1,749 ms with
+150 ms per request, where the requests themselves dominate.
+
+These are Mac measurements with a fake server. An iPhone is several
+times slower, so the stalls that matter there are larger in the same
+proportion. With a pass's main-thread cost this small, automatic sync
+now starts 5 seconds after the last edit instead of 10; see
+[scheduling](notebook-sync-scheduling.md).
+
+### Syncing more often
+
+The history view isn't affected: each keystroke is its own change,
+whether a pass runs or not. What grows with more passes is upload and
+storage churn. Every upload is a full copy of the note with its
+history. A note written with pauses of 5 to 10 seconds is now uploaded
+at each pause, where before it waited for a longer pause or the
+60-second limit. Snapshot cleanup still removes copies
+another one covers once a note has ten, so what stays in iCloud is
+bounded as before; cleanup just runs more often. Sending only the new
+changes instead of full copies would remove this cost, but it changes
+the record format and is left for later.
+
 ## Scope and next layers
 
 The follow-up [local exchange benchmark](notebook-exchange-performance.md)
