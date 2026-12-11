@@ -203,6 +203,9 @@ final class NotebookSceneState {
     var destination: UUID?
     var browserSelection = NotebookBrowserSelection()
     let browserDrag = NotebookBrowserDragState()
+    /// Set while a dropped move lands, so Files animates only that change
+    /// of the catalog.
+    var browserMove: NotebookBrowserMove?
     var browserDropViewportFrame: CGRect = .zero
     var selectingItems = false
     /// Mirrors the Files list's focus, which its view owns.

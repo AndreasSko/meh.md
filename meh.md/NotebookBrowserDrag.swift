@@ -18,6 +18,22 @@ struct NotebookBrowserDropTarget: Equatable {
     let beforeID: UUID?
 }
 
+/// A dropped move. Files animates catalog changes until it shows this
+/// move, so a sync that lands first doesn't use the animation up.
+struct NotebookBrowserMove {
+    let token: UUID
+    let itemIDs: [UUID]
+    let target: NotebookBrowserDropTarget
+
+    func isShown(in replica: NotebookReplica) -> Bool {
+        let siblings = replica.orderedChildren(parentID: target.parentID).map(\.item.id)
+        guard let first = itemIDs.first, let start = siblings.firstIndex(of: first),
+              siblings[start...].starts(with: itemIDs) else { return false }
+        let next = start + itemIDs.count
+        return next < siblings.endIndex ? siblings[next] == target.beforeID : target.beforeID == nil
+    }
+}
+
 enum NotebookBrowserDragPlacement {
     static func target(
         rowID: UUID?, position: NotebookBrowserDropTarget.Position,

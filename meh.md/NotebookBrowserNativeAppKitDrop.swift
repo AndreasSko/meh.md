@@ -149,7 +149,7 @@ struct NotebookBrowserAppKitDropSurface: NSViewRepresentable {
                   ) == true else { return [] }
             let point = convert(sender.draggingLocation, from: nil)
             let target = globalLocation(sender).flatMap(interaction.resolve)
-            interaction.state.hover(target, expand: interaction.expand)
+            interaction.hover(target)
             scroll(at: point)
             return target == nil ? [] : .move
         }
@@ -186,7 +186,7 @@ struct NotebookBrowserAppKitDropSurface: NSViewRepresentable {
 
         override func draggingExited(_ sender: (any NSDraggingInfo)?) {
             guard let interaction else { return }
-            interaction.state.hover(nil, expand: interaction.expand)
+            interaction.hover(nil)
         }
 
         override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {

@@ -705,6 +705,7 @@ private struct NotebookLibraryBrowser: View {
         let target = scene.browserDrag.target
         let targetDepth = rows.first { $0.id == target?.rowID }?.depth ?? 0
         let afterEndID = scene.browserAfterEndID(in: rows)
+        let landingIDs = landingRowIDs(in: rows)
         let trashing = scene.trashingIDs
         let placements = trashing.isEmpty ? scene.replica.placements
             : scene.replica.placements.filter { !trashing.contains($0.item.id) }
@@ -714,7 +715,8 @@ private struct NotebookLibraryBrowser: View {
             switch entry {
             case .row(let row):
                 NotebookFileRow(scene: scene, row: row, afterEndID: afterEndID,
-                                targetDepth: targetDepth, showsPreview: showsFilePreviews,
+                                targetDepth: targetDepth, isLanding: landingIDs.contains(row.id),
+                                showsPreview: showsFilePreviews,
                                 focusedNameID: focus.name,
                                 openNotice: { markFrame in
                                     notice = NotebookNoticeRequest(
@@ -737,6 +739,20 @@ private struct NotebookLibraryBrowser: View {
                     .listRowInsets(sidebarSectionInsets)
             }
         }
+    }
+
+    /// Dropped rows and their open subtrees.
+    private func landingRowIDs(in rows: [NotebookSidebarRow]) -> Set<UUID> {
+        let dropped = scene.browserDrag.landingIDs
+        guard !dropped.isEmpty else { return [] }
+        var result = Set<UUID>()
+        var droppedDepth: Int?
+        for row in rows {
+            if let depth = droppedDepth, row.depth <= depth { droppedDepth = nil }
+            if droppedDepth == nil, dropped.contains(row.id) { droppedDepth = row.depth }
+            if droppedDepth != nil { result.insert(row.id) }
+        }
+        return result
     }
 
     /// A custom background also hides the native selected fill.
@@ -836,8 +852,11 @@ private struct NotebookLibraryBrowser: View {
                 .background {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(Color.accentColor.opacity(
-                            scene.browserDrag.target?.position == .root ? 0.16 : 0
+                            scene.browserDrag.target?.position == .root
+                                && !scene.browserDrag.springFlash ? 0.16 : 0
                         ))
+                        .animation(.notebookDropIndicator,
+                                   value: scene.browserDrag.target?.position == .root)
                 }
                 #if os(iOS)
                 .background(NotebookBrowserScrollReader(reference: scene.browserScrollView))
@@ -870,6 +889,14 @@ private struct NotebookLibraryBrowser: View {
             #endif
         }
         .listStyle(.plain)
+        // Only the catalog change that shows the drop slides; a sync that
+        // lands first doesn't.
+        .animation(scene.browserMove?.isShown(in: scene.replica) == true
+                       ? .notebookBrowserRows : nil,
+                   value: scene.replica.catalogSnapshot?.heads)
+        .onChange(of: scene.replica.catalogSnapshot?.heads) {
+            if scene.browserMove?.isShown(in: scene.replica) == true { scene.browserMove = nil }
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             scene.browserDropViewportFrame = frame
         }
@@ -1122,12 +1149,88 @@ private struct NotebookRecentNoteRow: View {
     }
 }
 
+/// A Files item's name: a note's title, a file's name with its extension.
+struct NotebookItemTitle: View {
+    let placement: NotebookPlacement
+
+    var body: some View {
+        if placement.item.kind == .attachment {
+            NotebookFileName(name: placement.displayName)
+        } else {
+            Text(placement.item.kind == .note
+                ? NotebookNoteName.title(from: placement.displayName)
+                : placement.displayName)
+        }
+    }
+}
+
+struct NotebookItemIcon: View {
+    let scene: NotebookSceneState
+    let placement: NotebookPlacement
+
+    var body: some View {
+        if placement.item.kind == .folder {
+            NotebookFolderIcon(
+                systemName: scene.replica.defaultNewNoteParentID == placement.item.id
+                    ? "tray" : "folder"
+            )
+        } else if placement.item.kind == .attachment {
+            NotebookFileIcon(name: placement.displayName)
+        } else {
+            Image(systemName: "doc.text")
+        }
+    }
+}
+
+/// As in Files, a drag carries just the item's icon and name, so the
+/// folder under the finger stays in sight.
+struct NotebookDragPreview: View {
+    let scene: NotebookSceneState
+    let id: UUID
+    let count: Int
+
+    /// From the card's edge to the middle of its icon.
+    static let iconCenter: CGFloat = 29
+
+    var body: some View {
+        if let placement = scene.replica.placements.first(where: { $0.item.id == id }) {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            // Spaced like a Files row, so the card settles onto it exactly.
+            HStack(spacing: 0) {
+                NotebookItemIcon(scene: scene, placement: placement)
+                    .imageScale(.large)
+                    .frame(width: 30)
+                NotebookItemTitle(placement: placement)
+                    .lineLimit(1)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .fixedSize()
+                    .padding(.leading, 14)
+                if count > 1 {
+                    Text(count, format: .number)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 22, minHeight: 22)
+                        .background(Color.accentColor, in: Capsule())
+                        .padding(.leading, 10)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(NotebookSidebarPalette.background, in: shape)
+            .contentShape(.dragPreview, shape)
+        }
+    }
+}
+
 /// A note or folder in Files.
-private struct NotebookFileRow: View {
+struct NotebookFileRow: View {
     let scene: NotebookSceneState
     let row: NotebookSidebarRow
     let afterEndID: UUID?
     let targetDepth: Int
+    /// A dropped row, hidden until it has landed.
+    let isLanding: Bool
     /// A second line with the note's first words.
     let showsPreview: Bool
     var focusedNameID: FocusState<UUID?>.Binding
@@ -1167,30 +1270,39 @@ private struct NotebookFileRow: View {
         #endif
     }
 
+    /// From the row's leading edge to the middle of its icon on iPhone and
+    /// iPad. The List centers icons in a column of about 23.5 points.
+    static func iconCenter(depth: Int) -> CGFloat {
+        CGFloat(depth) * 16 + 20 + 6 + 11.75
+    }
+
     var body: some View {
         let drag = scene.browserDrag
+        let isTarget = drag.target?.rowID == row.id
+        let isInto = isTarget && drag.target?.position == .into
         content
+            .opacity(isLanding ? 0 : 1)
             .notebookDragSource(enabled: scene.editingID == nil) {
                 scene.beginBrowserDrag(row.id)
+            } preview: {
+                NotebookDragPreview(
+                    scene: scene, id: row.id,
+                    count: scene.browserSelection.contains(row.id)
+                        ? scene.browserSelection.count : 1)
             }
             .notebookBrowserRowGeometry(itemID: row.id, state: drag)
             .overlay(alignment: .top) {
-                if drag.target?.position == .before,
-                   drag.target?.rowID == row.id {
-                    insertionLine(depth: row.depth)
-                }
+                insertionLine(depth: row.depth,
+                              isShown: isTarget && drag.target?.position == .before)
             }
             .overlay(alignment: .bottom) {
-                if afterEndID == row.id {
-                    insertionLine(depth: targetDepth)
-                }
+                insertionLine(depth: targetDepth, isShown: afterEndID == row.id)
             }
             .background {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.accentColor.opacity(
-                        drag.target?.rowID == row.id
-                            && drag.target?.position == .into ? 0.16 : 0
-                    ))
+                    // The blink before a folder springs open stays crisp.
+                    .fill(Color.accentColor.opacity(isInto && !drag.springFlash ? 0.16 : 0))
+                    .animation(.notebookDropIndicator, value: isInto)
             }
     }
 
@@ -1200,9 +1312,11 @@ private struct NotebookFileRow: View {
     }
     #endif
 
-    private func insertionLine(depth: Int) -> some View {
+    private func insertionLine(depth: Int, isShown: Bool) -> some View {
         Rectangle().fill(Color.accentColor).frame(height: 2)
             .padding(.leading, CGFloat(depth) * 16 + 20)
+            .opacity(isShown ? 1 : 0)
+            .animation(.notebookDropIndicator, value: isShown)
             .allowsHitTesting(false)
     }
 
@@ -1273,15 +1387,7 @@ private struct NotebookFileRow: View {
                 } else {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Group {
-                                if placement.item.kind == .attachment {
-                                    NotebookFileName(name: placement.displayName)
-                                } else {
-                                    Text(placement.item.kind == .note
-                                        ? NotebookNoteName.title(from: placement.displayName)
-                                        : placement.displayName)
-                                }
-                            }
+                            NotebookItemTitle(placement: placement)
                             .accessibilityIdentifier("notebook-sidebar-title-" + row.id.uuidString)
                             if showsPreview, placement.item.kind == .note {
                                 // A blank line keeps the row's height while it loads.
@@ -1293,16 +1399,7 @@ private struct NotebookFileRow: View {
                             }
                         }
                     } icon: {
-                        if placement.item.kind == .folder {
-                            NotebookFolderIcon(
-                                systemName: scene.replica.defaultNewNoteParentID == row.id
-                                    ? "tray" : "folder"
-                            )
-                        } else if placement.item.kind == .attachment {
-                            NotebookFileIcon(name: placement.displayName)
-                        } else {
-                            Image(systemName: "doc.text")
-                        }
+                        NotebookItemIcon(scene: scene, placement: placement)
                     }
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)

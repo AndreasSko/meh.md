@@ -578,10 +578,12 @@ extension NotebookSceneState {
 
     func toggleFolder(_ id: UUID) {
         navigationState.keepRevealedFolders()
-        if expandedIDs.contains(id) {
-            expandedIDs.remove(id)
-        } else {
-            expandedIDs.insert(id)
+        withAnimation(.notebookBrowserRows) {
+            if expandedIDs.contains(id) {
+                expandedIDs.remove(id)
+            } else {
+                expandedIDs.insert(id)
+            }
         }
     }
 
@@ -753,24 +755,107 @@ extension NotebookSceneState {
                 )
             },
             expand: { [self] id in
-                if let id { expandedIDs.insert(id) }
-                else { navigationState.isTreeExpanded = true }
+                withAnimation(.notebookBrowserRows) {
+                    if let id { expandedIDs.insert(id) }
+                    else { navigationState.isTreeExpanded = true }
+                }
             },
-            commit: { [self] drag, target in commitBrowserDrop(drag, to: target) }
+            commit: { [self] drag, target in commitBrowserDrop(drag, to: target) },
+            canExpand: { [self] id in
+                guard let id else { return !navigationState.isTreeExpanded }
+                return !expandedIDs.contains(id)
+            },
+            landing: { [self] drag, target in browserDropLanding(drag, target) }
         )
+    }
+
+    /// Where the first dropped row will sit after the move. Rows that leave
+    /// from above the drop pull everything below them up. Without the frames
+    /// that decide it, the preview keeps its plain landing.
+    private func browserDropLanding(
+        _ drag: NotebookBrowserDrag, _ target: NotebookBrowserDropTarget
+    ) -> NotebookBrowserLanding? {
+        #if os(iOS)
+        let rows = visibleActiveRows
+        let frames = rows.map { browserDrag.rowFrame(for: $0.id) }
+        /// The last row of a row's open subtree.
+        func subtreeEnd(_ index: Int) -> Int {
+            rows.indices.dropFirst(index + 1).prefix { rows[$0].depth > rows[index].depth }.last
+                ?? index
+        }
+        // The edge the dropped rows land below.
+        let lineY: CGFloat
+        let rowHeight: CGFloat?
+        let depth: Int
+        let leadingX: CGFloat
+        if let id = target.rowID {
+            guard let index = rows.firstIndex(where: { $0.id == id }),
+                  let frame = frames[index] else { return nil }
+            leadingX = frame.minX
+            switch target.position {
+            case .into where !expandedIDs.contains(id):
+                // A closed folder takes the preview into its icon.
+                lineY = frame.minY
+                rowHeight = frame.height
+                depth = rows[index].depth
+            case .before:
+                lineY = frame.minY
+                rowHeight = nil
+                depth = rows[index].depth
+            case .into, .after, .root:
+                // An open folder takes the drop as its last row.
+                guard let end = frames[subtreeEnd(index)] else { return nil }
+                lineY = end.maxY
+                rowHeight = nil
+                depth = rows[index].depth + (target.position == .into ? 1 : 0)
+            }
+        } else {
+            guard let last = rows.indices.last, let frame = frames[last] else { return nil }
+            leadingX = frame.minX
+            lineY = frame.maxY
+            rowHeight = nil
+            depth = 0
+        }
+
+        guard let first = drag.itemIDs.first,
+              let firstIndex = rows.firstIndex(where: { $0.id == first }),
+              let movedHeight = frames[firstIndex]?.height else { return nil }
+        let moving = Set(drag.itemIDs)
+        var leavingDepth: Int?
+        var leavingHeight: CGFloat = 0
+        for (row, frame) in zip(rows, frames) {
+            if let depth = leavingDepth, row.depth <= depth { leavingDepth = nil }
+            if leavingDepth == nil, moving.contains(row.id) { leavingDepth = row.depth }
+            guard leavingDepth != nil else { continue }
+            guard let frame else { return nil }
+            if frame.maxY <= lineY + 0.5 { leavingHeight += frame.height }
+        }
+        let icon = CGPoint(
+            x: leadingX + NotebookFileRow.iconCenter(depth: depth),
+            y: lineY - leavingHeight + (rowHeight ?? movedHeight) / 2)
+        // A row that lands out of sight would take the preview off the list.
+        guard browserDropViewportFrame.contains(icon) else { return nil }
+        return NotebookBrowserLanding(icon: icon, isRow: rowHeight == nil)
+        #else
+        return nil
+        #endif
     }
 
     func commitBrowserDrop(_ drag: NotebookBrowserDrag, to target: NotebookBrowserDropTarget) {
         guard !busy else {
             errorMessage = String(localized:
                 "Another action is still finishing. Try moving the files again.")
+            browserDrag.endLanding(drag.token)
             return
         }
-        perform { [self] in
+        perform({ [self] in
             guard workspace == nil || workspace?.replica === replica else { return }
             try await flushEditor()
             guard workspace == nil || workspace?.replica === replica else { return }
             let oldHeads = replica.catalogSnapshot?.heads
+            // Files clears it once it draws the move.
+            browserMove = NotebookBrowserMove(
+                token: drag.token, itemIDs: drag.itemIDs, target: target)
             let undo = try await replica.placeItems(
                 drag.itemIDs, to: target.parentID, before: target.beforeID,
                 expecting: drag.sources, notebookID: drag.notebookID
@@ -784,9 +869,20 @@ extension NotebookSceneState {
                 || drag.sources.contains(where: { $0.parentID != target.parentID }) {
                 navigationState.recordMoveDestination(target.parentID)
             }
-            if let parentID = target.parentID { expandedIDs.insert(parentID) }
-            for id in drag.itemIDs { reveal(id) }
-        }
+            withAnimation(.notebookBrowserRows) {
+                if let parentID = target.parentID { expandedIDs.insert(parentID) }
+                for id in drag.itemIDs { reveal(id) }
+            }
+        }, onCompletion: { [self] succeeded in
+            // The hidden rows show once they've slid into place. A move that
+            // failed or changed nothing stops animating the catalog there.
+            if !succeeded, browserMove?.token == drag.token { browserMove = nil }
+            Task { @MainActor [self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                browserDrag.landingStepDone(drag.token)
+                if browserMove?.token == drag.token { browserMove = nil }
+            }
+        })
     }
 
     /// Where a drag lands when it is dropped on a folder of a folder page.
