@@ -130,6 +130,11 @@ public actor S3SyncTransport: SyncTransport {
     public func publishBatch(_ records: [SyncRecord]) async throws -> SyncBatchResult {
         for record in records { try Self.validate(record) }
         try await checkFormat()
+        // Stored before the log entry that lists them, so the folder must
+        // already require a reader that understands them.
+        guard formatVersion >= 3 || !records.contains(where: \.isChanges) else {
+            throw SyncError.invalidRecord
+        }
         let notebookID = try await requireNotebookID()
         guard records.allSatisfy({ $0.notebookID == notebookID }) else {
             throw SyncError.invalidRecord
@@ -137,6 +142,9 @@ public actor S3SyncTransport: SyncTransport {
         await acquireWriteLock()
         defer { releaseWriteLock() }
 
+        // A catalog stored earlier comes again when an older app's write
+        // lowered the format since.
+        try await raiseFormat(for: records.filter { publishedIDs.contains($0.id) })
         var acknowledged = Set<String>()
         var pending: [SyncRecord] = []
         for record in records {
@@ -171,7 +179,7 @@ public actor S3SyncTransport: SyncTransport {
         if !stored.isEmpty {
             do {
                 let manifest = Manifest(records: stored.map {
-                    Manifest.Entry(id: $0.id, document: $0.snapshot.noteID, kind: $0.kind)
+                    Manifest.Entry($0)
                 })
                 // The log entry is what makes records visible to others.
                 // Another device may have raised the format since this
@@ -179,6 +187,11 @@ public actor S3SyncTransport: SyncTransport {
                 formatChecked = false
                 try await checkFormat()
                 try await raiseFormat(for: stored)
+                // An older app's write may have lowered it since the check
+                // before the upload.
+                guard formatVersion >= 3 || !stored.contains(where: \.isChanges) else {
+                    throw SyncError.invalidRecord
+                }
                 try await writeLog(try JSONEncoder().encode(manifest))
                 publishedIDs.formUnion(stored.map(\.id))
                 acknowledged.formUnion(stored.map(\.id))
@@ -189,6 +202,11 @@ public actor S3SyncTransport: SyncTransport {
             }
         }
         return SyncBatchResult(acknowledgedIDs: acknowledged, error: failure)
+    }
+
+    public func changeRecordFormat() async throws -> SyncChangeRecordFormat {
+        try await checkFormat()
+        return formatVersion >= 3 ? .accepted : .needsFormat
     }
 
     public func fetch(after cursorValue: String?) async throws -> SyncPage {
@@ -345,9 +363,12 @@ public actor S3SyncTransport: SyncTransport {
         if !createdSeed, !restoredSeed, let last = state.lastVerified,
            abs(last.timeIntervalSinceNow) < verificationInterval { return nil }
         let prefix = root + "records/"
+        // Change records alone can't rebuild a document, for example once
+        // an expiry rule removed the older full copy they build on.
         var stored = Set(try await client.listAll(prefix: prefix).compactMap {
-            $0.key.dropFirst(prefix.count).split(separator: "/").first
-                .flatMap { UUID(uuidString: String($0)) }
+            $0.key.hasSuffix(Self.changesSuffix) ? nil
+                : $0.key.dropFirst(prefix.count).split(separator: "/").first
+                    .flatMap { UUID(uuidString: String($0)) }
         })
         // A seed this device just stored is the catalog it holds. A restored
         // seed is only the first version, so the current one is stored too.
@@ -460,7 +481,12 @@ public actor S3SyncTransport: SyncTransport {
                 var unreadable = 0
                 for case let (object, data)? in loaded {
                     // One damaged or foreign object must not stop cleanup.
+                    // Checked like fetch does: a record other devices
+                    // would skip must not replace another.
                     guard let record = try? JSONDecoder().decode(SyncRecord.self, from: data),
+                          record.notebookID == notebookID,
+                          Self.recordKey(root: root, Manifest.Entry(record)) == object.key,
+                          (try? Self.validate(record)) != nil,
                           let history = try? cleanupHistory(record) else {
                         unreadable += 1
                         continue
@@ -579,9 +605,7 @@ public actor S3SyncTransport: SyncTransport {
     private func logPrefix(_ device: String) -> String { root + "log/" + device + "/" }
 
     private func recordKey(_ record: SyncRecord) -> String {
-        Self.recordKey(root: root, Manifest.Entry(
-            id: record.id, document: record.snapshot.noteID, kind: record.kind
-        ))
+        Self.recordKey(root: root, Manifest.Entry(record))
     }
 
     private static func documentPrefix(root: String, _ document: UUID) -> String {
@@ -589,8 +613,13 @@ public actor S3SyncTransport: SyncTransport {
     }
 
     private static func recordKey(root: String, _ entry: Manifest.Entry) -> String {
-        documentPrefix(root: root, entry.document) + entry.id + ".json"
+        documentPrefix(root: root, entry.document) + entry.id
+            + (entry.changes == true ? changesSuffix : ".json")
     }
+
+    /// Change records end in this, so a listing shows which documents still
+    /// have a full copy.
+    private static let changesSuffix = ".changes.json"
 
     private func reserveLogKey() throws -> String {
         var state = try loadDevice()
@@ -881,7 +910,8 @@ public actor S3SyncTransport: SyncTransport {
         do {
             let record = try JSONDecoder().decode(SyncRecord.self, from: data)
             guard record.id == expected.id, record.kind == expected.kind,
-                  record.snapshot.noteID == expected.document else {
+                  record.snapshot.noteID == expected.document,
+                  record.isChanges == (expected.changes == true) else {
                 throw SyncError.invalidRecord
             }
             try validate(record)
@@ -951,6 +981,20 @@ public actor S3SyncTransport: SyncTransport {
             let id: String
             let document: UUID
             let kind: SyncDocumentKind
+            /// Set for a change record, stored under its own key ending.
+            var changes: Bool? = nil
+
+            init(_ record: SyncRecord) {
+                self.init(id: record.id, document: record.snapshot.noteID, kind: record.kind,
+                          changes: record.isChanges ? true : nil)
+            }
+
+            init(id: String, document: UUID, kind: SyncDocumentKind, changes: Bool? = nil) {
+                self.id = id
+                self.document = document
+                self.kind = kind
+                self.changes = changes
+            }
         }
 
         var version = 1

@@ -6,7 +6,14 @@ import Foundation
 public enum NotebookSyncFormat {
     /// 2: the catalog may hold attachments. A notebook stays at 1 until its
     /// first one, so older versions keep syncing it until then.
-    public static let supportedVersion: UInt64 = 2
+    /// 3: note records may hold only a note's changes since other records
+    /// (`SyncRecord.base`). Raised before the first such record is sent.
+    public static let supportedVersion: UInt64 = 3
+
+    /// Whether this release sends change records. Off until a release that
+    /// reads them has shipped, so a notebook only moves to format 3, which
+    /// pauses older apps with Update Required, once few devices need that.
+    public static let sendsChangeRecords = false
 
     public static func requireSupported(_ version: UInt64) throws {
         guard version > 0 else { throw SyncError.invalidRecord }

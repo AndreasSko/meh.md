@@ -58,6 +58,9 @@ struct CloudKitSnapshotRecoveryProof {
         // Catalogs may excuse a permanently deleted body even when they
         // don't cover a previously received catalog's concurrent branch.
         if record.kind == .catalog { return !isComplete }
+        // A change record covers no other record, but one that is still
+        // stored stands for itself, as before a full copy holds it.
+        if record.isChanges { return uncovered.contains { $0.id == record.id } }
         let candidateHistory = try history(record)
         for required in uncovered where snapshotHistoryIdentityMatches(required, record) {
             if try history(required).isSubset(of: candidateHistory) { return true }
@@ -66,6 +69,10 @@ struct CloudKitSnapshotRecoveryProof {
     }
 
     mutating func confirm(_ record: SyncRecord) throws {
+        guard !record.isChanges else {
+            uncovered.removeAll { $0.id == record.id }
+            return
+        }
         let candidateHistory = try history(record)
         let deletedIDs: Set<UUID>
         if let snapshot = record.catalogSnapshot {

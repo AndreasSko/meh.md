@@ -721,6 +721,13 @@ final class NoteDocument {
     }
 
     private init(validating document: Document) throws {
+        let (noteID, textObject) = try Self.validatedRoot(of: document)
+        self.document = document
+        self.textObject = textObject
+        self.noteID = noteID
+    }
+
+    private static func validatedRoot(of document: Document) throws -> (UUID, ObjId) {
         guard case .unicodeScalar = document.textEncoding else {
             throw NoteDocumentError.unexpectedTextEncoding
         }
@@ -771,10 +778,7 @@ final class NoteDocument {
             invalid: .invalidModifiedAt,
             reduce: max
         )
-
-        self.document = document
-        self.textObject = textObject
-        self.noteID = noteID
+        return (noteID, textObject)
     }
 
     func replaceUTF16(
@@ -994,6 +998,80 @@ final class NoteDocument {
         try merged.merge(incoming)
         guard merged.document.heads() != baseHeads else { return nil }
         return try merged.document.encodeChangesSince(heads: baseHeads)
+    }
+
+    /// The changes `snapshot` holds since `base`, or nil when its history
+    /// lacks one of `base`'s heads. For a change record.
+    static func changes(of snapshot: NoteSnapshot, since base: Set<String>) throws -> Data? {
+        let document = try NoteDocument(snapshot: snapshot)
+        guard let hashes = NotebookHistoryChecker.changeHashes(base),
+              document.contains(heads: base) else { return nil }
+        return try document.document.encodeChangesSince(heads: hashes)
+    }
+
+    /// `stored` with a change record's changes, or nil when `stored` lacks
+    /// the changes the record builds on. Throws when the record's changes
+    /// don't reach its heads, or bring changes besides those leading there.
+    static func applying(changes record: SyncRecord, to stored: NoteSnapshot) throws -> NoteSnapshot? {
+        guard let changes = try verifiedChanges(of: record, to: stored) else { return nil }
+        guard !changes.isEmpty else { return stored }
+        let document = try NoteDocument(snapshot: stored)
+        try document.applyChanges(changes, reaching: record.snapshot.heads)
+        return document.snapshot()
+    }
+
+    /// A change record's changes as applied to a copy of `stored`: empty
+    /// when `stored` has them already, nil when it lacks the changes they
+    /// build on. Automerge queues changes whose dependencies are missing,
+    /// keeps them when saving, and applies them once those arrive, so a
+    /// document that is kept takes these rather than the record's bytes.
+    static func verifiedChanges(of record: SyncRecord, to stored: NoteSnapshot) throws -> Data? {
+        let copy = try NoteDocument(snapshot: stored)
+        switch try copy.applyChangeRecord(record) {
+        case .missingBase: return nil
+        case .unchanged: return Data()
+        case .applied: return try copy.encodedChanges(since: stored.heads)
+        }
+    }
+
+    private enum ChangeRecordResult { case applied, unchanged, missingBase }
+
+    /// Applies a change record whose base this history holds. Throws, after
+    /// changing this document, when the record is invalid. Changes it
+    /// brings beyond its heads may wait in Automerge's queue, so only use
+    /// this on a copy; see `verifiedChanges(of:to:)`.
+    private func applyChangeRecord(_ record: SyncRecord) throws -> ChangeRecordResult {
+        guard let base = record.base, record.snapshot.noteID == noteID else {
+            throw SyncError.invalidRecord
+        }
+        guard contains(heads: base) else { return .missingBase }
+        if contains(heads: record.snapshot.heads) { return .unchanged }
+        let before = heads
+        try applyChanges(record.snapshot.data, reaching: record.snapshot.heads)
+        // Anything else would be a head of its own.
+        guard heads.isSubset(of: before.union(record.snapshot.heads)) else {
+            throw SyncError.invalidRecord
+        }
+        // Changes may also rewrite the note's own fields, like its schema
+        // or the text object an editor types into. Object IDs only compare
+        // within one state of a document, so the text is compared with
+        // itself at the base.
+        guard let (noteID, _) = try? Self.validatedRoot(of: document),
+              noteID == self.noteID,
+              let hashes = NotebookHistoryChecker.changeHashes(base),
+              try document.getAll(obj: .ROOT, key: Self.textKey)
+                == document.getAllAt(obj: .ROOT, key: Self.textKey, heads: hashes) else {
+            throw SyncError.invalidRecord
+        }
+        return .applied
+    }
+
+    /// The applied changes since `base`, without any Automerge queued.
+    private func encodedChanges(since base: Set<String>) throws -> Data {
+        guard let hashes = NotebookHistoryChecker.changeHashes(base) else {
+            throw SyncError.invalidRecord
+        }
+        return try document.encodeChangesSince(heads: hashes)
     }
 
     /// Whether the two histories have a change in common. A head one side

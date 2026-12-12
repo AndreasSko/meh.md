@@ -251,7 +251,8 @@ final class NotebookCatalogDocument {
     ) throws -> (notebookID: UUID, items: ObjId) {
         let versions = try document.getAll(obj: .ROOT, key: "schemaVersion")
         guard !versions.isEmpty, versions.allSatisfy({
-            $0 == .Scalar(.Uint(1)) || $0 == .Scalar(.Uint(2))
+            guard case .Scalar(.Uint(let version)) = $0 else { return false }
+            return (1...NotebookSyncFormat.supportedVersion).contains(version)
         }) else {
             throw NotebookCatalogError.unsupportedSchemaVersion
         }
@@ -1070,9 +1071,19 @@ final class NotebookCatalogDocument {
     }
 
     private func raiseSchemaForAttachments() throws {
-        guard try document.getAll(obj: .ROOT, key: "schemaVersion") != [.Scalar(.Uint(2))]
-        else { return }
-        try document.put(obj: .ROOT, key: "schemaVersion", value: .Uint(2))
+        try raiseSchemaVersion(to: 2)
+    }
+
+    /// The notebook format this catalog requires; see `NotebookSyncFormat`.
+    var schemaVersion: UInt64 {
+        get throws { try NotebookSyncFormat.version(of: document) }
+    }
+
+    /// Never lowers the format, and settles concurrent values on one.
+    func raiseSchemaVersion(to version: UInt64) throws {
+        let values = try document.getAll(obj: .ROOT, key: "schemaVersion")
+        guard values != [.Scalar(.Uint(version))], try schemaVersion <= version else { return }
+        try document.put(obj: .ROOT, key: "schemaVersion", value: .Uint(version))
     }
 
     #if DEBUG
@@ -2015,7 +2026,7 @@ final class NotebookCatalogDocument {
             guard hashes.isEmpty, sizes.isEmpty else { throw NotebookCatalogError.invalidDocument }
             return nil
         }
-        guard try document.getAll(obj: .ROOT, key: "schemaVersion").contains(.Scalar(.Uint(2))),
+        guard try schemaVersion >= 2,
               hashes.count == 1, sizes.count == 1,
               case .Scalar(.String(let hash)) = hashes.first,
               case .Scalar(.Uint(let size)) = sizes.first, size <= UInt64(Int64.max),

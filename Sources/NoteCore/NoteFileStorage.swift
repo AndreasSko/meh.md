@@ -161,6 +161,26 @@ public actor NoteFileStorage: NoteStorage {
         return true
     }
 
+    /// Applies a change record to the stored note. False, changing nothing,
+    /// while the note has no body yet or lacks the changes the record
+    /// builds on; nil when its file can't be read.
+    func applyChanges(_ record: SyncRecord) throws -> Bool? {
+        switch load() {
+        case .current(let local):
+            guard let result = try NoteDocument.applying(changes: record, to: local) else {
+                return false
+            }
+            if result.heads != local.heads { try write(result) }
+            return true
+        case .firstLaunch:
+            return false
+        case .blocked(let failure) where failure.current == .absent && failure.previous == .absent:
+            return false
+        case .recoveryRequired, .blocked:
+            return nil
+        }
+    }
+
     private static func isDamaged(_ failure: NoteFileFailure) -> Bool {
         failure == .corrupt || failure == .absent
     }
