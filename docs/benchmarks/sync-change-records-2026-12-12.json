@@ -3,129 +3,129 @@
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 5.561999999999956,
+   "median": 5.111000000000033,
    "notes": 100,
    "phase": "idle_main_cpu",
    "samples": [
     5.7,
     4.9,
     5.1,
-    5.5,
-    5.8,
-    5.6,
-    5.6
+    5.1,
+    5.1,
+    4.9,
+    5.2
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 1.035833,
+   "median": 1.173625,
    "notes": 100,
    "phase": "idle_main_stall",
    "samples": [
-    1,
-    1,
-    0.6,
+    2.4,
+    1.2,
+    1.2,
+    1.2,
     1.1,
     1.1,
-    1,
-    1.4
+    1
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 16.135875,
+   "median": 13.759834,
    "notes": 100,
    "phase": "idle_wall",
    "samples": [
-    16.1,
-    15,
-    12.1,
-    16.4,
-    23.8,
-    12.9,
-    16.9
+    14.6,
+    13.5,
+    10.7,
+    13.8,
+    13.8,
+    10.4,
+    14
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 7.676000000000016,
+   "median": 7.0149999999999935,
    "notes": 100,
    "phase": "receive_main_cpu",
    "samples": [
     8.1,
+    6.8,
     7,
-    6.9,
-    7.7,
-    7.5,
-    7.7,
-    8.1
+    7,
+    7,
+    7.3,
+    7.3
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 1.068416,
+   "median": 1.260875,
    "notes": 100,
    "phase": "receive_main_stall",
    "samples": [
-    1,
-    1.3,
+    1.4,
+    1.2,
     1.7,
-    1,
+    1.2,
     1.1,
-    1.1,
-    1.1
+    1.7,
+    1.3
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 29.839334,
+   "median": 26.269667,
    "notes": 100,
    "phase": "receive_wall",
    "samples": [
-    32.6,
-    28.2,
-    31.6,
-    28.8,
-    28.8,
-    32.8,
-    29.8
+    30,
+    25.6,
+    29.5,
+    25.6,
+    25.6,
+    29.1,
+    26.3
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 6.133000000000055,
+   "median": 5.534000000000039,
    "notes": 100,
    "phase": "send_main_cpu",
    "samples": [
-    8.5,
-    5.4,
+    8.2,
+    5.3,
+    5.5,
     5.7,
-    6.1,
-    6.3,
-    6.3,
-    6.1
+    5.5,
+    5.6,
+    5.5
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 1.067583,
+   "median": 1.080458,
    "notes": 100,
    "phase": "send_main_stall",
    "samples": [
-    2.2,
-    1.1,
+    3.2,
     1,
     1.1,
-    1.1,
-    1.1,
-    1.3
+    1,
+    1.2,
+    1.2,
+    1.1
    ]
   },
   {
@@ -136,316 +136,316 @@
    "phase": "send_note_bytes",
    "samples": [
     954,
+    911,
+    5128,
     954,
-    5140,
     954,
-    954,
-    5234,
+    5208,
     954
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 2000,
-   "median": 31.484834,
+   "median": 25.436416,
    "notes": 100,
    "phase": "send_wall",
    "samples": [
-    42.7,
-    27.7,
-    31.5,
-    33.7,
-    29.7,
-    32.6,
-    29.1
+    33.1,
+    25.4,
+    28.3,
+    25.2,
+    25.1,
+    28.5,
+    25.3
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 8.455999999999797,
+   "median": 7.464999999999833,
    "notes": 100,
    "phase": "idle_main_cpu",
    "samples": [
-    8.7,
-    8.3,
-    8.3,
-    8.5,
-    8.7,
-    8.5,
-    8.4
+    8.6,
+    7.1,
+    7.4,
+    7.5,
+    7.4,
+    8.2,
+    8
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 3.527792,
+   "median": 3.550208,
    "notes": 100,
    "phase": "idle_main_stall",
    "samples": [
-    4.8,
-    2.6,
-    4,
-    2.9,
-    2.9,
-    3.5,
+    4.7,
+    3.2,
+    3.4,
+    3.8,
+    3.1,
+    3.6,
     3.6
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 49.438875,
+   "median": 44.851667,
    "notes": 100,
    "phase": "idle_wall",
    "samples": [
-    49.3,
-    49.3,
-    48.9,
-    49.6,
-    50.4,
-    49.4,
-    49.5
+    47.6,
+    44.2,
+    44.6,
+    44.6,
+    44.9,
+    45.6,
+    45.6
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 23.35699999999985,
+   "median": 21.598000000000006,
    "notes": 100,
    "phase": "receive_main_cpu",
    "samples": [
-    23.9,
-    22.9,
-    23.2,
-    23.4,
-    23.2,
-    24.1,
-    23.9
+    22.6,
+    21.6,
+    21.1,
+    21.5,
+    21.2,
+    22,
+    21.7
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 6.480041,
+   "median": 5.977667,
    "notes": 100,
    "phase": "receive_main_stall",
    "samples": [
-    6.5,
-    6.7,
-    6.5,
-    6.5,
-    6.4,
-    6.3,
-    6.5
+    6.2,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 141.634666,
+   "median": 131.140375,
    "notes": 100,
    "phase": "receive_wall",
    "samples": [
-    173.7,
-    139.4,
-    141.6,
-    139,
-    139.7,
-    143.4,
-    145.4
+    164.4,
+    131.2,
+    129.5,
+    130.1,
+    130,
+    131.1,
+    131.3
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 13.987999999999445,
+   "median": 12.029000000000067,
    "notes": 100,
    "phase": "send_main_cpu",
    "samples": [
-    16.5,
-    12.5,
-    13.2,
-    13.6,
-    14,
-    14.6,
-    14.1
+    14.7,
+    11.9,
+    11.8,
+    12,
+    12,
+    13.1,
+    12.8
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 6.699333,
+   "median": 7.073959,
    "notes": 100,
    "phase": "send_main_stall",
    "samples": [
-    8.1,
-    6.1,
-    6.5,
-    6.2,
-    6.8,
-    6.7,
+    7.5,
+    6.4,
+    7.1,
+    7,
+    7,
+    7.1,
     7.1
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 1190,
+   "median": 1146,
    "notes": 100,
    "phase": "send_note_bytes",
    "samples": [
+    1190,
+    1190,
     1146,
-    1190,
     1146,
-    1190,
-    1190,
-    1190,
-    1190
+    1146,
+    1146,
+    1146
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 20000,
-   "median": 130.242458,
+   "median": 117.396917,
    "notes": 100,
    "phase": "send_wall",
    "samples": [
-    165.1,
-    130.2,
-    129.3,
-    126.9,
-    128.3,
-    135.1,
-    131.1
+    153.6,
+    117.4,
+    116.4,
+    116.6,
+    116.7,
+    120.2,
+    118.5
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 21.013000000010607,
+   "median": 20.622000000003027,
    "notes": 100,
    "phase": "idle_main_cpu",
    "samples": [
-    21.3,
     21.7,
-    21.4,
-    21,
+    20.4,
+    20.5,
+    20.6,
     20,
-    20,
+    20.8,
     20.8
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 15.408708,
+   "median": 14.839208,
    "notes": 100,
    "phase": "idle_main_stall",
    "samples": [
+    14.8,
+    13.8,
+    14.2,
+    14.5,
     15.6,
     15.2,
-    15.8,
-    15.4,
-    14.7,
-    14.2,
     15.6
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 195.552792,
+   "median": 197.155833,
    "notes": 100,
    "phase": "idle_wall",
    "samples": [
-    196.9,
-    205.8,
-    202,
-    195.6,
-    194.5,
-    193.2,
-    194.6
+    200.7,
+    195.7,
+    197.2,
+    197.7,
+    196.4,
+    197.1,
+    198
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 94.56999999999027,
+   "median": 94.8060000000055,
    "notes": 100,
    "phase": "receive_main_cpu",
    "samples": [
-    98.8,
-    93.3,
-    95.2,
-    94.6,
+    99.8,
     92.7,
-    93.4,
-    95.6
+    92,
+    96.1,
+    96.6,
+    94.8,
+    93.4
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 41.245125,
+   "median": 41.078666,
    "notes": 100,
    "phase": "receive_main_stall",
    "samples": [
-    41.6,
-    41.2,
-    41.2,
-    41.7,
     41.1,
-    41.1,
-    41.6
+    41,
+    41,
+    42.8,
+    43.1,
+    41,
+    41.1
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 635.965833,
+   "median": 650.538583,
    "notes": 100,
    "phase": "receive_wall",
    "samples": [
-    825.6,
-    630.4,
-    649.8,
-    636,
-    631.2,
-    634.6,
-    641
+    816.7,
+    642.4,
+    638.6,
+    650.5,
+    650.7,
+    653.1,
+    642.1
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 51.803000000006705,
+   "median": 49.97400000000596,
    "notes": 100,
    "phase": "send_main_cpu",
    "samples": [
-    55.6,
-    51.2,
-    52.6,
-    52.7,
-    50.7,
-    50.1,
-    51.8
+    54.6,
+    50,
+    50.3,
+    50.9,
+    49.7,
+    49.9,
+    49.7
    ]
   },
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 42.142959,
+   "median": 41.223917,
    "notes": 100,
    "phase": "send_main_stall",
    "samples": [
-    43,
-    42.3,
-    43,
-    42.1,
-    41.4,
+    42.8,
     41.2,
-    41.8
+    41.2,
+    41.6,
+    41.2,
+    42.2,
+    41.2
    ]
   },
   {
@@ -467,17 +467,17 @@
   {
    "benchmark": "cloudkit_warm_sync",
    "keystrokes": 100000,
-   "median": 570.616125,
+   "median": 573.514083,
    "notes": 100,
    "phase": "send_wall",
    "samples": [
-    745.7,
-    563.8,
+    752.7,
+    570.4,
+    573.5,
     576.2,
-    583.7,
-    570.6,
-    569.4,
-    566.1
+    570.5,
+    578.8,
+    571.5
    ]
   }
  ],

@@ -76,6 +76,8 @@ and the evidence collected along the way.
   limitations of the beta.
 - [Notebook upgrades](notebook-upgrade-safety.md): update requirements,
   atomic CloudKit publication, and release order.
+- [Change records](sync-change-records.md): sending only a long note's new
+  changes, and the two-release rollout of format 3.
 - [Sync progress](notebook-sync-progress.md): batching, status, and
   diagnostics.
 - [Permanent deletion](notebook-permanent-deletion.md): confirmed cleanup.

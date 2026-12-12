@@ -10,6 +10,9 @@ Concurrent branches remain until a confirmed merged snapshot covers them.
 Discovery groups records by notebook, document, kind, and protocol version.
 Every victim's full change-hash set must be a subset of its survivor's full
 history. Matching text, timestamps, and current heads are insufficient.
+A [change record](sync-change-records.md) holds only the changes between
+its base and its heads, so a full copy whose history holds both covers it;
+a change record never covers anything.
 
 Coverage strictly increases the pair `(history count, immutable record ID)`.
 Equal histories use the record ID as a deterministic tie-breaker. Independent

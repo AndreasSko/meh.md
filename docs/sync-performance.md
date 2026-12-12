@@ -466,9 +466,9 @@ history. A note written with pauses of 5 to 10 seconds is now uploaded
 at each pause, where before it waited for a longer pause or the
 60-second limit. Snapshot cleanup still removes copies
 another one covers once a note has ten, so what stays in iCloud is
-bounded as before; cleanup just runs more often. Sending only the new
-changes instead of full copies would remove this cost, but it changes
-the record format and is left for later.
+bounded as before; cleanup just runs more often.
+[Change records](sync-change-records.md) send only the new changes of
+long notes instead.
 
 ## Scope and next layers
 
