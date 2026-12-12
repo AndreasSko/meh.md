@@ -181,3 +181,70 @@ private func cleanupHashID(_ id: String) -> Bool {
         (48...57).contains($0) || (97...102).contains($0)
     }
 }
+
+extension CloudKitTransportState {
+    /// Local copies of records iCloud has deleted, each covered by a full copy
+    /// this device keeps. Dropping them keeps every note's full history in the
+    /// inbox, so a replay from the start still rebuilds it. Records iCloud
+    /// still has stay, because cloud cleanup finds its work in the inbox.
+    func compactableRecordIDs(
+        history: (SyncRecord) throws -> Set<String> = cleanupHistory
+    ) throws -> Set<String> {
+        guard protocolVersion == 2, !hasUnexpectedDeletion else { return [] }
+        let candidates = inbox.filter(compactionEligible)
+        guard !candidates.isEmpty else { return [] }
+        let identities = Set(candidates.map(CleanupIdentity.init))
+        let groups = Dictionary(
+            grouping: inbox.filter {
+                $0.protocolVersion == 2 && identities.contains(CleanupIdentity($0))
+            },
+            by: CleanupIdentity.init
+        )
+        var result: Set<String> = []
+        for records in groups.values where records.count > 1 {
+            try Task.checkCancellation()
+            var histories: [String: Set<String>] = [:]
+            for record in records {
+                try Task.checkCancellation()
+                histories[record.id] = try history(record)
+            }
+            // As in cloud cleanup, a record is covered only by one ranked
+            // strictly above it, so a record kept as cover is never dropped
+            // later in the same pass.
+            let ranked = records.sorted {
+                let lhs = histories[$0.id]!.count
+                let rhs = histories[$1.id]!.count
+                return lhs == rhs ? $0.id > $1.id : lhs > rhs
+            }
+            for record in ranked where compactionEligible(record) {
+                try Task.checkCancellation()
+                let covered = try ranked.contains {
+                    try Task.checkCancellation()
+                    return !result.contains($0.id)
+                        && cleanupCovers(
+                            victim: record, history: histories[record.id]!,
+                            survivor: $0, survivorHistory: histories[$0.id]!)
+                }
+                if covered { result.insert(record.id) }
+            }
+        }
+        return result
+    }
+
+    /// Cheap: whether a compaction pass may find anything, without reading
+    /// any history.
+    var hasCompactionCandidates: Bool {
+        protocolVersion == 2 && !hasUnexpectedDeletion
+            && inbox.contains(where: compactionEligible)
+    }
+
+    private func compactionEligible(_ record: SyncRecord) -> Bool {
+        record.protocolVersion == 2 && cleanupHashID(record.id)
+            && remoteDeletedSnapshotIDs.contains(record.id)
+            && !unresolvedRemoteDeletionRecordIDs.contains(record.id)
+            && record.id != canonicalSnapshotID
+            && outbox[record.id] == nil
+            && pendingSnapshotCleanup[record.id] == nil
+            && !pendingSnapshotCleanup.values.contains { $0.survivorID == record.id }
+    }
+}
