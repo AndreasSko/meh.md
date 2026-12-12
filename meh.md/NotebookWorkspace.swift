@@ -130,6 +130,19 @@ final class NotebookWorkspace {
     private(set) var sync: NotebookSyncCoordinator?
     /// Moves the bytes of files; nil until a storage that can is ready.
     private(set) var attachmentSync: NotebookAttachmentSync?
+    /// When files other devices added come down. Kept per device.
+    private(set) var fileDownloads: NotebookFileDownloads = savedFileDownloads
+    @ObservationIgnored private(set) lazy var network: NotebookNetworkMonitor = {
+        let monitor = NotebookNetworkMonitor()
+        monitor.onChange = { [weak self] in self?.networkChanged() }
+        return monitor
+    }()
+    /// The files each scene's open note embeds, by scene.
+    @ObservationIgnored private var shownFiles: [UUID: Set<UUID>] = [:]
+    /// The catalog Always last queued every file for; nil queues again.
+    @ObservationIgnored private var alwaysQueuedHeads: Set<String>?
+    /// Set while storage changes, so no coordinator starts for the old one.
+    @ObservationIgnored private var isRetiringTransports = false
     /// Why file sync couldn't start, such as the storage refusing access.
     private(set) var attachmentSyncError: String?
     @ObservationIgnored private var attachmentSyncGeneration: UUID?
@@ -1267,6 +1280,9 @@ final class NotebookWorkspace {
         connectivityMonitor?.cancel()
         connectivityMonitor = nil
         transportGeneration = UUID()
+        attachmentSync?.stop()
+        attachmentSync = nil
+        attachmentSyncPreparation = nil
         if let transport = notebookTransport as? any HaltableSyncTransport {
             Task { await transport.retire() }
         }
@@ -1337,6 +1353,7 @@ final class NotebookWorkspace {
     }
 
     func sceneDidClose(id: UUID) {
+        shownFiles[id] = nil
         let wasKnown = sceneActivityPhases.removeValue(forKey: id) != nil
         activeSceneIDs.remove(id)
         if usesSync, wasKnown {
@@ -2309,6 +2326,13 @@ final class NotebookWorkspace {
 
     private func retireTransports() async {
         transportGeneration = UUID()
+        // Before any suspension: a queued download mustn't reach the old
+        // storage, and none may start against it meanwhile.
+        isRetiringTransports = true
+        defer { isRetiringTransports = false }
+        attachmentSync?.stop()
+        attachmentSync = nil
+        attachmentSyncPreparation = nil
         cloudActivityTask?.cancel()
         cloudActivityTask = nil
         storagePollTask?.cancel()
@@ -2323,9 +2347,6 @@ final class NotebookWorkspace {
         }
         notebookTransport = nil
         sync = nil
-        attachmentSync?.stop()
-        attachmentSync = nil
-        attachmentSyncPreparation = nil
         attachmentSyncError = nil
         syncHalt = nil
         syncFailure = nil
@@ -2383,7 +2404,8 @@ final class NotebookWorkspace {
             attachmentSyncPreparation = nil
         }
         if let attachmentSync { return attachmentSync }
-        guard !isResetPending, !isSyncUpdateRequired, syncHalt == nil, let replica,
+        guard !isResetPending, !isRetiringTransports, !isSyncUpdateRequired,
+              syncHalt == nil, let replica,
               let transport = notebookTransport as? any NotebookAttachmentSyncTransport,
               try sync?.hasDurableBinding() == true
         else { return nil }
@@ -2402,11 +2424,14 @@ final class NotebookWorkspace {
             if attachmentSyncPreparation == preparation { attachmentSyncPreparation = nil }
             throw error
         }
-        guard generation == transportGeneration, syncHalt == nil else {
+        guard generation == transportGeneration, syncHalt == nil,
+              !isResetPending, !isRetiringTransports else {
             coordinator.stop()
             return nil
         }
         if attachmentSync == nil {
+            // Always looks at every file again on the next exchange.
+            coordinator.onQueueStoppedEarly = { [weak self] in self?.alwaysQueuedHeads = nil }
             attachmentSync = coordinator
             attachmentSyncGeneration = generation
         }
@@ -2428,9 +2453,120 @@ final class NotebookWorkspace {
                 return
             }
             guard let files else { return }
+            queueFilesAhead(files)
             // Bytes go only once every device can learn of the deletion.
             await files.synchronize(deletes: sync?.isCatalogAcknowledged() == true)
         }
+    }
+
+    private static let fileDownloadsKey = "meh.md.fileDownloads"
+
+    private static var savedFileDownloads: NotebookFileDownloads {
+        UserDefaults.standard.string(forKey: fileDownloadsKey)
+            .flatMap(NotebookFileDownloads.init(rawValue:)) ?? .withNote
+    }
+
+    func setFileDownloads(_ value: NotebookFileDownloads) {
+        fileDownloads = value
+        UserDefaults.standard.set(value.rawValue, forKey: Self.fileDownloadsKey)
+        attachmentSync?.cancelQueuedDownloads(current: value == .whenOpened)
+        alwaysQueuedHeads = nil
+        downloadFilesAhead()
+    }
+
+    /// Whether files that weren't opened download now. Low Data Mode holds
+    /// them back, and so does not knowing the network yet; a tap still
+    /// downloads.
+    var downloadsFilesAhead: Bool {
+        fileDownloads != .whenOpened && network.isKnown && !network.isConstrained
+    }
+
+    /// The files a scene's open note embeds. They come down with the note
+    /// unless the setting or Low Data Mode says to wait. With `adding`,
+    /// they join those already shown, as when an embed is typed.
+    func showFiles(_ ids: Set<UUID>, inScene sceneID: UUID, adding: Bool = false) {
+        let previous = shownFiles[sceneID] ?? []
+        let current = adding ? previous.union(ids) : ids
+        guard current != previous else { return }
+        shownFiles[sceneID] = current.isEmpty ? nil : current
+        let added = current.subtracting(previous)
+        guard !added.isEmpty, downloadsFilesAhead else { return }
+        Task { @MainActor in
+            guard let files = try? await currentAttachmentSync(),
+                  downloadsFilesAhead, let replica else { return }
+            let descriptors = replica.attachmentDescriptors.filter { added.contains($0.id) }
+            files.queueDownloads(descriptors, first: true)
+        }
+    }
+
+    /// A tap on a large file that isn't here, in Low Data Mode.
+    func asksBeforeDownloading(_ id: UUID) -> Bool {
+        guard network.isConstrained, let replica, !replica.isAttachmentStored(id),
+              let descriptor = replica.attachmentDescriptor(for: id) else { return false }
+        var threshold: Int64 = 10_000_000
+        #if DEBUG
+        // Fixtures hold small files only.
+        if let bytes = ProcessInfo.processInfo.environment["MEH_DOWNLOAD_ASK_BYTES"]
+            .flatMap(Int64.init) { threshold = bytes }
+        #endif
+        return descriptor.content.byteCount >= threshold
+    }
+
+    private func networkChanged() {
+        alwaysQueuedHeads = nil
+        if network.isConstrained {
+            attachmentSync?.cancelQueuedDownloads(current: true)
+        } else {
+            downloadFilesAhead()
+        }
+    }
+
+    private func downloadFilesAhead() {
+        guard downloadsFilesAhead, replica != nil else { return }
+        Task { @MainActor in
+            guard let files = try? await currentAttachmentSync() else { return }
+            queueFilesAhead(files)
+        }
+    }
+
+    /// Shown files first, then, for Always, every other file. Always looks
+    /// at every file only when the catalog changed since it last did, or a
+    /// failure that may pass cut the last attempt short.
+    private func queueFilesAhead(_ files: NotebookAttachmentSync) {
+        guard downloadsFilesAhead, let replica else { return }
+        let shown = shownFiles.values.reduce(into: Set<UUID>()) { $0.formUnion($1) }
+        let heads = replica.searchRevision.catalogHeads
+        let queuesAll = fileDownloads == .always && alwaysQueuedHeads != heads
+        guard !shown.isEmpty || queuesAll else { return }
+        let descriptors = replica.attachmentDescriptors
+        files.queueDownloads(descriptors.filter { shown.contains($0.id) }, first: true)
+        if queuesAll {
+            files.queueDownloads(descriptors)
+            alwaysQueuedHeads = heads
+        }
+    }
+
+    /// How many of the notebook's files are on this device, for Always.
+    /// Reading every file's size happens away from the main thread.
+    func fileDownloadProgress() async -> NotebookFileDownloadProgress? {
+        guard let replica else { return nil }
+        return await Self.progress(of: replica.attachmentDescriptors, in: replica.attachments)
+    }
+
+    @concurrent nonisolated private static func progress(
+        of descriptors: [NotebookAttachmentDescriptor], in store: NotebookAttachmentStore
+    ) async -> NotebookFileDownloadProgress {
+        var progress = NotebookFileDownloadProgress()
+        for descriptor in descriptors {
+            progress.count += 1
+            progress.byteCount += descriptor.content.byteCount
+            if store.contains(descriptor) {
+                progress.storedCount += 1
+            } else {
+                progress.missingByteCount += descriptor.content.byteCount
+            }
+        }
+        return progress
     }
 
     /// Makes a file available on this device, downloading it if needed.

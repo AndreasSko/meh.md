@@ -2,6 +2,7 @@ import Foundation
 import ImageIO
 import NoteCore
 import ObjectiveC
+import SwiftUI
 
 #if os(macOS)
 import AppKit
@@ -219,6 +220,61 @@ extension MarkdownTextView {
         markdownEmbedOverlayController.update()
     }
 
+    /// Shows a small popover pointing at a link: at its card when it has
+    /// one, else at its text. `content` gets the action that closes it.
+    func presentMarkdownPopover(
+        for occurrence: NotebookLinkOccurrence,
+        content: (@escaping () -> Void) -> AnyView
+    ) -> Bool {
+        guard let rect = markdownAnchorRect(for: occurrence) else { return false }
+        #if os(macOS)
+        let popover = NSPopover()
+        popover.behavior = .transient
+        let host = NSHostingController(rootView: content { [weak popover] in
+            popover?.performClose(nil)
+        })
+        host.sizingOptions = .preferredContentSize
+        popover.contentViewController = host
+        popover.show(relativeTo: rect, of: self, preferredEdge: .maxY)
+        #else
+        var presenter = window?.rootViewController
+        while let next = presenter?.presentedViewController { presenter = next }
+        guard let presenter else { return false }
+        weak var shown: UIViewController?
+        let host = UIHostingController(rootView: content { shown?.dismiss(animated: true) })
+        shown = host
+        host.sizingOptions = .preferredContentSize
+        host.modalPresentationStyle = .popover
+        if let popover = host.popoverPresentationController {
+            popover.sourceView = self
+            popover.sourceRect = rect
+            popover.permittedArrowDirections = [.up, .down]
+            popover.delegate = MarkdownPopoverAdaptation.shared
+        }
+        presenter.present(host, animated: true)
+        #endif
+        return true
+    }
+
+    private func markdownAnchorRect(for occurrence: NotebookLinkOccurrence) -> CGRect? {
+        if let card = markdownEmbedOverlayController.views.first(where: {
+            $0.shows(occurrence)
+        }) { return card.frame }
+        let range = occurrence.range
+        #if os(macOS)
+        guard let window else { return nil }
+        let screen = firstRect(forCharacterRange: range, actualRange: nil)
+        guard !screen.isEmpty else { return nil }
+        return convert(window.convertFromScreen(screen), from: nil)
+        #else
+        guard let start = position(from: beginningOfDocument, offset: range.location),
+              let end = position(from: start, offset: range.length),
+              let textRange = textRange(from: start, to: end) else { return nil }
+        let rect = firstRect(for: textRange)
+        return rect.isNull || rect.isEmpty ? nil : rect
+        #endif
+    }
+
     /// Whether a point falls on an image or file card, which handle their
     /// own taps.
     func markdownEmbedOverlay(at point: CGPoint) -> Bool {
@@ -340,6 +396,10 @@ extension MarkdownTextView {
 @MainActor
 final class MarkdownEmbedView: PlatformView {
     private var block: MarkdownEmbedBlock?
+
+    func shows(_ occurrence: NotebookLinkOccurrence) -> Bool {
+        block?.occurrence == occurrence || block?.link == occurrence
+    }
     private var action: ((NotebookLinkOccurrence, MarkdownEmbedAction) -> Void)?
     private let imageLayer = CALayer()
     private let symbol = PlatformImageView()
@@ -546,6 +606,17 @@ final class MarkdownEmbedView: PlatformView {
 }
 
 #if os(iOS)
+/// Keeps a popover a popover on iPhone, where it would become a sheet.
+private final class MarkdownPopoverAdaptation: NSObject,
+    UIPopoverPresentationControllerDelegate {
+    static let shared = MarkdownPopoverAdaptation()
+
+    func adaptivePresentationStyle(for controller: UIPresentationController,
+                                   traitCollection: UITraitCollection) -> UIModalPresentationStyle {
+        .none
+    }
+}
+
 extension MarkdownEmbedView: UIContextMenuInteractionDelegate {
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint)

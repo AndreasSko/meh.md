@@ -337,8 +337,9 @@ private struct NotebookSearchNavigation: ViewModifier {
         // A file that arrives, moves or is renamed changes what its embeds show.
         .onChange(of: scene.replica.catalogSnapshot?.heads) { _, _ in
             scene.editorNavigation.refreshEmbeds()
+            scene.updateShownFiles()
         }
-        .onChange(of: scene.workspace?.attachmentSync?.downloadingIDs) { _, _ in
+        .onChange(of: scene.embedDownloadState) { _, _ in
             scene.embedFilesChanged()
         }
         .focusedSceneValue(\.notebookSearch, scene.search)
@@ -526,6 +527,7 @@ private struct NotebookScenePresentation: ViewModifier {
         } message: {
             Text(scene.errorMessage ?? "")
         }
+        .modifier(NotebookDownloadConfirmationAlert(scene: scene))
         .sheet(
             isPresented: Binding(
                 get: { !scene.movingIDs.isEmpty }, set: { if !$0 { scene.movingIDs = [] } }
