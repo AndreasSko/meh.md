@@ -171,6 +171,8 @@ extension NotebookSceneState {
                 ? NotebookLinkLabelCompletion.detect(in: text, selection: range) : nil
             linkLabelCompletion = label.flatMap { labelLinkTarget(for: $0) } == nil ? nil : label
             navigation?.hasLinkCompletion = completion != nil || variable != nil
+            navigation?.linkCompletionSource = completion != nil || variable != nil
+                ? (text, range) : nil
             // Only an active completion needs a source snapshot. Publishing
             // the whole note here otherwise redraws this scene on every key.
             if completion != nil || variable != nil || linkLabelCompletion != nil {

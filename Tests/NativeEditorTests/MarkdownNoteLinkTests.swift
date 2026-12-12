@@ -112,6 +112,7 @@ final class MarkdownNoteLinkTests: XCTestCase {
         view.markdownLinkNavigation = navigation
         navigation.hasLinkCompletion = true
         view.setSelectedRange(NSRange(location: 10, length: 0))
+        navigation.linkCompletionSource = (view.string, view.selectedRange())
         let caret = view.selectedRange()
         var selection = 0
         navigation.completionCommand = { command in
@@ -145,8 +146,51 @@ final class MarkdownNoteLinkTests: XCTestCase {
         view.keyDown(with: try keyEvent(125, in: fixture.window))
         view.keyDown(with: try keyEvent(36, in: fixture.window, characters: "\r"))
         XCTAssertEqual(view.string, "Connect [[Gamma]]")
+        navigation.linkCompletionSource = (view.string, view.selectedRange())
         view.keyDown(with: try keyEvent(53, in: fixture.window, characters: "\u{1B}"))
         XCTAssertFalse(navigation.hasLinkCompletion)
+    }
+
+    /// Keys typed in one burst reach the editor before the completion list
+    /// hears about the text before them. Return after a finished link must
+    /// still start a new line, not accept the list from `[[` earlier.
+    func testReturnAfterOutdatedCompletionStartsNewLine() throws {
+        let fixture = makeTextView(source: "See [[Plan#Next")
+        let view = fixture.view
+        defer { fixture.window.orderOut(nil) }
+        let navigation = MarkdownEditorNavigation()
+        view.markdownLinkNavigation = navigation
+        navigation.hasLinkCompletion = true
+        var completionCommands: [String] = []
+        navigation.completionCommand = { completionCommands.append($0); return true }
+        view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+        navigation.linkCompletionSource = (view.string, view.selectedRange())
+        view.insertText("|plan]].", replacementRange: view.selectedRange())
+
+        view.keyDown(with: try keyEvent(36, in: fixture.window, characters: "\r"))
+        XCTAssertEqual(view.string, "See [[Plan#Next|plan]].\n")
+        view.keyDown(with: try keyEvent(125, in: fixture.window)) // Down
+        XCTAssertEqual(completionCommands, [])
+    }
+
+    /// A click elsewhere reaches the list a turn later too. Return right
+    /// after it must break the line there, not finish `[[Pla`.
+    func testReturnAfterCaretMoveIgnoresOutdatedCompletion() throws {
+        let fixture = makeTextView(source: "See [[Pla\nNext")
+        let view = fixture.view
+        defer { fixture.window.orderOut(nil) }
+        let navigation = MarkdownEditorNavigation()
+        view.markdownLinkNavigation = navigation
+        navigation.hasLinkCompletion = true
+        var completionCommands: [String] = []
+        navigation.completionCommand = { completionCommands.append($0); return true }
+        view.setSelectedRange(NSRange(location: 9, length: 0))
+        navigation.linkCompletionSource = (view.string, view.selectedRange())
+        view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+
+        view.keyDown(with: try keyEvent(36, in: fixture.window, characters: "\r"))
+        XCTAssertEqual(view.string, "See [[Pla\nNext\n")
+        XCTAssertEqual(completionCommands, [])
     }
 
     func testModifiedArrowsRemainAvailableForTextSelection() throws {
@@ -158,6 +202,7 @@ final class MarkdownNoteLinkTests: XCTestCase {
         var completionCommands = 0
         navigation.completionCommand = { _ in completionCommands += 1; return true }
         fixture.view.setSelectedRange(NSRange(location: 10, length: 0))
+        navigation.linkCompletionSource = (fixture.view.string, fixture.view.selectedRange())
         fixture.view.keyDown(with: try keyEvent(
             123, in: fixture.window, modifiers: .shift
         ))

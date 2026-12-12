@@ -86,6 +86,8 @@ final class MarkdownEditorNavigation {
     var revertIncluded: ((MarkdownIncludedInsertion) -> Bool)?
     fileprivate var linkInsertionViews: [MarkdownLinkInsertionView] = []
     var hasLinkCompletion = false
+    /// The text and selection `hasLinkCompletion` was worked out for.
+    var linkCompletionSource: (text: String, selection: NSRange)?
     let caretAnchor = MarkdownCaretAnchor()
     var completionCommand: ((String) -> Bool)?
     var revealSearchMatch: ((NSRange) -> Void)?
@@ -120,6 +122,15 @@ final class MarkdownEditorNavigation {
     private var isAttached = false
     fileprivate(set) var isValid = true
     private var pendingAttachmentAction: (@MainActor @Sendable () -> Void)?
+
+    /// Whether Return and the arrows go to the completion list. Typing
+    /// and caret moves reach the list a run loop turn later, so keys that
+    /// arrive in one burst can find it still set up for an older state;
+    /// they then act as plain keys rather than accept a stale suggestion.
+    func hasLinkCompletion(for text: String, selection: NSRange) -> Bool {
+        guard hasLinkCompletion, let source = linkCompletionSource else { return false }
+        return source.selection == selection && source.text.literallyEquals(text)
+    }
 
     func whenAttached(_ action: @escaping @MainActor @Sendable () -> Void) {
         guard isValid else { return }
@@ -1061,26 +1072,33 @@ final class MarkdownTextView: NSTextView {
         return nil
     }
 
+    /// Whether the completion list was worked out for what the editor
+    /// holds now. The cached snapshot is the one the list got, so while
+    /// nothing changed the comparison doesn't read the whole note.
+    private var hasCurrentLinkCompletion: Bool {
+        guard let navigation = markdownLinkNavigation, navigation.hasLinkCompletion,
+              !hasMarkedText(), let textStorage else { return false }
+        let text = MarkdownPresentation.syntaxCache(for: self).textSnapshot(in: textStorage)
+        return navigation.hasLinkCompletion(for: text, selection: selectedRange())
+    }
+
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        if markdownLinkNavigation?.hasLinkCompletion == true,
-           flags.isEmpty, !hasMarkedText() {
-            let command: String?
-            switch event.keyCode {
-            case 124, 125: command = "next"
-            case 123, 126: command = "previous"
-            case 36: command = "accept"
-            case 53: command = "dismiss"
-            default: command = nil
-            }
-            if let command, markdownLinkNavigation?.completionCommand?(command) == true { return }
+        let command: String?
+        switch event.keyCode {
+        case 124, 125: command = "next"
+        case 123, 126: command = "previous"
+        case 36: command = "accept"
+        case 53: command = "dismiss"
+        default: command = nil
         }
+        if let command, flags.isEmpty, hasCurrentLinkCompletion,
+           markdownLinkNavigation?.completionCommand?(command) == true { return }
         super.keyDown(with: event)
     }
 
     override func insertNewline(_ sender: Any?) {
-        if markdownLinkNavigation?.hasLinkCompletion == true,
-           !hasMarkedText(),
+        if hasCurrentLinkCompletion,
            markdownLinkNavigation?.completionCommand?("accept") == true { return }
         if !performMarkdownCommand(.continueLine) { super.insertNewline(sender) }
     }
@@ -3102,9 +3120,18 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         toggleMarkdownTask(at: checkbox.range.location)
     }
 
+    /// Whether the completion list was worked out for what the editor
+    /// holds now. The cached snapshot is the one the list got, so while
+    /// nothing changed the comparison doesn't read the whole note.
+    private var hasCurrentLinkCompletion: Bool {
+        guard let navigation = markdownLinkNavigation, navigation.hasLinkCompletion,
+              markedTextRange == nil else { return false }
+        let text = MarkdownPresentation.syntaxCache(for: self).textSnapshot(in: textStorage)
+        return navigation.hasLinkCompletion(for: text, selection: selectedRange)
+    }
+
     private var linkCompletionKeyCommands: [UIKeyCommand] {
-        guard markdownLinkNavigation?.hasLinkCompletion == true,
-              markedTextRange == nil else { return [] }
+        guard hasCurrentLinkCompletion else { return [] }
         let keys = [UIKeyCommand.inputDownArrow, UIKeyCommand.inputUpArrow,
                     UIKeyCommand.inputRightArrow, UIKeyCommand.inputLeftArrow,
                     "\r", UIKeyCommand.inputEscape]
@@ -3125,9 +3152,11 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         case UIKeyCommand.inputEscape: command = "dismiss"
         default: command = "accept"
         }
-        guard markdownLinkNavigation?.completionCommand?(command) != true else { return }
+        // UIKit can reuse commands it collected before the text changed.
+        let current = hasCurrentLinkCompletion
+        if current, markdownLinkNavigation?.completionCommand?(command) == true { return }
         switch sender.input {
-        case "\r": super.insertText("\n")
+        case "\r": if current { super.insertText("\n") } else { insertText("\n") }
         // A `](` list hides when nothing matches; the arrows still move the caret.
         case UIKeyCommand.inputDownArrow: moveCaret(.down)
         case UIKeyCommand.inputUpArrow: moveCaret(.up)
@@ -3149,8 +3178,7 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     }
 
     override func insertText(_ text: String) {
-        if text == "\n", markdownLinkNavigation?.hasLinkCompletion == true,
-           markedTextRange == nil,
+        if text == "\n", hasCurrentLinkCompletion,
            markdownLinkNavigation?.completionCommand?("accept") == true { return }
         if !markdownState.isApplyingCommand, !markdownState.isPasting,
            !markdownCellController.forwarding {
