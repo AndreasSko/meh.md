@@ -80,6 +80,10 @@ final class MarkdownEditorNavigation {
     var reportError: ((Error) -> Void)?
     var selectionChanged: ((String, NSRange, Bool) -> Void)?
     var insertLink: ((MarkdownEditingChange, String) -> Bool)?
+    /// Writes references to files just added, at the range in the given
+    /// text, or after the selection if the text moved on.
+    var insertIncluded: (([String], NSRange, String) -> MarkdownIncludedInsertion?)?
+    var revertIncluded: ((MarkdownIncludedInsertion) -> Bool)?
     fileprivate var linkInsertionViews: [MarkdownLinkInsertionView] = []
     var hasLinkCompletion = false
     let caretAnchor = MarkdownCaretAnchor()
@@ -174,6 +178,12 @@ extension MarkdownEditorNavigation {
         linkInsertionViews.append(MarkdownLinkInsertionView(view: view, revision: revision))
         insertLink = { [weak self] change, expected in
             self?.editableInsertionView()?.insertNoteLink(change, expected: expected) == true
+        }
+        insertIncluded = { [weak self] parts, range, expected in
+            self?.editableInsertionView()?.insertIncluded(parts, at: range, expected: expected)
+        }
+        revertIncluded = { [weak self] insertion in
+            self?.editableInsertionView()?.revertIncluded(insertion) == true
         }
     }
 

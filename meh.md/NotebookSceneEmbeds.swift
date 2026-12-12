@@ -2,6 +2,13 @@ import Foundation
 import NoteCore
 import UniformTypeIdentifiers
 
+/// A file copied next to a note, and what the note writes for it.
+struct NotebookIncludedFile {
+    let id: UUID
+    let name: String
+    let markdown: String
+}
+
 /// What the catalog says about files, for the embeds of the open note.
 /// Built once per catalog change; typing asks for it on every keystroke.
 struct NotebookEmbedCatalog {
@@ -23,7 +30,8 @@ extension NotebookSceneState {
             guard let self, let sourceID = selectedID,
                   let notebookID = replica.catalogSnapshot?.notebookID else { return nil }
             return { [weak self] urls in
-                await self?.includeFiles(urls, from: sourceID, notebookID: notebookID) ?? []
+                await self?.includeFiles(urls, from: sourceID, notebookID: notebookID)
+                    .map(\.markdown) ?? []
             }
         }
         navigation.includeDraggedFiles = { [weak self] in
@@ -84,19 +92,22 @@ extension NotebookSceneState {
     /// Files from another app: copied next to the open note under a name
     /// nothing there uses yet, then referenced. One drop or paste at a
     /// time, since an import holds the notebook.
-    func includeFiles(_ urls: [URL], from sourceID: UUID, notebookID: UUID) async -> [String] {
+    func includeFiles(
+        _ urls: [URL], from sourceID: UUID, notebookID: UUID, label: String = ""
+    ) async -> [NotebookIncludedFile] {
         let previous = fileInclusion
-        let task = Task { @MainActor [weak self] () -> [String] in
+        let task = Task { @MainActor [weak self] () -> [NotebookIncludedFile] in
             await previous?.value
-            return await self?.importIncluded(urls, from: sourceID, notebookID: notebookID) ?? []
+            return await self?.importIncluded(urls, from: sourceID, notebookID: notebookID,
+                                              label: label) ?? []
         }
         fileInclusion = Task { _ = await task.value }
         return await task.value
     }
 
     private func importIncluded(
-        _ urls: [URL], from sourceID: UUID, notebookID: UUID
-    ) async -> [String] {
+        _ urls: [URL], from sourceID: UUID, notebookID: UUID, label: String
+    ) async -> [NotebookIncludedFile] {
         guard replica.catalogSnapshot?.notebookID == notebookID,
               let note = replica.placements.first(where: {
                   $0.item.id == sourceID && !$0.isInTrash
@@ -123,6 +134,12 @@ extension NotebookSceneState {
             let scanned = try await NotebookImportScanner(attachments: replica.attachments)
                 .scan(urls: named)
             plan = scanned
+            if !scanned.skippedPaths.isEmpty {
+                errorMessage = scanned.entries.isEmpty
+                    ? String(localized: "Nothing could be added. Hidden items, links and packages are skipped.")
+                    : String(localized: "\(scanned.skippedPaths.count) items were skipped: hidden items, links and packages aren’t added.")
+            }
+            guard !scanned.entries.isEmpty else { return [] }
             // Unlike Import, this leaves the editor alone: the note isn't
             // part of the import, and the keyboard stays up.
             guard !busy else { throw NotebookReplicaError.busy }
@@ -137,8 +154,11 @@ extension NotebookSceneState {
                 return []
             }
             return names.compactMap { name in
-                scanned.entries.first { $0.parentID == nil && $0.name == name }
-                    .flatMap { includeMarkdown(for: $0.id, from: sourceID) }
+                guard let entry = scanned.entries.first(where: {
+                    $0.parentID == nil && $0.name == name
+                }), let markdown = includeMarkdown(for: entry.id, label: label, from: sourceID)
+                else { return nil }
+                return NotebookIncludedFile(id: entry.id, name: name, markdown: markdown)
             }
         } catch {
             if let plan { replica.discardUnsavedImport(plan) }

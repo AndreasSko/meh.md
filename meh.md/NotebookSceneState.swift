@@ -51,6 +51,9 @@ final class NotebookSceneState {
     /// The links a move or rename in this window just updated, shown for a
     /// few seconds.
     var linkUpdateNotice: NotebookLinkUpdateNotice?
+    /// Files Include File just added next to the open note, which Undo
+    /// takes out again for a few seconds.
+    var fileAddedNotice: NotebookFileAddedNotice?
     /// The link upkeep this window's moves and renames started, with each
     /// move's undo, if it was one.
     @ObservationIgnored var awaitedLinkUpdates: [(request: UUID, receipt: NotebookBrowserUndo?)] = []
@@ -332,6 +335,7 @@ final class NotebookSceneState {
     func selectedNoteChanged(to id: UUID?) {
         if id == nil { workspace?.showFiles([], inScene: sceneID) }
         if id != nil { trashedOpenNote = nil }
+        if id != fileAddedNotice?.noteID { fileAddedNotice = nil }
         historyLoadTask?.cancel()
         dismissEditorCompletion()
         updateSnippetMenu()
