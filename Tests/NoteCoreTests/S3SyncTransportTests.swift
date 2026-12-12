@@ -151,9 +151,14 @@ final class S3SyncTransportTests: XCTestCase {
             notebookID: try XCTUnwrap(left.catalogSnapshot?.notebookID)
         )
         XCTAssertEqual(status?.hasPendingCleanup, true)
+        let records = "meh/meh-notebook/records/"
+        let catalogKeys = server.keys(bucket: "notes", prefix: records).count
+            - server.keys(bucket: "notes", prefix: prefix).count
         let report = try await a.cleanupSnapshots()
-        XCTAssertEqual(report.deletedSnapshotCount, 3 + 0, "older note snapshots")
         XCTAssertEqual(server.keys(bucket: "notes", prefix: prefix).count, 1)
+        XCTAssertEqual(server.keys(bucket: "notes", prefix: records).count, 2)
+        XCTAssertEqual(report.deletedSnapshotCount, 3 + catalogKeys - 1,
+                       "older note and catalog snapshots")
 
         await b.synchronize()
         XCTAssertEqual(b.status.isExchanged, true)

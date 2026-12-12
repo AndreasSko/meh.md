@@ -7,8 +7,8 @@ with 100,000 keystrokes of history is about 230 KB, and five seconds of
 typing added to it is about 4 KB.
 
 Change records send just those changes. Another device applies them to the
-version it already has. The first version of the app that reads them
-doesn't send them yet; see [rollout](#rollout).
+version it already has. Sending them raises the notebook's format, so
+older apps ask for an update; see [rollout](#format-and-rollout).
 
 ## Sizes
 
@@ -128,11 +128,10 @@ be raised before the first change record is visible:
   storage below its own catalog's format sends the catalog again, which
   raises it back. Until then it sends full copies.
 
-Unlike attachments, change records would raise the format of every
-notebook on its first sync, so the rollout takes two releases:
-
-1. This release reads change records and still sends full copies.
-2. A later release turns on `NotebookSyncFormat.sendsChangeRecords`, once
-   most devices run a version that reads them.
+Unlike attachments, change records raise the format of every notebook on
+its first sync with this release. Older apps on the same notebook show
+**Update required** from then on, rather than only once someone adds an
+attachment. `NotebookSyncFormat.sendsChangeRecords` turns sending off
+again if that needs to wait a release.
 
 The local HTTP test service stores only full copies.

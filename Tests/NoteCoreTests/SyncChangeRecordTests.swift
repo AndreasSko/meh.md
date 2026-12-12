@@ -360,6 +360,7 @@ final class SyncChangeRecordTests: XCTestCase {
         let root = temporaryDirectory()
         let server = try FakeCloudKitServer(directory: root.appending(path: "server"))
         let device = try await FakeCloudKitDevice.open(root.appending(path: "left"), server: server)
+        device.coordinator.sendsChangeRecords = false
         await device.coordinator.synchronize()
         let id = try await device.replica.createNote(name: "Note.md", text: "text")
         await device.coordinator.synchronize()
@@ -523,6 +524,7 @@ final class SyncChangeRecordTests: XCTestCase {
         let left = try await FakeCloudKitDevice.open(root.appending(path: "left"), server: server)
         let right = try await FakeCloudKitDevice.open(root.appending(path: "right"), server: server)
         left.coordinator.sendsChangeRecords = true
+        right.coordinator.sendsChangeRecords = false
         await left.coordinator.synchronize()
         let id = try await left.replica.createNote(name: "Long.md")
         try await addHistory(to: left.replica, id, keystrokes: 4_000)
@@ -742,6 +744,7 @@ final class SyncChangeRecordTests: XCTestCase {
         let left = NotebookReplica(directory: root.appending(path: "left"))
         let a = NotebookSyncCoordinator(
             replica: left, transport: s3Transport(server, device: "left", root: root))
+        a.sendsChangeRecords = false
         await a.synchronize()
         let id = try await left.createNote(name: "Long.md")
         try await addHistory(to: left, id, keystrokes: 4_000)
@@ -776,6 +779,7 @@ final class SyncChangeRecordTests: XCTestCase {
         let left = NotebookReplica(directory: root.appending(path: "left"))
         let transport = s3Transport(server, device: "left", root: root)
         let a = NotebookSyncCoordinator(replica: left, transport: transport)
+        a.sendsChangeRecords = false
         await a.synchronize()
         let id = try await left.createNote(name: "Long.md")
         try await addHistory(to: left, id, keystrokes: 4_000)
@@ -839,6 +843,7 @@ final class SyncChangeRecordTests: XCTestCase {
         let left = NotebookReplica(directory: root.appending(path: "left"))
         let a = NotebookSyncCoordinator(
             replica: left, transport: s3Transport(server, device: "left", root: root))
+        a.sendsChangeRecords = false
         await a.synchronize()
         let id = try await left.createNote(name: "Long.md")
         try await addHistory(to: left, id, keystrokes: 4_000)

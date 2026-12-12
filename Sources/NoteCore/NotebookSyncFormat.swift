@@ -10,10 +10,10 @@ public enum NotebookSyncFormat {
     /// (`SyncRecord.base`). Raised before the first such record is sent.
     public static let supportedVersion: UInt64 = 3
 
-    /// Whether this release sends change records. Off until a release that
-    /// reads them has shipped, so a notebook only moves to format 3, which
-    /// pauses older apps with Update Required, once few devices need that.
-    public static let sendsChangeRecords = false
+    /// Whether this release sends change records. Sending raises a notebook
+    /// to format 3 on its first sync, which pauses older apps with Update
+    /// Required.
+    public static let sendsChangeRecords = true
 
     public static func requireSupported(_ version: UInt64) throws {
         guard version > 0 else { throw SyncError.invalidRecord }

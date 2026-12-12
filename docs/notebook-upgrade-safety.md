@@ -157,10 +157,9 @@ rollout status of a user's other devices.
 ## Format 3: change records
 
 Format 3 lets note records hold only a note's changes since another
-record. Its release reads them and keeps sending full copies; a later
-release sends them, which raises every notebook it syncs to format 3 on
-its first pass. See [change records](sync-change-records.md) for the
-order of that raise and why it needs two releases.
+record. Its release sends them, which raises every notebook it syncs to
+format 3 on its first pass. See [change records](sync-change-records.md)
+for the order of that raise.
 
 ## Rebased format 1 compatibility
 
