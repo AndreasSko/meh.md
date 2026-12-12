@@ -148,6 +148,31 @@ nonisolated struct MarkdownTextRuleError: Error, Sendable, Equatable {
         guard let line else { return message }
         return String(localized: "Line \(line): \(message)")
     }
+
+    /// The problem with everything needed to fix it, to paste into a chat
+    /// with an AI or a bug report. Not localized: it's for whoever fixes
+    /// the script, and scripts are written in English.
+    func report(
+        script: String, sample: String, options: [String: NotebookTextRule.OptionValue] = [:], guide: URL
+    ) -> String {
+        var parts = ["This meh.md text rule script has a problem.", "Problem: \(localizedDescription)"]
+        if !sample.isEmpty { parts.append("Sample text:\n\(sample)") }
+        if !options.isEmpty {
+            let lines = options.keys.sorted().map { key in
+                switch options[key]! {
+                case .text(let value): "\(key): \(value)"
+                case .toggle(let value): "\(key): \(value)"
+                }
+            }
+            parts.append("Options:\n" + lines.joined(separator: "\n"))
+        }
+        // Longer than any run of backticks in the script, which would end it.
+        var fence = "```"
+        while script.contains(fence) { fence += "`" }
+        parts.append("Script:\n\(fence)js\n\(script)\n\(fence)")
+        parts.append("Guide: \(guide.absoluteString)")
+        return parts.joined(separator: "\n\n")
+    }
 }
 
 /// A script ready to run: its manifest and the code with loop checks.

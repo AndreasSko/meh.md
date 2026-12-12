@@ -46,6 +46,14 @@ text. If two
 rules mark the same text, the rule higher in the list wins. Drag the rules
 to change their order.
 
+To change a script you got from somewhere else, like a chat with an AI,
+copy the new version, tap **Edit Script** and tap **Paste** below the
+script. It replaces the whole script, and the status and Try It update
+right away. For a few seconds, **Undo** next to the status brings the
+old script back. Nothing is saved until you tap **Save**. When a script shows
+an error, **Copy Error** copies the error together with the script and
+the Try It text, so you can send it back to get a fix.
+
 ### Example scripts
 
 The app doesn't come with any rules. These example scripts are ready to

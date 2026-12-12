@@ -230,7 +230,9 @@ struct NotebookTextRuleDetailView: View {
     }
     @State private var error: String?
     @State private var confirmingDelete = false
-    @State private var runtimeProblem: MarkdownTextRuleError?
+    /// With the sample that ran into it: a rule that failed stops running,
+    /// so a later sample doesn't change the problem.
+    @State private var runtimeProblem: (problem: MarkdownTextRuleError, sample: String)?
 
     private var rule: NotebookTextRule? { replica.textRules.first { $0.id == ruleID } }
 
@@ -290,6 +292,7 @@ struct NotebookTextRuleDetailView: View {
                 Label(problem.localizedDescription, systemImage: "exclamationmark.triangle")
                     .font(.callout.monospaced())
                     .foregroundStyle(.red)
+                NotebookCopyErrorButton { report(problem, rule: rule) }
             }
         case .success(let compiled):
             if !compiled.manifest.options.isEmpty {
@@ -304,7 +307,9 @@ struct NotebookTextRuleDetailView: View {
                     text: $sample, mode: .livePreview,
                     textRules: [MarkdownTextRuleConfiguration(
                         id: rule.id, rule: compiled, options: rule.options)],
-                    onTextRuleProblems: { runtimeProblem = $0[rule.id] },
+                    onTextRuleProblems: { problems in
+                        runtimeProblem = problems[rule.id].map { ($0, sample) }
+                    },
                     showsFormattingBar: false
                 )
                 // A new preview starts without problems; it reports any it finds.
@@ -323,10 +328,16 @@ struct NotebookTextRuleDetailView: View {
                 Text("Try It")
             } footer: {
                 if let runtimeProblem {
-                    Label(runtimeProblem.localizedDescription, systemImage: "exclamationmark.triangle")
-                        .font(.footnote.monospaced())
-                        .foregroundStyle(.red)
-                        .accessibilityIdentifier("notebook-text-rule-problem")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(runtimeProblem.problem.localizedDescription, systemImage: "exclamationmark.triangle")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("notebook-text-rule-problem")
+                        NotebookCopyErrorButton {
+                            report(runtimeProblem.problem, rule: rule, sample: runtimeProblem.sample)
+                        }
+                            .font(.footnote)
+                    }
                 } else {
                     Text("Type here to see what the rule shows. This text isn’t saved.")
                 }
@@ -426,6 +437,14 @@ struct NotebookTextRuleDetailView: View {
                 }
                 perform { try await replica.updateTextRule(ruleID) { $0[keyPath: keyPath] = value } }
             })
+    }
+
+    private func report(
+        _ problem: MarkdownTextRuleError, rule: NotebookTextRule, sample: String? = nil
+    ) -> String {
+        guard case .script(let script) = rule.source else { return problem.localizedDescription }
+        return problem.report(script: script, sample: sample ?? self.sample, options: rule.options,
+                              guide: NotebookTextRuleLoader.guideURL)
     }
 
     private func setOption(_ key: String, _ value: NotebookTextRule.OptionValue, in rule: NotebookTextRule) {
@@ -576,7 +595,12 @@ struct NotebookTextRuleScriptEditor: View {
     /// On once someone typed their own sample, which then stays.
     @State private var sampleIsOwn = false
     @State private var showLine: Int?
-    @State private var runtimeProblem: MarkdownTextRuleError?
+    @State private var replacement: NotebookCodeEditor.Replacement?
+    /// The last paste, which can be taken back for a moment.
+    @State private var pasted: (previous: String, text: String, id: UUID)?
+    /// The script and sample that ran into it, as a new script can still
+    /// be on its way to Try It.
+    @State private var runtimeProblem: (problem: MarkdownTextRuleError, script: String, sample: String)?
     @State private var error: String?
     @State private var confirmingDiscard = false
 
@@ -590,7 +614,7 @@ struct NotebookTextRuleScriptEditor: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                NotebookCodeEditor(text: $source, showLine: $showLine)
+                NotebookCodeEditor(text: $source, showLine: $showLine, replacement: $replacement)
                     .overlay(alignment: .topLeading) {
                         if source.isEmpty {
                             Text("Paste a script here.")
@@ -604,10 +628,51 @@ struct NotebookTextRuleScriptEditor: View {
                     .accessibilityLabel("Script")
                     .accessibilityIdentifier("notebook-text-rule-script")
                 Divider()
-                status
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        status
+                        if let pasted {
+                            Button("Undo") {
+                                replacement = .init(text: pasted.previous)
+                                self.pasted = nil
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.footnote.weight(.medium))
+                            .accessibilityIdentifier("notebook-text-rule-undo-paste")
+                        }
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 16) {
+                        if let problem {
+                            NotebookCopyErrorButton {
+                                problem.problem.report(script: problem.script, sample: problem.sample,
+                                                       options: rule.options,
+                                                       guide: NotebookTextRuleLoader.guideURL)
+                            }
+                            // Matches Paste, whose size the system sets.
+                            .font(.body)
+                        }
+                        // Replaces the whole script, which is what people paste
+                        // in. iOS refuses system paste controls in the toolbar.
+                        VStack(alignment: .trailing, spacing: 1) {
+                            NotebookPasteIcon { text in
+                                pasted = (source, text, UUID())
+                                replacement = .init(text: text)
+                            }
+                            .accessibilityIdentifier("notebook-text-rule-paste")
+                            .accessibilityHint("Replaces the whole script.")
+                            if !source.isEmpty {
+                                Text("Replaces all")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                    }
+                    .fixedSize()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
                 if case .success(let compiled) = compiled {
                     Text("Try It")
                         .font(.footnote.weight(.semibold))
@@ -619,7 +684,9 @@ struct NotebookTextRuleScriptEditor: View {
                     MarkdownEditor(text: $sample, mode: .livePreview,
                                    textRules: [MarkdownTextRuleConfiguration(
                                        id: rule.id, rule: compiled, options: rule.options)],
-                                   onTextRuleProblems: { runtimeProblem = $0[rule.id] },
+                                   onTextRuleProblems: { problems in
+                                       runtimeProblem = problems[rule.id].map { ($0, source, sample) }
+                                   },
                                    showsFormattingBar: false)
                         // A script that compiles again gets a new preview,
                         // which reports its own problems.
@@ -659,6 +726,15 @@ struct NotebookTextRuleScriptEditor: View {
             }
         }
         .interactiveDismissDisabled(hasChanges)
+        // Typing after a paste keeps it.
+        .onChange(of: source) { _, source in
+            if let pasted, source != pasted.text { self.pasted = nil }
+        }
+        .task(id: pasted?.id) {
+            guard pasted != nil else { return }
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { pasted = nil }
+        }
         .onAppear {
             source = stored
             if case .success(let compiled) = MarkdownTextRuleCompiler.compile(stored) {
@@ -695,8 +771,11 @@ struct NotebookTextRuleScriptEditor: View {
     private var status: some View {
         switch compiled {
         case .success:
-            if let runtimeProblem {
-                problemLabel(runtimeProblem)
+            if let problem {
+                problemLabel(problem.problem)
+            } else if pasted != nil {
+                Label("Script replaced.", systemImage: "arrow.uturn.backward")
+                    .font(.footnote)
             } else {
                 Label("Ready. Try it below.", systemImage: "checkmark.circle")
                     .font(.footnote)
@@ -731,6 +810,15 @@ struct NotebookTextRuleScriptEditor: View {
                 .accessibilityIdentifier("notebook-text-rule-problem")
         } else {
             label.accessibilityIdentifier("notebook-text-rule-problem")
+        }
+    }
+
+    /// What the status line shows as a problem, if anything.
+    private var problem: (problem: MarkdownTextRuleError, script: String, sample: String)? {
+        switch compiled {
+        case .success: runtimeProblem.flatMap { $0.script == source ? $0 : nil }
+        case .failure where source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty: nil
+        case .failure(let problem): (problem, source, sample)
         }
     }
 
@@ -778,6 +866,7 @@ private struct NotebookCodeEditor: UIViewRepresentable {
     @Binding var text: String
     /// A line to select, counted from 1, like an error's line.
     @Binding var showLine: Int?
+    @Binding var replacement: Replacement?
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -794,6 +883,7 @@ private struct NotebookCodeEditor: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         view.delegate = context.coordinator
+        context.coordinator.view = view
         view.text = text
         return view
     }
@@ -807,14 +897,39 @@ private struct NotebookCodeEditor: UIViewRepresentable {
             view.scrollRangeToVisible(range)
             DispatchQueue.main.async { showLine = nil }
         }
+        if let replacement, replacement.id != context.coordinator.replaced {
+            context.coordinator.replaced = replacement.id
+            DispatchQueue.main.async {
+                // Through the text system, so Undo brings back the old script.
+                if let all = view.textRange(from: view.beginningOfDocument, to: view.endOfDocument) {
+                    view.replace(all, withText: replacement.text)
+                }
+                text = view.text
+                self.replacement = nil
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         let text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        var replaced: UUID?
+        init(text: Binding<String>) {
+            self.text = text
+            super.init()
+            // Undo doesn't always tell the delegate.
+            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(undoManagerDidChange), name: name, object: nil)
+            }
+        }
+        weak var view: UITextView?
         func textViewDidChange(_ view: UITextView) { text.wrappedValue = view.text }
+        @objc private func undoManagerDidChange(_ notification: Notification) {
+            guard let view, notification.object as? UndoManager === view.undoManager else { return }
+            text.wrappedValue = view.text
+        }
     }
 }
 #else
@@ -822,6 +937,7 @@ private struct NotebookCodeEditor: NSViewRepresentable {
     @Binding var text: String
     /// A line to select, counted from 1, like an error's line.
     @Binding var showLine: Int?
+    @Binding var replacement: Replacement?
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSTextView.scrollableTextView()
@@ -837,6 +953,7 @@ private struct NotebookCodeEditor: NSViewRepresentable {
         view.drawsBackground = false
         view.textContainerInset = NSSize(width: 8, height: 10)
         view.delegate = context.coordinator
+        context.coordinator.view = view
         view.string = text
         scrollView.drawsBackground = false
         return scrollView
@@ -852,21 +969,54 @@ private struct NotebookCodeEditor: NSViewRepresentable {
             view.scrollRangeToVisible(range)
             DispatchQueue.main.async { showLine = nil }
         }
+        if let replacement, replacement.id != context.coordinator.replaced {
+            context.coordinator.replaced = replacement.id
+            DispatchQueue.main.async {
+                // Through the text system, so Undo brings back the old script.
+                let all = NSRange(location: 0, length: (view.string as NSString).length)
+                if view.shouldChangeText(in: all, replacementString: replacement.text) {
+                    view.replaceCharacters(in: all, with: replacement.text)
+                    view.didChangeText()
+                }
+                text = view.string
+                self.replacement = nil
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         let text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        var replaced: UUID?
+        init(text: Binding<String>) {
+            self.text = text
+            super.init()
+            // Undo doesn't tell the delegate.
+            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(undoManagerDidChange), name: name, object: nil)
+            }
+        }
+        weak var view: NSTextView?
         func textDidChange(_ notification: Notification) {
             if let view = notification.object as? NSTextView { text.wrappedValue = view.string }
+        }
+        @objc private func undoManagerDidChange(_ notification: Notification) {
+            guard let view, notification.object as? UndoManager === view.undoManager else { return }
+            text.wrappedValue = view.string
         }
     }
 }
 #endif
 
 extension NotebookCodeEditor {
+    /// Text that replaces everything, like a pasted script.
+    struct Replacement: Equatable {
+        let id = UUID()
+        let text: String
+    }
+
     /// Where the first character sits, for a placeholder in an empty editor.
     #if os(iOS)
     static let placeholderInsets = EdgeInsets(top: 12, leading: 17, bottom: 0, trailing: 16)
@@ -891,6 +1041,110 @@ extension NotebookCodeEditor {
         return range
     }
 }
+
+/// Copies a problem with the script and sample, to send to whoever fixes
+/// it, and says so for a moment.
+private struct NotebookCopyErrorButton: View {
+    let report: () -> String
+    @State private var copied = false
+
+    var body: some View {
+        Button(copied ? "Copied" : "Copy Error") {
+            #if os(macOS)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(report(), forType: .string)
+            #else
+            UIPasteboard.general.string = report()
+            #endif
+            copied = true
+        }
+        .buttonStyle(.borderless)
+        .contentTransition(.identity)
+        .accessibilityIdentifier("notebook-text-rule-copy-error")
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+}
+
+/// The system Paste control as plain text. Like any system paste control,
+/// it pastes without asking first, which a button reading the pasteboard
+/// can't; SwiftUI's PasteButton is always a filled shape.
+#if os(iOS)
+private struct NotebookPasteIcon: View {
+    let paste: (String) -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        // The control keeps the colors it was made with, so a new look
+        // needs a new control.
+        NotebookPasteControl(paste: paste).id(colorScheme)
+    }
+}
+
+private struct NotebookPasteControl: UIViewRepresentable {
+    let paste: (String) -> Void
+
+    func makeUIView(context: Context) -> UIPasteControl {
+        let traits = UITraitCollection(userInterfaceStyle: context.environment.colorScheme == .dark ? .dark : .light)
+        let configuration = UIPasteControl.Configuration()
+        configuration.displayMode = .labelOnly
+        // Close to the toolbar's glass; the control refuses to be clear.
+        configuration.baseBackgroundColor = .tertiarySystemBackground.resolvedColor(with: traits)
+        configuration.baseForegroundColor = .label.resolvedColor(with: traits)
+        configuration.cornerStyle = .capsule
+        let control = UIPasteControl(configuration: configuration)
+        control.target = context.coordinator
+        return control
+    }
+
+    func updateUIView(_ control: UIPasteControl, context: Context) {
+        context.coordinator.paste = paste
+    }
+
+    func makeCoordinator() -> Receiver { Receiver(paste: paste) }
+
+    final class Receiver: UIResponder {
+        var paste: (String) -> Void
+
+        init(paste: @escaping (String) -> Void) {
+            self.paste = paste
+            super.init()
+            pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
+        }
+
+        /// Counts taps, so a slow paste can't land over a later one.
+        private var pastes = 0
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            pastes += 1
+            let current = pastes
+            guard let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) })
+            else { return }
+            _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                guard let text = (object as? NSString).map(String.init), !text.isEmpty else { return }
+                Task { @MainActor in
+                    if current == self.pastes { self.paste(text) }
+                }
+            }
+        }
+    }
+}
+#else
+private struct NotebookPasteIcon: View {
+    let paste: (String) -> Void
+
+    var body: some View {
+        PasteButton(payloadType: String.self) { pasted in
+            guard let text = pasted.first, !text.isEmpty else { return }
+            Task { @MainActor in paste(text) }
+        }
+        .labelStyle(.titleOnly)
+    }
+}
+#endif
 
 /// The hint in an empty Try It box.
 private struct NotebookTextRuleSamplePlaceholder: View {
