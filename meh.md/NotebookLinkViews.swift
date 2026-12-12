@@ -1,5 +1,8 @@
 import NoteCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct NotebookLinkInsertionRequest: Identifiable {
     let id = UUID()
@@ -61,12 +64,18 @@ struct NotebookLinkPicker: View {
     }
 }
 
-/// Include File: the notebook's files, to show one in the note.
+/// Include File: the notebook's files, to show one in the note, or a new
+/// one from Photos or Files, which lands next to the note.
 struct NotebookFilePicker: View {
     let state: NotebookLinkState
     let replica: NotebookReplica
     let select: (NotebookLinkNote) -> Void
+    let add: (@escaping () async throws -> [URL]) -> Void
     @State private var query = ""
+    @State private var choosingPhotos = false
+    #if os(iOS)
+    @State private var choosingFiles = false
+    #endif
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -95,7 +104,7 @@ struct NotebookFilePicker: View {
                 }
                 if files.isEmpty {
                     Text(query.isEmpty && state.files.isEmpty
-                         ? "This notebook has no files yet. Import some in Files, or drop one into the note."
+                         ? "This notebook has no files yet. Add one with +, or drop one into the note."
                          : "No matching files")
                         .foregroundStyle(.secondary)
                 }
@@ -109,14 +118,70 @@ struct NotebookFilePicker: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
+                ToolbarItem(placement: .primaryAction) { addMenu }
             }
         }
         .task(id: replica.searchRevision.catalogHeads) {
             await state.refresh(replica: replica)
         }
+        #if os(iOS)
+        // The note keeps the keyboard under the sheet, and the + menu would
+        // bring it back up over the list. Closing the sheet focuses the
+        // note again.
+        .onAppear {
+            UIApplication.shared.sendAction(
+                #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        #endif
+        .sheet(isPresented: $choosingPhotos) {
+            NotebookPhotoPicker { results in
+                choosingPhotos = false
+                guard !results.isEmpty else { return }
+                add { try await NotebookFileSources.loadPhotos(results) }
+            }
+            #if os(iOS)
+            .ignoresSafeArea()
+            #else
+            .frame(minWidth: 640, minHeight: 480)
+            #endif
+        }
+        #if os(iOS)
+        .sheet(isPresented: $choosingFiles) {
+            NotebookDocumentPicker { urls in
+                choosingFiles = false
+                guard !urls.isEmpty else { return }
+                add { try await Task.detached { try NotebookFileSources.copyFiles(urls) }.value }
+            }
+            .ignoresSafeArea()
+        }
+        #endif
         #if os(macOS)
         .frame(minWidth: 380, idealWidth: 460, minHeight: 350)
         #endif
+    }
+
+    private var addMenu: some View {
+        Menu {
+            Button("Photo Library", systemImage: "photo.on.rectangle") {
+                choosingPhotos = true
+            }
+            .accessibilityIdentifier("file-include-add-photos")
+            #if os(macOS)
+            Button("Choose File…", systemImage: "folder") {
+                NotebookFileSources.chooseFiles { urls in
+                    guard !urls.isEmpty else { return }
+                    add { try await Task.detached { try NotebookFileSources.copyFiles(urls) }.value }
+                }
+            }
+            .accessibilityIdentifier("file-include-add-files")
+            #else
+            Button("Files", systemImage: "folder") { choosingFiles = true }
+                .accessibilityIdentifier("file-include-add-files")
+            #endif
+        } label: {
+            Label("Add File", systemImage: "plus")
+        }
+        .accessibilityIdentifier("file-include-add")
     }
 }
 

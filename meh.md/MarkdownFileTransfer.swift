@@ -47,7 +47,7 @@ enum MarkdownFileTransfer {
 
     /// A folder of its own for each file, so two files of the same name
     /// can arrive together. The scene renames them before importing.
-    static func temporaryFolder() throws -> URL {
+    nonisolated static func temporaryFolder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory
             .appending(path: "Included Files", directoryHint: .isDirectory)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -55,7 +55,7 @@ enum MarkdownFileTransfer {
         return folder
     }
 
-    static func removeTemporary(_ urls: [URL]) {
+    nonisolated static func removeTemporary(_ urls: [URL]) {
         for url in urls { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     }
 
@@ -75,7 +75,6 @@ enum MarkdownFileTransfer {
     }
 }
 
-#if os(iOS)
 extension MarkdownFileTransfer {
     /// The type to copy an item as, or nil when it is text.
     static func fileType(of provider: NSItemProvider) -> UTType? {
@@ -127,7 +126,6 @@ extension MarkdownFileTransfer {
         }
     }
 }
-#endif
 
 #if os(macOS)
 extension MarkdownFileTransfer {
@@ -216,7 +214,10 @@ extension MarkdownTextView {
         return true
     }
 
-    func insertIncluded(_ parts: [String], at range: NSRange, expected: String) {
+    @discardableResult
+    func insertIncluded(
+        _ parts: [String], at range: NSRange, expected: String
+    ) -> MarkdownIncludedInsertion? {
         #if os(macOS)
         let current = string
         let selection = selectedRange()
@@ -232,6 +233,37 @@ extension MarkdownTextView {
         let change = MarkdownEditingChange(
             range: target, replacement: replacement,
             selection: NSRange(location: target.location + replacement.utf16.count, length: 0))
-        _ = insertNoteLink(change, expected: current)
+        guard insertNoteLink(change, expected: current) else { return nil }
+        return MarkdownIncludedInsertion(
+            location: target.location, inserted: replacement,
+            replaced: (current as NSString).substring(with: target))
     }
+
+    /// Puts back what an inclusion replaced, if its text is still where it
+    /// was written. Leaves the note alone otherwise: a search could find a
+    /// copy of it instead.
+    func revertIncluded(_ insertion: MarkdownIncludedInsertion) -> Bool {
+        #if os(macOS)
+        let current = string
+        #else
+        let current = text ?? ""
+        #endif
+        let text = current as NSString
+        let range = NSRange(location: insertion.location, length: insertion.inserted.utf16.count)
+        guard NSMaxRange(range) <= text.length,
+              text.substring(with: range) == insertion.inserted else { return false }
+        let change = MarkdownEditingChange(
+            range: range, replacement: insertion.replaced,
+            selection: NSRange(location: range.location + insertion.replaced.utf16.count,
+                               length: 0))
+        return insertNoteLink(change, expected: current)
+    }
+}
+
+/// Text an inclusion wrote, and the text it replaced, so Undo can swap
+/// them back.
+struct MarkdownIncludedInsertion: Equatable {
+    let location: Int
+    let inserted: String
+    let replaced: String
 }

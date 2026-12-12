@@ -62,5 +62,48 @@ final class MarkdownFileTransferTests: XCTestCase {
         pasteboard.setString("Tram 28 climbs", forType: .string)
         XCTAssertNil(MarkdownFileTransfer.sources(on: pasteboard))
     }
+
+    func testUndoPutsBackWhatAnInclusionReplaced() throws {
+        let (view, window) = makeView("Stall: fresh figs")
+        defer { window.orderOut(nil) }
+        let selection = NSRange(location: 7, length: 10)
+        let insertion = try XCTUnwrap(view.insertIncluded(
+            ["![fresh figs](figs.jpeg)"], at: selection, expected: view.string))
+        XCTAssertEqual(view.string, "Stall: \n![fresh figs](figs.jpeg)")
+
+        // Typing after it leaves it where it was.
+        view.insertText("\nSaturday", replacementRange: NSRange(location: (view.string as NSString).length, length: 0))
+        XCTAssertTrue(view.revertIncluded(insertion))
+        XCTAssertEqual(view.string, "Stall: fresh figs\nSaturday")
+    }
+
+    func testUndoLeavesAnEditedOrMovedInclusionAlone() throws {
+        let (view, window) = makeView("Stall:")
+        defer { window.orderOut(nil) }
+        let insertion = try XCTUnwrap(view.insertIncluded(
+            ["![](figs.jpeg)"], at: NSRange(location: 6, length: 0), expected: view.string))
+        let edited = view.string.replacingOccurrences(of: "figs", with: "dates")
+        view.string = edited
+        XCTAssertFalse(view.revertIncluded(insertion))
+        XCTAssertEqual(view.string, edited)
+
+        // A copy elsewhere isn't the reference Undo is about.
+        view.string = "Copy: ![](figs.jpeg)\n" + edited
+        XCTAssertFalse(view.revertIncluded(insertion))
+    }
+
+    private func makeView(_ source: String) -> (MarkdownTextView, NSWindow) {
+        _ = NSApplication.shared
+        let view = MarkdownTextView(usingTextLayoutManager: true)
+        view.frame = NSRect(x: 0, y: 0, width: 360, height: 240)
+        view.isEditable = true
+        view.allowsUndo = true
+        view.string = source
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.contentView = view
+        window.makeFirstResponder(view)
+        return (view, window)
+    }
     #endif
 }

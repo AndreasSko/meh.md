@@ -148,6 +148,7 @@ private struct NotebookNavigationContainer: View {
                 if !isCompact { NotebookTrashUndoBar(scene: scene) }
                 // A title rename on iPhone happens on the note's page.
                 if !showsFilesColumn { NotebookLinkUpdateBar(scene: scene) }
+                if !showsFilesColumn { NotebookFileAddedBar(scene: scene) }
             }
         }
         // Over the whole window, sidebar and bars included, so the island can
@@ -550,7 +551,8 @@ private struct NotebookScenePresentation: ViewModifier {
         }
         .sheet(item: $scene.fileInsertion, onDismiss: scene.linkInsertionDismissed) { request in
             NotebookFilePicker(state: scene.links, replica: scene.replica,
-                select: { scene.insertPickedFile($0, request: request) })
+                select: { scene.insertPickedFile($0, request: request) },
+                add: { scene.addFiles($0, request: request) })
         }
         .confirmationDialog(scene.linkChoices.allSatisfy(\.isFile)
                             ? "Choose linked file" : "Choose linked note", isPresented: Binding(

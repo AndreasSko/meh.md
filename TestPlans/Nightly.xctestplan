@@ -103,7 +103,8 @@
         "FolderPagesUITests/testIPadCommandClickSelectsWithoutTheCoveredNote",
         "FolderPagesUITests/testIPadCommandClickSelectsCardsWithoutTheCoveredNote",
         "PictureViewerUITests/testSwipingAPictureDownClosesIt",
-        "PictureViewerUITests/testSwipingAPictureInANoteDownClosesIt"
+        "PictureViewerUITests/testSwipingAPictureInANoteDownClosesIt",
+        "IncludeNewFileUITests"
       ]
     }
   ],
