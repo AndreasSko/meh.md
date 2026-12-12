@@ -675,7 +675,10 @@ final class NotebookLinksUITests: XCTestCase {
         assertTitle(title, in: app)
         assertKeyboardFocus(on: editor)
         editor.typeText(body)
-        XCTAssertEqual(editor.value as? String, body)
+        let typed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", body), object: editor)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 10), .completed,
+                       "value was \(String(reflecting: editor.value as? String))")
     }
 
     private func waitForValue(of element: XCUIElement, containing text: String) -> Bool {
