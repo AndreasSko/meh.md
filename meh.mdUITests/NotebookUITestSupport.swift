@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 
 /// Reads a value until it stays the same for a second, such as a position
 /// once scrolling or an animation has stopped. The timeout only bounds a
@@ -77,6 +80,27 @@ extension XCUIElement {
         label.isEmpty ? (value as? String ?? "") : label
     }
 }
+
+#if os(macOS)
+extension XCUIApplication {
+    /// Opens the window with this frame instead of the one macOS saved from
+    /// an earlier run, so a test sees the same layout locally as on the CI
+    /// runner, whose fresh account opens 900 × 450. `top` counts from the
+    /// top of the screen.
+    func openWindow(width: Int = 900, height: Int = 450, top: Int = 220) {
+        // The primary display, whose origin is 0, 0 in screen coordinates.
+        guard let screen = NSScreen.screens.first?.frame else { return }
+        // The saved frame counts from the bottom of the screen.
+        let bottom = Int(screen.height) - top - height
+        launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-NSWindow Frame notebook-AppWindow-1",
+            "62 \(bottom) \(width) \(height) 0 0 "
+                + "\(Int(screen.width)) \(Int(screen.height))",
+        ]
+    }
+}
+#endif
 
 extension XCUIApplication {
     /// The New Note button. On the Mac it is a pop-up button whose inner

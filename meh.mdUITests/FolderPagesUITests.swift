@@ -254,9 +254,20 @@ final class FolderPagesUITests: XCTestCase {
     func testEmptySpaceClosesThePageThenTheNote() throws {
         continueAfterFailure = false
         let app = makeApp()
+        #if os(macOS)
+        app.openWindow()
+        #endif
         app.launch()
         app.revealNotebookSidebar(timeout: 30)
         try XCTSkipIf(isCompact(app), "Beside Files only")
+        #if os(macOS)
+        // On the Mac the empty space is a row under the footer. In a short
+        // window Recents pushes it below the visible part of Files, and
+        // XCUITest's scrolling doesn't reach the list, so make room.
+        let recents = app.buttons["notebook-recents-toggle"]
+        XCTAssertTrue(recents.waitForExistence(timeout: 10))
+        if recents.value as? String != "Collapsed" { recents.click() }
+        #endif
 
         let review = itemID(named: "Weekly review 2026-10-24", in: app, expanding: "Areas")
         activate(app.staticTexts["notebook-sidebar-title-" + review])
@@ -264,6 +275,12 @@ final class FolderPagesUITests: XCTestCase {
         // The page has a footer of its own, so find Files' one first.
         let footer = app.descendants(matching: .any)["notebook-library-footer"]
         XCTAssertTrue(footer.waitForExistence(timeout: 5))
+        #if os(macOS)
+        let files = app.scrollViews.containing(.any, identifier: "notebook-tree-toggle")
+            .firstMatch
+        XCTAssertLessThan(footer.frame.maxY + 40, files.frame.maxY,
+                          "Files shows no empty space")
+        #endif
         // The Mac application's accessibility frame has no finite origin.
         // Anchor to the window and save the point before the page adds its
         // own footer with the same identifier.
