@@ -1,0 +1,1658 @@
+{
+ "after": [
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 6.72600000000001,
+   "notes": 100,
+   "phase": "idle_main_cpu",
+   "samples": [
+    8.1,
+    7,
+    7,
+    6.7,
+    5.9,
+    6,
+    5.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 1.050084,
+   "notes": 100,
+   "phase": "idle_main_stall",
+   "samples": [
+    1.3,
+    1,
+    1.4,
+    1.1,
+    1.1,
+    1,
+    1
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 14.502916,
+   "notes": 100,
+   "phase": "idle_wall",
+   "samples": [
+    16.4,
+    14.2,
+    14.5,
+    13.3,
+    11.6,
+    21.6,
+    14.6
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 11.287999999999965,
+   "notes": 100,
+   "phase": "receive_main_cpu",
+   "samples": [
+    15.6,
+    12.7,
+    12.4,
+    11.3,
+    10.6,
+    10.6,
+    9.9
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 2.65325,
+   "notes": 100,
+   "phase": "receive_main_stall",
+   "samples": [
+    2.9,
+    3.1,
+    2.3,
+    1.8,
+    2.7,
+    2.8,
+    2.6
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 63.147459,
+   "notes": 100,
+   "phase": "receive_wall",
+   "samples": [
+    101.8,
+    71.6,
+    70.6,
+    63.1,
+    58.9,
+    57.2,
+    57.2
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 8.474000000000093,
+   "notes": 100,
+   "phase": "send_main_cpu",
+   "samples": [
+    9.9,
+    10.3,
+    9,
+    8.5,
+    8,
+    7.9,
+    7.2
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 1.603209,
+   "notes": 100,
+   "phase": "send_main_stall",
+   "samples": [
+    2.3,
+    3,
+    8.9,
+    1.6,
+    1.3,
+    1.1,
+    1.4
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 52.098667,
+   "notes": 100,
+   "phase": "send_wall",
+   "samples": [
+    82.6,
+    66.4,
+    68,
+    52.1,
+    49.5,
+    47.3,
+    45.4
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 34.3479999999996,
+   "notes": 1000,
+   "phase": "idle_main_cpu",
+   "samples": [
+    33.4,
+    40.7,
+    34.3,
+    40.4,
+    33.9,
+    38.3,
+    34.3
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 4.198625,
+   "notes": 1000,
+   "phase": "idle_main_stall",
+   "samples": [
+    4.3,
+    3.3,
+    3.6,
+    4.4,
+    4.6,
+    4.2,
+    3.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 77.506833,
+   "notes": 1000,
+   "phase": "idle_wall",
+   "samples": [
+    70.3,
+    84.9,
+    77.5,
+    83.8,
+    73,
+    79.6,
+    73.5
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 64.3539999999998,
+   "notes": 1000,
+   "phase": "receive_main_cpu",
+   "samples": [
+    61.1,
+    64.4,
+    65.8,
+    67.8,
+    68.2,
+    60.3,
+    61.1
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 8.232417,
+   "notes": 1000,
+   "phase": "receive_main_stall",
+   "samples": [
+    7.8,
+    8.2,
+    8.4,
+    8.4,
+    9.1,
+    8.2,
+    7.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 303.286583,
+   "notes": 1000,
+   "phase": "receive_wall",
+   "samples": [
+    327.5,
+    303.3,
+    302.2,
+    313.5,
+    321.4,
+    284.7,
+    284.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 44.921999999999684,
+   "notes": 1000,
+   "phase": "send_main_cpu",
+   "samples": [
+    45.6,
+    40.7,
+    44.9,
+    50.4,
+    46.1,
+    39.7,
+    42.6
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 9.925,
+   "notes": 1000,
+   "phase": "send_main_stall",
+   "samples": [
+    12,
+    9.1,
+    9.8,
+    11.1,
+    9.9,
+    9.4,
+    10.1
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 240.179041,
+   "notes": 1000,
+   "phase": "send_wall",
+   "samples": [
+    288.1,
+    208.7,
+    240.2,
+    258.4,
+    257.6,
+    214.3,
+    230.7
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 81.20800000000372,
+   "notes": 2000,
+   "phase": "idle_main_cpu",
+   "samples": [
+    77.1,
+    72.2,
+    79.2,
+    86.1,
+    88.5,
+    104.4,
+    81.2
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 7.583041,
+   "notes": 2000,
+   "phase": "idle_main_stall",
+   "samples": [
+    6.2,
+    5.6,
+    10,
+    8.9,
+    7.6,
+    10.9,
+    7.1
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 215.244167,
+   "notes": 2000,
+   "phase": "idle_wall",
+   "samples": [
+    188.4,
+    179.9,
+    219.5,
+    229.6,
+    215.2,
+    268.2,
+    200.3
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 108.99899999999718,
+   "notes": 2000,
+   "phase": "receive_main_cpu",
+   "samples": [
+    111,
+    109.3,
+    108.7,
+    102.1,
+    109,
+    136.9,
+    105.3
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 8.504667,
+   "notes": 2000,
+   "phase": "receive_main_stall",
+   "samples": [
+    9.9,
+    8.5,
+    8.4,
+    7.8,
+    8.8,
+    19.5,
+    8.4
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 460.190834,
+   "notes": 2000,
+   "phase": "receive_wall",
+   "samples": [
+    528.2,
+    456.3,
+    447,
+    429.1,
+    464.8,
+    581.6,
+    460.2
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 83.70400000000444,
+   "notes": 2000,
+   "phase": "send_main_cpu",
+   "samples": [
+    83.7,
+    84.2,
+    86.6,
+    81.8,
+    86.1,
+    80.5,
+    80.6
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 11.334583,
+   "notes": 2000,
+   "phase": "send_main_stall",
+   "samples": [
+    12.2,
+    10.5,
+    10.4,
+    12.7,
+    11.2,
+    11.3,
+    11.5
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 379.201083,
+   "notes": 2000,
+   "phase": "send_wall",
+   "samples": [
+    424.9,
+    386.6,
+    396.2,
+    371.3,
+    379.2,
+    363.4,
+    356
+   ]
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 133.1939697265625,
+   "notes": 1000,
+   "phase": "at_bootstrap_end",
+   "samples": [
+    10.5,
+    139.2,
+    133.2
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 178.1560182571411,
+   "notes": 1000,
+   "phase": "at_catalog_accepted",
+   "samples": [
+    30.9,
+    184.2,
+    178.2
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 2.899050712585449,
+   "notes": 1000,
+   "phase": "at_checkpoints_loaded",
+   "samples": [
+    2.8,
+    3,
+    2.9
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 530.6249856948853,
+   "notes": 1000,
+   "phase": "at_final_scan_end",
+   "samples": [
+    400.8,
+    639,
+    530.6
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 239.11607265472412,
+   "notes": 1000,
+   "phase": "at_history_check_end",
+   "samples": [
+    95.7,
+    242.8,
+    239.1
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 178.47704887390137,
+   "notes": 1000,
+   "phase": "at_history_check_start",
+   "samples": [
+    31.2,
+    184.5,
+    178.5
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 499.7149705886841,
+   "notes": 1000,
+   "phase": "at_outgoing_scan_end",
+   "samples": [
+    370.5,
+    596.1,
+    499.7
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 460.42001247406006,
+   "notes": 1000,
+   "phase": "at_page_applied",
+   "samples": [
+    332,
+    541.2,
+    460.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 385.8450651168823,
+   "notes": 1000,
+   "phase": "at_page_fetch_returned",
+   "samples": [
+    255.9,
+    424,
+    385.8
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 499.69804286956787,
+   "notes": 1000,
+   "phase": "at_page_received",
+   "samples": [
+    370.5,
+    596,
+    499.7
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 531.3810110092163,
+   "notes": 1000,
+   "phase": "at_pass_end",
+   "samples": [
+    401.5,
+    640.1,
+    531.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 189.6745,
+   "notes": 1000,
+   "phase": "open",
+   "samples": [
+    189.7,
+    252.3,
+    182.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 534.424042,
+   "notes": 1000,
+   "phase": "pass",
+   "samples": [
+    404.4,
+    644.5,
+    534.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 10,
+   "notes": 1000,
+   "phase": "requests",
+   "samples": [
+    10,
+    10,
+    10
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 596.1689949035645,
+   "notes": 1000,
+   "phase": "at_bootstrap_end",
+   "samples": [
+    477.3,
+    602.9,
+    596.2
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 635.9360218048096,
+   "notes": 1000,
+   "phase": "at_catalog_accepted",
+   "samples": [
+    510.3,
+    667.4,
+    635.9
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 2.309083938598633,
+   "notes": 1000,
+   "phase": "at_checkpoints_loaded",
+   "samples": [
+    2.3,
+    2.7,
+    2.3
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1746.2739944458008,
+   "notes": 1000,
+   "phase": "at_final_scan_end",
+   "samples": [
+    1613.5,
+    1800.1,
+    1746.3
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 690.5090808868408,
+   "notes": 1000,
+   "phase": "at_history_check_end",
+   "samples": [
+    570.9,
+    743.3,
+    690.5
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 636.2130641937256,
+   "notes": 1000,
+   "phase": "at_history_check_start",
+   "samples": [
+    510.6,
+    667.8,
+    636.2
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1719.4710969924927,
+   "notes": 1000,
+   "phase": "at_outgoing_scan_end",
+   "samples": [
+    1587.5,
+    1775.2,
+    1719.5
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1686.0769987106323,
+   "notes": 1000,
+   "phase": "at_page_applied",
+   "samples": [
+    1554.9,
+    1743.3,
+    1686.1
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1625.649094581604,
+   "notes": 1000,
+   "phase": "at_page_fetch_returned",
+   "samples": [
+    1495.8,
+    1684.1,
+    1625.6
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1719.4499969482422,
+   "notes": 1000,
+   "phase": "at_page_received",
+   "samples": [
+    1587.5,
+    1775.2,
+    1719.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1746.852993965149,
+   "notes": 1000,
+   "phase": "at_pass_end",
+   "samples": [
+    1614,
+    1800.6,
+    1746.9
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 527.763083,
+   "notes": 1000,
+   "phase": "open",
+   "samples": [
+    504.4,
+    532,
+    527.8
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1749.108209,
+   "notes": 1000,
+   "phase": "pass",
+   "samples": [
+    1616.4,
+    1803.1,
+    1749.1
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 10,
+   "notes": 1000,
+   "phase": "requests",
+   "samples": [
+    10,
+    10,
+    10
+   ],
+   "versions": 3
+  }
+ ],
+ "after_revision": "4b67c8bf",
+ "before": [
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 33.981000000000265,
+   "notes": 100,
+   "phase": "idle_main_cpu",
+   "samples": [
+    33.1,
+    32.3,
+    37.6,
+    34.7,
+    33.7,
+    39.1,
+    34
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 2.962584,
+   "notes": 100,
+   "phase": "idle_main_stall",
+   "samples": [
+    3.3,
+    2.9,
+    3,
+    3.1,
+    2.9,
+    3.1,
+    2.5
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 43.735833,
+   "notes": 100,
+   "phase": "idle_wall",
+   "samples": [
+    42.5,
+    41.8,
+    48.7,
+    44.2,
+    42.8,
+    50.3,
+    43.7
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 77.55399999999968,
+   "notes": 100,
+   "phase": "receive_main_cpu",
+   "samples": [
+    77,
+    71.4,
+    89.6,
+    77.4,
+    77.6,
+    87.8,
+    78.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 45.59025,
+   "notes": 100,
+   "phase": "receive_main_stall",
+   "samples": [
+    44.9,
+    42,
+    51.1,
+    45.5,
+    45.6,
+    49.9,
+    46
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 133.726375,
+   "notes": 100,
+   "phase": "receive_wall",
+   "samples": [
+    143.8,
+    121.8,
+    150.6,
+    131.4,
+    132.8,
+    149.2,
+    133.7
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 33.37699999999977,
+   "notes": 100,
+   "phase": "send_main_cpu",
+   "samples": [
+    33.4,
+    30.3,
+    33.5,
+    33.9,
+    32.4,
+    31.9,
+    36.6
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 3.496791,
+   "notes": 100,
+   "phase": "send_main_stall",
+   "samples": [
+    3.8,
+    3.5,
+    8.4,
+    2.2,
+    3.4,
+    8.2,
+    3.1
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 5000,
+   "median": 140.843,
+   "notes": 100,
+   "phase": "send_wall",
+   "samples": [
+    155.4,
+    124.3,
+    142,
+    140.8,
+    132.3,
+    128.4,
+    147.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 248.76899999999935,
+   "notes": 1000,
+   "phase": "idle_main_cpu",
+   "samples": [
+    248.8,
+    258.2,
+    246.1,
+    247.3,
+    269.3,
+    309,
+    231.4
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 17.432958,
+   "notes": 1000,
+   "phase": "idle_main_stall",
+   "samples": [
+    17.4,
+    18.3,
+    17.4,
+    17.4,
+    21.8,
+    24.1,
+    16.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 312.916584,
+   "notes": 1000,
+   "phase": "idle_wall",
+   "samples": [
+    308.5,
+    330.8,
+    312.9,
+    307.8,
+    335.7,
+    398.4,
+    301
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 360.4139999999987,
+   "notes": 1000,
+   "phase": "receive_main_cpu",
+   "samples": [
+    369.1,
+    363.6,
+    355.7,
+    350.1,
+    350.9,
+    360.4,
+    363.4
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 145.233333,
+   "notes": 1000,
+   "phase": "receive_main_stall",
+   "samples": [
+    155,
+    151.2,
+    145.2,
+    141.3,
+    140.4,
+    142.2,
+    154.4
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 554.596,
+   "notes": 1000,
+   "phase": "receive_wall",
+   "samples": [
+    600.2,
+    556.5,
+    550.3,
+    554.6,
+    541.3,
+    552,
+    559.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 217.99700000000044,
+   "notes": 1000,
+   "phase": "send_main_cpu",
+   "samples": [
+    263.5,
+    213.3,
+    204.1,
+    209.6,
+    218,
+    251.5,
+    243.8
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 15.9075,
+   "notes": 1000,
+   "phase": "send_main_stall",
+   "samples": [
+    21.4,
+    18.4,
+    13.3,
+    13.8,
+    15.4,
+    19.1,
+    15.9
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 574.461291,
+   "notes": 1000,
+   "phase": "send_wall",
+   "samples": [
+    694,
+    562.5,
+    536.7,
+    555.4,
+    574.5,
+    661.4,
+    673.5
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 554.914999999994,
+   "notes": 2000,
+   "phase": "idle_main_cpu",
+   "samples": [
+    527.4,
+    557.3,
+    557,
+    554.9,
+    516.8,
+    523.6,
+    557.2
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 39.600709,
+   "notes": 2000,
+   "phase": "idle_main_stall",
+   "samples": [
+    39.4,
+    39.6,
+    43.2,
+    47.2,
+    38.1,
+    35.9,
+    43
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 738.511916,
+   "notes": 2000,
+   "phase": "idle_wall",
+   "samples": [
+    718.3,
+    764.8,
+    753.2,
+    772.3,
+    706.8,
+    703.9,
+    738.5
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 642.9930000000041,
+   "notes": 2000,
+   "phase": "receive_main_cpu",
+   "samples": [
+    676.4,
+    736.2,
+    581.2,
+    577.4,
+    643,
+    843.7,
+    584.6
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 187.634333,
+   "notes": 2000,
+   "phase": "receive_main_stall",
+   "samples": [
+    199.3,
+    226.6,
+    152.3,
+    153.4,
+    187.6,
+    326.7,
+    165.2
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 992.547041,
+   "notes": 2000,
+   "phase": "receive_wall",
+   "samples": [
+    1102.8,
+    1139.6,
+    880.5,
+    875.7,
+    992.5,
+    1286.3,
+    893.2
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 412.659000000005,
+   "notes": 2000,
+   "phase": "send_main_cpu",
+   "samples": [
+    485.3,
+    465.5,
+    415.9,
+    412,
+    412.7,
+    403.8,
+    403
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 33.010666,
+   "notes": 2000,
+   "phase": "send_main_stall",
+   "samples": [
+    38.1,
+    39.4,
+    32.3,
+    33,
+    33.3,
+    31.6,
+    30
+   ]
+  },
+  {
+   "benchmark": "cloudkit_warm_sync",
+   "keystrokes": 20000,
+   "median": 867.0005,
+   "notes": 2000,
+   "phase": "send_wall",
+   "samples": [
+    1094.5,
+    982.5,
+    867,
+    869,
+    860.9,
+    864.1,
+    863.1
+   ]
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 138.74399662017822,
+   "notes": 1000,
+   "phase": "at_bootstrap_end",
+   "samples": [
+    18.4,
+    144.1,
+    138.7
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 185.5989694595337,
+   "notes": 1000,
+   "phase": "at_catalog_accepted",
+   "samples": [
+    44.1,
+    190.7,
+    185.6
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 3.27301025390625,
+   "notes": 1000,
+   "phase": "at_checkpoints_loaded",
+   "samples": [
+    3.4,
+    3.3,
+    2.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 652.2300243377686,
+   "notes": 1000,
+   "phase": "at_final_scan_end",
+   "samples": [
+    567.4,
+    652.2,
+    698.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 251.46901607513428,
+   "notes": 1000,
+   "phase": "at_history_check_end",
+   "samples": [
+    130.3,
+    256.8,
+    251.5
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 189.38100337982178,
+   "notes": 1000,
+   "phase": "at_history_check_start",
+   "samples": [
+    49.6,
+    194.4,
+    189.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 593.6520099639893,
+   "notes": 1000,
+   "phase": "at_outgoing_scan_end",
+   "samples": [
+    506.3,
+    593.7,
+    628.6
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 480.1400899887085,
+   "notes": 1000,
+   "phase": "at_page_applied",
+   "samples": [
+    384.5,
+    480.1,
+    494.7
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 409.07609462738037,
+   "notes": 1000,
+   "phase": "at_page_fetch_returned",
+   "samples": [
+    305.9,
+    409.1,
+    414.3
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 543.9510345458984,
+   "notes": 1000,
+   "phase": "at_page_received",
+   "samples": [
+    453.2,
+    544,
+    569.2
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 652.8470516204834,
+   "notes": 1000,
+   "phase": "at_pass_end",
+   "samples": [
+    568,
+    652.8,
+    699.2
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 187.038833,
+   "notes": 1000,
+   "phase": "open",
+   "samples": [
+    238,
+    187,
+    183.3
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 655.582291,
+   "notes": 1000,
+   "phase": "pass",
+   "samples": [
+    571,
+    655.6,
+    702.9
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 0,
+   "median": 10,
+   "notes": 1000,
+   "phase": "requests",
+   "samples": [
+    10,
+    10,
+    10
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 597.133994102478,
+   "notes": 1000,
+   "phase": "at_bootstrap_end",
+   "samples": [
+    489.4,
+    597.1,
+    619.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 636.605978012085,
+   "notes": 1000,
+   "phase": "at_catalog_accepted",
+   "samples": [
+    512.6,
+    636.6,
+    665.2
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 2.2760629653930664,
+   "notes": 1000,
+   "phase": "at_checkpoints_loaded",
+   "samples": [
+    2.3,
+    2.2,
+    2.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1856.3969135284424,
+   "notes": 1000,
+   "phase": "at_final_scan_end",
+   "samples": [
+    1713.2,
+    1951,
+    1856.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 693.2590007781982,
+   "notes": 1000,
+   "phase": "at_history_check_end",
+   "samples": [
+    572,
+    693.3,
+    728.1
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 639.7709846496582,
+   "notes": 1000,
+   "phase": "at_history_check_start",
+   "samples": [
+    515.8,
+    639.8,
+    668.7
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1803.7559986114502,
+   "notes": 1000,
+   "phase": "at_outgoing_scan_end",
+   "samples": [
+    1652.3,
+    1882,
+    1803.8
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1701.6159296035767,
+   "notes": 1000,
+   "phase": "at_page_applied",
+   "samples": [
+    1543.2,
+    1743.4,
+    1701.6
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1641.6839361190796,
+   "notes": 1000,
+   "phase": "at_page_fetch_returned",
+   "samples": [
+    1482.6,
+    1651.1,
+    1641.7
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1758.3339214324951,
+   "notes": 1000,
+   "phase": "at_page_received",
+   "samples": [
+    1600.6,
+    1824.5,
+    1758.3
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1856.9709062576294,
+   "notes": 1000,
+   "phase": "at_pass_end",
+   "samples": [
+    1714.1,
+    1951.7,
+    1857
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 525.617875,
+   "notes": 1000,
+   "phase": "open",
+   "samples": [
+    527.3,
+    525.6,
+    515.9
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 1859.371458,
+   "notes": 1000,
+   "phase": "pass",
+   "samples": [
+    1717.3,
+    1955.4,
+    1859.4
+   ],
+   "versions": 3
+  },
+  {
+   "benchmark": "cloudkit_receive_small_change",
+   "cleanup": false,
+   "latency_ms": 150,
+   "median": 10,
+   "notes": 1000,
+   "phase": "requests",
+   "samples": [
+    10,
+    10,
+    10
+   ],
+   "versions": 3
+  }
+ ],
+ "before_revision": "4f8cf8ec",
+ "description": "Sync pass benchmarks before and after keeping sync work off the main thread. Release build, fake CloudKit server, fictional notes, 7 samples (warm) / 3 samples (receive).",
+ "machine": "Apple M3 Max, macOS 27.2.1"
+}

@@ -322,9 +322,9 @@ final class NotebookWorkspaceSchedulingTests: XCTestCase {
         await workspace.receiveCloudActivity(
             .remoteChanges(recordCount: 1, deletionCount: 0, reason: .scheduled)
         )
-        // The ten-second idle delay after typing has not passed yet.
+        // The five-second idle delay after typing has not passed yet.
         try await waitUntil { self.clock.sleeperCount == 1 }
-        XCTAssertEqual(clock.advance(by: .seconds(9)), 0)
+        XCTAssertEqual(clock.advance(by: .seconds(4)), 0)
         XCTAssertTrue(workspace.hasPendingRefresh)
         let deferred = await transport.fetchCount
         XCTAssertEqual(deferred, baseline)

@@ -13,7 +13,7 @@ public struct NotebookSyncSchedule: Sendable {
     public var hasPending: Bool { firstRequest != nil }
 
     public init(
-        idleDelay: Duration = .seconds(10),
+        idleDelay: Duration = .seconds(5),
         maximumDelay: Duration = .seconds(60),
         coalescingDelay: Duration = .milliseconds(750)
     ) {

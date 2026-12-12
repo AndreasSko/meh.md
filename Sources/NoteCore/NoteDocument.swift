@@ -982,6 +982,48 @@ final class NoteDocument {
         )
     }
 
+    /// The changes `remote` adds to `base`, encoded for `applyChanges`, or
+    /// nil when it adds none. Both decode and merge here, so callers can run
+    /// this away from the document they will apply the result to.
+    static func changes(
+        in remote: NoteSnapshot, missingFrom base: NoteSnapshot
+    ) throws -> Data? {
+        let incoming = try NoteDocument(snapshot: remote)
+        let merged = try NoteDocument(snapshot: base)
+        let baseHeads = merged.document.heads()
+        try merged.merge(incoming)
+        guard merged.document.heads() != baseHeads else { return nil }
+        return try merged.document.encodeChangesSince(heads: baseHeads)
+    }
+
+    /// Whether the two histories have a change in common. A head one side
+    /// already has answers that without listing either history, as when
+    /// one side only adds changes to the other.
+    private func sharesHistory(with other: NoteDocument) -> Bool {
+        if other.document.heads().contains(where: { document.change(hash: $0) != nil })
+            || document.heads().contains(where: { other.document.change(hash: $0) != nil }) {
+            return true
+        }
+        return !historyHashes.isDisjoint(with: other.historyHashes)
+    }
+
+    /// Whether every one of these change hashes is in this history.
+    func contains(heads: Set<String>) -> Bool {
+        guard let hashes = NotebookHistoryChecker.changeHashes(heads) else { return false }
+        // Reading a change copies its contents, which takes long for a
+        // large one, so current heads are matched first.
+        let current = document.heads()
+        return hashes.allSatisfy { current.contains($0) || document.change(hash: $0) != nil }
+    }
+
+    /// Applies changes from `changes(in:missingFrom:)`. Changes this
+    /// document already has are skipped. Throws unless the result holds
+    /// every head the changes were meant to bring.
+    func applyChanges(_ encoded: Data, reaching heads: Set<String>) throws {
+        try document.applyEncodedChanges(encoded: encoded)
+        guard contains(heads: heads) else { throw SyncError.invalidRecord }
+    }
+
     func fork() throws -> NoteDocument {
         try NoteDocument(validating: document.fork())
     }
@@ -993,7 +1035,7 @@ final class NoteDocument {
         // ObjId's opaque bytes may contain replica-local lookup hints. Shared
         // change hashes, rather than byte equality of handles from different
         // Document instances, establish a common persisted history.
-        guard !historyHashes.isDisjoint(with: other.historyHashes) else {
+        guard sharesHistory(with: other) else {
             throw SyncError.disconnectedHistory
         }
         try document.merge(other: other.document)

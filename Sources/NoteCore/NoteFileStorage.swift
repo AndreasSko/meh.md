@@ -37,12 +37,23 @@ public actor NoteFileStorage: NoteStorage {
     /// The bytes this storage last wrote and decoded. While the current file
     /// still holds exactly them, the next save does not decode it again.
     private var lastWritten: ValidatedSnapshot?
+    /// Heads of the versions `lastWritten` replaced, oldest first. A write
+    /// only replaces a version whose heads are in the new history, so all of
+    /// these are in the history of `lastWritten`'s bytes.
+    private var replacedHeads: [Set<String>] = []
+    private static let replacedHeadsLimit = 256
 
     public init(directory: URL) {
         currentURL = directory.appendingPathComponent("note.automerge")
         previousURL = directory.appendingPathComponent(
             "note.previous.automerge"
         )
+    }
+
+    /// For callers that keep the URLs, which take long to build.
+    init(currentURL: URL, previousURL: URL) {
+        self.currentURL = currentURL
+        self.previousURL = previousURL
     }
 
     public func load() -> NoteLoadResult {
@@ -95,6 +106,21 @@ public actor NoteFileStorage: NoteStorage {
                 previous: previous.failure
             )
         )
+    }
+
+    /// Whether these bytes' history holds every one of `heads`, when that
+    /// is known without decoding them: they are the bytes this storage last
+    /// wrote, and `heads` are theirs or those of versions they replaced.
+    /// Nil means unknown, not missing.
+    func knownHistory(of data: Data, contains heads: Set<String>) -> Bool? {
+        guard let lastWritten, lastWritten.snapshot.data == data else { return nil }
+        if heads.isSubset(of: lastWritten.snapshot.heads) { return true }
+        var remaining = heads.subtracting(lastWritten.snapshot.heads)
+        for replaced in replacedHeads.reversed() {
+            remaining.subtract(replaced)
+            if remaining.isEmpty { return true }
+        }
+        return nil
     }
 
     public func save(_ snapshot: NoteSnapshot) throws {
@@ -265,6 +291,7 @@ public actor NoteFileStorage: NoteStorage {
         try DurableFileIO.writeAndSync(snapshot.data, to: temporary)
         try afterStage(.temporarySynced)
 
+        var replaced: [Set<String>] = []
         switch candidate(at: currentURL, reusing: lastWritten) {
         case .absent:
             break
@@ -273,9 +300,14 @@ public actor NoteFileStorage: NoteStorage {
             guard currentSnapshot.noteID == incoming.noteID else {
                 throw NoteFileStorageError.noteIdentityMismatch
             }
-            guard currentSnapshot.heads.isSubset(of: incoming.historyHeads) else {
+            // Looks up each head instead of listing the whole history.
+            guard incoming.contains(heads: currentSnapshot.heads) else {
                 throw NoteFileStorageError.disconnectedHistory
             }
+            if let lastWritten, lastWritten.snapshot.data == currentSnapshot.data {
+                replaced = replacedHeads
+            }
+            replaced.append(currentSnapshot.heads)
             try DurableFileIO.writeAndSync(
                 currentSnapshot.data,
                 to: previousTemporary
@@ -291,6 +323,7 @@ public actor NoteFileStorage: NoteStorage {
         }
 
         try DurableFileIO.renameReplacing(temporary, with: currentURL)
+        replacedHeads = Array(replaced.suffix(Self.replacedHeadsLimit))
         lastWritten = ValidatedSnapshot(NoteSnapshot(
             data: snapshot.data, heads: incoming.heads, noteID: incoming.noteID
         ))

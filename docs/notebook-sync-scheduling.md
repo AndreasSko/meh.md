@@ -9,8 +9,10 @@ APNs entitlements and the iOS remote-notification background mode.
 ## Triggers and durability
 
 - Local note saves retain their 1-second idle / 5-second maximum delay.
-  Automatic exchanges wait until 10 seconds after the last local edit, with
-  a 60-second maximum from the first pending request. Further edits or cloud
+  Automatic exchanges wait until 5 seconds after the last local edit, with
+  a 60-second maximum from the first pending request. This was 10 seconds
+  until a pass's main-thread work became small enough to run more often;
+  see [sync performance](sync-performance.md). Further edits or cloud
   events do not reset that maximum. With no recent typing, requests retain
   the short 750-millisecond coalescing delay.
 - Saved changes, foreground activation, incoming cloud activity, connectivity
@@ -64,10 +66,8 @@ Apple decides when background work and silent notifications can run. Delivery
 can be delayed. The 60-second cap bounds the app's typing-related delay;
 server cooldowns, an active exchange, and background limits can take longer.
 CloudKit may transfer already queued data independently of this app scheduler.
-This changes when main-thread reconciliation starts; it does not move that
-work off the main thread. Force-quitting an app must not be treated as a
-promise of
-background synchronization. Local editing remains available when CloudKit is
+Force-quitting an app must not be treated as a promise of background
+synchronization. Local editing remains available when CloudKit is
 unavailable. No cloud reset or single-note compatibility bridge is introduced.
 
 Deterministic tests exercise durable state, retry decisions, activity delivery,

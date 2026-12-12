@@ -428,6 +428,49 @@ public final class NoteSession {
         queueSave()
     }
 
+    /// Same result as `mergeRemote`, for a note being edited. Decoding and
+    /// merging the received version take long for a long history, so they
+    /// run away from the main thread against the last saved version. The
+    /// live document then only applies the changes that were missing. It
+    /// holds every change of the saved version, so none can be left out.
+    func mergeRemoteInBackground(_ snapshot: NoteSnapshot) async throws {
+        guard isEditingEnabled, let document, let base = persistedSnapshot,
+              base.noteID == document.noteID, snapshot.noteID == document.noteID
+        else { return try mergeRemote(snapshot) }
+        if snapshot.heads == document.heads,
+           snapshot == persistedSnapshot || snapshot == cachedSnapshot?.snapshot {
+            return
+        }
+        let changes: Data?
+        do {
+            changes = try await Self.changes(in: snapshot, missingFrom: base)
+        } catch SyncError.disconnectedHistory {
+            // Unsaved changes may connect the two histories; check those.
+            return try mergeRemote(snapshot)
+        }
+        // A reload or recovery may have replaced the document meanwhile.
+        guard isEditingEnabled, let current = self.document, current === document,
+              current.contains(heads: base.heads)
+        else { return try mergeRemote(snapshot) }
+        guard let changes else { return }
+        let before = current.heads
+        do {
+            try current.applyChanges(changes, reaching: snapshot.heads)
+        } catch {
+            // Should never happen; a full merge on this thread still works.
+            try current.merge(NoteDocument(snapshot: snapshot))
+        }
+        guard current.heads != before else { return }
+        text = try current.text
+        queueSave()
+    }
+
+    @concurrent nonisolated private static func changes(
+        in remote: NoteSnapshot, missingFrom base: NoteSnapshot
+    ) async throws -> Data? {
+        try NoteDocument.changes(in: remote, missingFrom: base)
+    }
+
     /// A catalog can arrive before its note body. Install that first body in
     /// the registered session so an open editor observes the durable result.
     /// Other blocked states still require explicit recovery.
