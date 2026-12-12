@@ -290,6 +290,10 @@ final class NotebookLinkState {
                      recentIDs: [UUID] = [], thenRecent: Bool = false,
                      targets: SuggestionTargets = .notes) -> [NotebookLinkNote] {
         // Rendering and arrow keys ask for the same list on every keystroke.
+        // Read before the cache, so a view drawing a cached list still
+        // redraws when a refresh changes it.
+        let notes = targets == .files ? [] : notes
+        let files = targets == .notes ? [] : files
         let key = SuggestionKey(query: query, excludedID: excludedID, recentIDs: recentIDs,
                                 thenRecent: thenRecent, targets: targets)
         if let cached = suggestionCache, cached.key == key { return cached.notes }
