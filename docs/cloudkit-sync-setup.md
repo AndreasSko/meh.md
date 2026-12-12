@@ -52,6 +52,21 @@ with its snapshots, including engine background uploads. See the
 [upgrade safety and rollout contract](notebook-upgrade-safety.md) for local
 editing while paused, devices running older releases, and live acceptance.
 
+## Change records
+
+[Change records](sync-change-records.md) add one optional field to
+`AutomergeNotebookSnapshotV2`. Production rejects a record with a field it
+doesn't know, so deploy it before releasing the version that sends them:
+
+| Field | CloudKit type |
+| --- | --- |
+| `base` | Bytes |
+
+Development creates the field the first time an iCloud Dev build sends a
+change record: type into a long note on one device and let it sync twice.
+Then deploy the schema and confirm a change record syncs with a
+Production TestFlight build.
+
 ## Attachments
 
 [Attachments](attachments.md) live in their own private zone,

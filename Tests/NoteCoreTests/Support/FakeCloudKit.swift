@@ -85,6 +85,7 @@ final class FakeCloudKitServer: @unchecked Sendable, CloudKitAccountClient,
     private var zoneChangesPage: Int?
     private var cloudMutationCount = 0
     private var acceptedAtomicSaveBatches: [[String]] = []
+    private var savedNoteBytes = 0
     private let changeTagKey = "fakeServerChangeTag"
 
     init(directory: URL) throws {
@@ -202,6 +203,11 @@ final class FakeCloudKitServer: @unchecked Sendable, CloudKitAccountClient,
     func resetFetchMeasurements() {
         locked { fetchedCount = 0; fetchedBytes = 0 }
     }
+
+    var storedRecords: [CKRecord] { locked { Array(records.values) } }
+
+    /// Asset bytes of every note record saved so far, as uploaded.
+    var uploadedNoteBytes: Int { locked { savedNoteBytes } }
 
     var storedAssetBytes: Int {
         locked { records.values.reduce(0) { $0 + assetBytes(of: $1) } }
@@ -412,6 +418,7 @@ final class FakeCloudKitServer: @unchecked Sendable, CloudKitAccountClient,
                     continue
                 }
                 let stored = try retainAssets(of: record)
+                if (record["kind"] as? String) == "note" { savedNoteBytes += assetBytes(of: stored) }
                 stored[changeTagKey] = UUID().uuidString
                 records[record.recordID] = stored
                 sequence += 1
@@ -591,6 +598,7 @@ final class FakeCloudKitServer: @unchecked Sendable, CloudKitAccountClient,
                 ))
             }
             let stored = try retainAssets(of: record)
+            if (record["kind"] as? String) == "note" { savedNoteBytes += assetBytes(of: stored) }
             stored[changeTagKey] = UUID().uuidString
             records[record.recordID] = stored
             sequence += 1

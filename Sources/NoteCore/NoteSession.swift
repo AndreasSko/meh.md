@@ -465,6 +465,34 @@ public final class NoteSession {
         queueSave()
     }
 
+    /// Applies a received change record to the open note, or returns false
+    /// when the saved note lacks the changes it builds on. The record is
+    /// checked against the saved note away from the main thread first; only
+    /// its few changes are applied here, after any unsaved typing.
+    func applyRemoteChanges(_ record: SyncRecord) async throws -> Bool {
+        try await flush()
+        guard isEditingEnabled, let document, let base = persistedSnapshot,
+              base.noteID == document.noteID, record.snapshot.noteID == document.noteID
+        else { throw SyncError.localSaveRequired }
+        guard let changes = try await Self.check(record, against: base) else { return false }
+        guard !changes.isEmpty else { return true }
+        guard isEditingEnabled, let current = self.document, current === document,
+              current.contains(heads: base.heads)
+        else { throw SyncError.localSaveRequired }
+        let before = current.heads
+        try current.applyChanges(changes, reaching: record.snapshot.heads)
+        guard current.heads != before else { return true }
+        text = try current.text
+        queueSave()
+        return true
+    }
+
+    @concurrent nonisolated private static func check(
+        _ record: SyncRecord, against base: NoteSnapshot
+    ) async throws -> Data? {
+        try NoteDocument.verifiedChanges(of: record, to: base)
+    }
+
     @concurrent nonisolated private static func changes(
         in remote: NoteSnapshot, missingFrom base: NoteSnapshot
     ) async throws -> Data? {

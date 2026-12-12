@@ -1408,6 +1408,10 @@ struct CloudKitRecordCodec: @unchecked Sendable {
             record["documentID"] = value.snapshot.noteID.uuidString
         }
         record["heads"] = try JSONEncoder().encode(value.snapshot.heads)
+        if let base = value.base {
+            guard mode == .notebook else { throw CloudKitSyncTransportError.invalidRemoteRecord }
+            record["base"] = try JSONEncoder().encode(base)
+        }
         record["document"] = CKAsset(fileURL: assetURL)
         return record
     }
@@ -1526,9 +1530,20 @@ struct CloudKitRecordCodec: @unchecked Sendable {
             heads: try JSONDecoder().decode(Set<String>.self, from: headsData),
             noteID: documentID
         )
+        let base: Set<String>?
+        if let baseData = record["base"] {
+            guard version == 2, kind == .note, let baseData = baseData as? Data,
+                  let decoded = try? JSONDecoder().decode(Set<String>.self, from: baseData)
+            else { throw CloudKitSyncTransportError.invalidRemoteRecord }
+            base = decoded
+        } else {
+            base = nil
+        }
         let value: SyncRecord
         if version == 1 {
             value = SyncRecord(snapshot: snapshot)
+        } else if kind == .note, let notebookID, let base {
+            value = SyncRecord(changes: snapshot, since: base, notebookID: notebookID)
         } else if kind == .note, let notebookID {
             value = SyncRecord(snapshot: snapshot, notebookID: notebookID)
         } else if kind == .catalog, let notebookID,
@@ -2812,6 +2827,11 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
             }
         }
         try await verifyAccount()
+        // Refused before the outbox, so an early change record isn't queued
+        // and can't fail later publications. The fenced batch checks again.
+        if records.contains(where: \.isChanges), try await changeRecordFormat() != .accepted {
+            throw SyncError.invalidRecord
+        }
         let deletedNoteIDs = await store.snapshot().deletedNoteIDs
         let suppressedIDs = Set(records.compactMap { record in
             record.kind == .note
@@ -2943,6 +2963,13 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
             await endExchange()
             throw error
         }
+    }
+
+    public func changeRecordFormat() async throws -> SyncChangeRecordFormat {
+        guard mode == .notebook else { return .unsupported }
+        try assertActive()
+        return try await currentNotebookGate().minimumReaderVersion >= 3
+            ? .accepted : .needsFormat
     }
 
     public func endExchange() async {
@@ -4102,6 +4129,12 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                       value.kind == .catalog else { return nil }
                 return (try NotebookSyncFormat.version(of: value), value.id)
             }.max { $0.version < $1.version }
+            // Change records need a format that every reader of this zone
+            // understands, raised by an earlier publication.
+            if records.contains(where: { outbox[$0.recordID.recordName]?.isChanges == true }),
+               gate.minimumReaderVersion < 3 {
+                throw SyncError.invalidRecord
+            }
             try gate.publish(
                 on: canonical,
                 catalogVersion: candidate?.version,

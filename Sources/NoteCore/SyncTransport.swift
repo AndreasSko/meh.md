@@ -1,3 +1,4 @@
+import Automerge
 import CryptoKit
 import Foundation
 import Synchronization
@@ -15,13 +16,18 @@ public struct SyncRecord: Codable, Equatable, Sendable {
     public let protocolVersion: Int
     public let kind: SyncDocumentKind
     public let notebookID: UUID?
+    /// nil for a full copy. Otherwise `snapshot.data` holds only the note's
+    /// changes since these heads, and `snapshot.heads` the heads they reach.
+    /// Format 3 notebooks may hold such records; see `NotebookSyncFormat`.
+    public let base: Set<String>?
 
     public init(snapshot: NoteSnapshot) {
         self.snapshot = snapshot
         protocolVersion = 1
         kind = .note
         notebookID = nil
-        id = Self.digest(snapshot: snapshot, kind: .note, notebookID: nil)
+        base = nil
+        id = Self.digest(snapshot: snapshot, kind: .note, notebookID: nil, base: nil)
     }
 
     public init(snapshot: NoteSnapshot, notebookID: UUID) {
@@ -29,8 +35,21 @@ public struct SyncRecord: Codable, Equatable, Sendable {
         protocolVersion = 2
         kind = .note
         self.notebookID = notebookID
-        id = Self.digest(snapshot: snapshot, kind: .note, notebookID: notebookID)
+        base = nil
+        id = Self.digest(snapshot: snapshot, kind: .note, notebookID: notebookID, base: nil)
     }
+
+    /// A note's changes since `base`, from `encodeChangesSince`.
+    public init(changes: NoteSnapshot, since base: Set<String>, notebookID: UUID) {
+        snapshot = changes
+        protocolVersion = 2
+        kind = .note
+        self.notebookID = notebookID
+        self.base = base
+        id = Self.digest(snapshot: changes, kind: .note, notebookID: notebookID, base: base)
+    }
+
+    public var isChanges: Bool { base != nil }
 
     public init(catalog: NotebookCatalogSnapshot) {
         snapshot = NoteSnapshot(
@@ -38,7 +57,8 @@ public struct SyncRecord: Codable, Equatable, Sendable {
         protocolVersion = 2
         kind = .catalog
         notebookID = catalog.notebookID
-        id = Self.digest(snapshot: snapshot, kind: .catalog, notebookID: notebookID)
+        base = nil
+        id = Self.digest(snapshot: snapshot, kind: .catalog, notebookID: notebookID, base: nil)
     }
 
     public var catalogSnapshot: NotebookCatalogSnapshot? {
@@ -71,8 +91,16 @@ public struct SyncRecord: Codable, Equatable, Sendable {
     /// Checks that the ID matches the record's contents and kind, without
     /// reading the document. Much faster than `validate()`.
     func validateIdentity() throws {
-        guard id == Self.digest(snapshot: snapshot, kind: kind, notebookID: notebookID) else {
+        guard id == Self.digest(
+            snapshot: snapshot, kind: kind, notebookID: notebookID, base: base
+        ) else {
             throw SyncError.invalidRecord
+        }
+        if let base {
+            guard protocolVersion == 2, kind == .note, !base.isEmpty, !snapshot.heads.isEmpty,
+                  NotebookHistoryChecker.changeHashes(base) != nil,
+                  NotebookHistoryChecker.changeHashes(snapshot.heads) != nil
+            else { throw SyncError.invalidRecord }
         }
         switch protocolVersion {
         case 1:
@@ -151,6 +179,11 @@ public struct SyncRecord: Codable, Equatable, Sendable {
     private func validatedContents() throws -> NotebookCatalogDocument? {
         try validateIdentity()
         switch kind {
+        case .note where isChanges:
+            // Without the changes they build on, these can only be parsed;
+            // applying them checks that they reach their heads.
+            try Document().applyEncodedChanges(encoded: snapshot.data)
+            return nil
         case .note:
             _ = try NoteDocument(snapshot: snapshot)
             return nil
@@ -160,13 +193,19 @@ public struct SyncRecord: Codable, Equatable, Sendable {
         }
     }
 
-    private static func digest(snapshot: NoteSnapshot, kind: SyncDocumentKind, notebookID: UUID?)
-        -> String
-    {
+    private static func digest(
+        snapshot: NoteSnapshot, kind: SyncDocumentKind, notebookID: UUID?, base: Set<String>?
+    ) -> String {
         var hasher = SHA256()
         if let notebookID {
             hasher.update(data: Data(
                 "meh-notebook-v2\n\(kind.rawValue)\n\(notebookID.uuidString)\n\(snapshot.noteID.uuidString)\n"
+                    .utf8))
+        }
+        if let base {
+            // Binds the base and heads, which full copies carry in their bytes.
+            hasher.update(data: Data(
+                "changes\n\(base.sorted().joined(separator: ","))\n\(snapshot.heads.sorted().joined(separator: ","))\n"
                     .utf8))
         }
         hasher.update(data: snapshot.data)
@@ -174,7 +213,7 @@ public struct SyncRecord: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, snapshot, protocolVersion, kind, notebookID
+        case id, snapshot, protocolVersion, kind, notebookID, base
     }
 
     public init(from decoder: any Decoder) throws {
@@ -187,6 +226,7 @@ public struct SyncRecord: Codable, Equatable, Sendable {
             ? try values.decode(SyncDocumentKind.self, forKey: .kind)
             : try values.decodeIfPresent(SyncDocumentKind.self, forKey: .kind) ?? .note
         notebookID = try values.decodeIfPresent(UUID.self, forKey: .notebookID)
+        base = try values.decodeIfPresent(Set<String>.self, forKey: .base)
         if protocolVersion == 2 && !values.contains(.kind) { throw SyncError.invalidRecord }
     }
 
@@ -198,6 +238,7 @@ public struct SyncRecord: Codable, Equatable, Sendable {
             try values.encode(protocolVersion, forKey: .protocolVersion)
             try values.encode(kind, forKey: .kind)
             try values.encodeIfPresent(notebookID, forKey: .notebookID)
+            try values.encodeIfPresent(base, forKey: .base)
         }
     }
 }
@@ -265,6 +306,16 @@ public struct SyncSnapshotMaintenanceStatus: Sendable, Equatable {
         self.hasNewSnapshotsSinceLastCleanup = hasNewSnapshotsSinceLastCleanup
         self.skippedRecordCount = skippedRecordCount
     }
+}
+
+public enum SyncChangeRecordFormat: Sendable, Equatable {
+    /// The backend stores only full copies.
+    case unsupported
+    /// The storage may be read by a device that doesn't understand change
+    /// records. Publishing a format 3 catalog raises its requirement.
+    case needsFormat
+    /// Every device that reads the storage understands change records.
+    case accepted
 }
 
 /// Distinguishes local receive verification from awaiting a cloud response.
@@ -343,6 +394,8 @@ public protocol SyncTransport: Sendable {
     func setDiagnosticsHandler(
         _ handler: (@Sendable (String, [String: Int]) async -> Void)?
     ) async
+    /// Whether change records (`SyncRecord.base`) may be published.
+    func changeRecordFormat() async throws -> SyncChangeRecordFormat
     /// The earliest useful retry time known by the transport.
     func retryNotBefore() async -> Date?
     /// Repairs made while opening saved transport state, for the event log.
@@ -396,6 +449,8 @@ extension SyncTransport {
     ) async {}
 
     public func retryNotBefore() async -> Date? { nil }
+
+    public func changeRecordFormat() async throws -> SyncChangeRecordFormat { .unsupported }
 
     public func storedDocumentIDs(notebookID: UUID) async throws -> Set<UUID>? { nil }
 

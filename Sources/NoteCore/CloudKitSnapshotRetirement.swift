@@ -17,7 +17,8 @@ extension CloudKitTransportState {
         }
         return try inbox.filter { candidate in
             try Task.checkCancellation()
-            guard !remoteDeletedSnapshotIDs.contains(candidate.id),
+            guard !candidate.isChanges,
+                  !remoteDeletedSnapshotIDs.contains(candidate.id),
                   !unresolvedRemoteDeletionRecordIDs.contains(candidate.id) else {
                 return false
             }
@@ -46,7 +47,8 @@ extension CloudKitTransportState {
             // Confirmation is useful only for an exact buffered record that
             // has not itself been deleted during the remote read. Rebuilding
             // every other candidate's history cannot strengthen this proof.
-            guard !remoteDeletedSnapshotIDs.contains(confirmed.id),
+            guard !confirmed.isChanges,
+                  !remoteDeletedSnapshotIDs.contains(confirmed.id),
                   !unresolvedRemoteDeletionRecordIDs.contains(confirmed.id),
                   inbox.contains(confirmed) else { continue }
             let deletedRecords = inbox.filter {
@@ -77,6 +79,7 @@ func snapshotHistoryIdentityMatches(
 /// For records that already passed full validation, as the transport
 /// stores them: a catalog's history without reading its items again.
 func storedSnapshotHistoryChangeHashes(_ record: SyncRecord) throws -> Set<String> {
+    if record.isChanges { return changeRecordWitness(record) }
     if let catalog = record.catalogSnapshot {
         return try NotebookCatalogDocument.historyHeads(inValidated: catalog)
     }
@@ -84,6 +87,7 @@ func storedSnapshotHistoryChangeHashes(_ record: SyncRecord) throws -> Set<Strin
 }
 
 func snapshotHistoryChangeHashes(_ record: SyncRecord) throws -> Set<String> {
+    if record.isChanges { return changeRecordWitness(record) }
     if let catalog = record.catalogSnapshot {
         return try NotebookCatalogDocument(snapshot: catalog).historyHeads
     }

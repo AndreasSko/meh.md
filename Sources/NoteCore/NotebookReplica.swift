@@ -786,6 +786,26 @@ public final class NotebookReplica {
         }
     }
 
+    /// The notebook format this device's catalog requires.
+    var catalogFormat: UInt64 {
+        get throws {
+            guard let catalog else { throw NotebookReplicaError.notJoined }
+            return try catalog.schemaVersion
+        }
+    }
+
+    /// Raises the catalog's format. Sync publishes the catalog and the
+    /// storage's format requirement together.
+    func raiseCatalogFormat(to version: UInt64) async throws {
+        try await withCatalogWrite {
+            guard let catalog = self.catalog else { throw NotebookReplicaError.notJoined }
+            guard try catalog.schemaVersion < version else { return }
+            let next = try catalog.fork()
+            try next.raiseSchemaVersion(to: version)
+            _ = try await self.persistCatalog(next)
+        }
+    }
+
     public func isSnippetSource(_ id: UUID) -> Bool {
         snippetSources.contains { $0.id == id }
     }
@@ -2121,6 +2141,179 @@ public final class NotebookReplica {
             throw SyncError.identityConflict
         }
         if try deletedIDs.contains(id) { return }
+        guard record.isChanges else {
+            try await applyNote(record)
+            try await applyHeldChanges(for: id)
+            return
+        }
+        guard try await applyChanges(record) else {
+            // The changes it builds on arrive in another record. Kept on
+            // disk, so the page that brought it can still be marked done.
+            // Written like a note file, so deleting the note can't miss it.
+            try await withCatalogWrite {
+                guard try !self.deletedIDs.contains(id) else { return }
+                try await Self.hold(record, in: self.heldChangesDirectory(for: id))
+            }
+            return
+        }
+        try await applyHeldChanges(for: id)
+    }
+
+    /// Applies a change record where the note is: in its open editor, or in
+    /// its stored file. False while the changes it builds on are missing.
+    private func applyChanges(_ record: SyncRecord) async throws -> Bool {
+        let id = record.snapshot.noteID
+        if let session = sessions[id] {
+            if let load = sessionLoads[id] { await load.value }
+            if try deletedIDs.contains(id) { return true }
+            if sessions[id] === session {
+                // Rare states with their own handling of a full note.
+                func asFullNote() async throws -> Bool {
+                    guard let catalog, let full = try await fullNote(from: record) else {
+                        return false
+                    }
+                    try await applyNote(SyncRecord(snapshot: full, notebookID: catalog.notebookID))
+                    return true
+                }
+                guard session.isEditingEnabled, !session.isWaitingForRemoteBody,
+                      !session.canAttemptRecovery else { return try await asFullNote() }
+                do {
+                    guard try await session.applyRemoteChanges(record) else { return false }
+                } catch SyncError.localSaveRequired {
+                    // The note was reloaded or stopped being editable meanwhile.
+                    return try await asFullNote()
+                }
+                try await session.flush()
+                checkLinks(in: [id])
+                return true
+            }
+        }
+        let applied: Bool? = try await withCatalogWrite {
+            if try self.deletedIDs.contains(id) { return true }
+            return try await self.noteStorage(id).applyChanges(record)
+        }
+        // Skipped like a full copy for a damaged note, so sync receives it
+        // again once the note is readable.
+        guard let applied else { throw NotebookReplicaError.noteUnavailable(id) }
+        guard applied else { return false }
+        searchBodyGeneration &+= 1
+        checkLinks(in: [id])
+        return true
+    }
+
+    /// Change records waiting for the changes they build on.
+    private func heldChangesDirectory(for id: UUID) -> URL {
+        directory.appending(path: "notes/\(id.uuidString)/changes")
+    }
+
+    /// The stored note with a change record's changes, or nil while the
+    /// note or the changes it builds on aren't stored yet. Throws for a
+    /// note file that can't be read, as for an unopened note.
+    private func fullNote(from record: SyncRecord) async throws -> NoteSnapshot? {
+        let id = record.snapshot.noteID
+        switch await noteStorage(id).load() {
+        case .current(let stored):
+            return try await Self.applying(changes: record, to: stored)
+        case .firstLaunch:
+            return nil
+        case .blocked(let failure) where failure.current == .absent && failure.previous == .absent:
+            return nil
+        case .recoveryRequired, .blocked:
+            throw NotebookReplicaError.noteUnavailable(id)
+        }
+    }
+
+    @concurrent nonisolated private static func applying(
+        changes record: SyncRecord, to stored: NoteSnapshot
+    ) async throws -> NoteSnapshot? {
+        try NoteDocument.applying(changes: record, to: stored)
+    }
+
+    @concurrent nonisolated private static func hold(_ record: SyncRecord, in directory: URL) async throws {
+        try SyncFileIO.replace(
+            JSONEncoder().encode(record), at: directory.appending(path: "\(record.id).json"))
+    }
+
+    @concurrent nonisolated private static func heldChanges(in directory: URL) async -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }) ?? []
+    }
+
+    /// Held change records that turned out damaged on disk, as paths in
+    /// this notebook. Kept on disk until sync has started the replay that
+    /// receives them again, so quitting in between doesn't lose them.
+    var damagedHeldChanges: Set<String> {
+        (try? JSONDecoder().decode(
+            Set<String>.self, from: Data(contentsOf: damagedHeldChangesURL))) ?? []
+    }
+
+    /// Keeps a path whose file couldn't be removed, so a later replay
+    /// tries again.
+    func removeDamagedHeldChanges(_ paths: Set<String>) throws {
+        let removed = paths.filter { path in
+            let url = directory.appending(path: path)
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                return !FileManager.default.fileExists(atPath: url.path)
+            }
+            return true
+        }
+        try writeDamagedHeldChanges(damagedHeldChanges.subtracting(removed))
+    }
+
+    private var damagedHeldChangesURL: URL {
+        directory.appending(path: "damaged-held-changes.json")
+    }
+
+    private func writeDamagedHeldChanges(_ paths: Set<String>) throws {
+        if paths.isEmpty {
+            try? FileManager.default.removeItem(at: damagedHeldChangesURL)
+        } else {
+            try SyncFileIO.replace(JSONEncoder().encode(paths), at: damagedHeldChangesURL)
+        }
+    }
+
+    /// Applies held change records whose base has arrived since. One can
+    /// unlock another, so this repeats until none applies.
+    private func applyHeldChanges(for id: UUID) async throws {
+        let folder = heldChangesDirectory(for: id)
+        var files = await Self.heldChanges(in: folder)
+        var progressed = true
+        while progressed && !files.isEmpty {
+            progressed = false
+            for file in files {
+                guard let data = try? Data(contentsOf: file),
+                      let record = try? JSONDecoder().decode(SyncRecord.self, from: data),
+                      record.isChanges, record.snapshot.noteID == id,
+                      "\(record.id).json" == file.lastPathComponent,
+                      (try? await Self.validate(record)) != nil else {
+                    // Damaged on disk. Sync removes it once it has started
+                    // the replay that receives the record again.
+                    try writeDamagedHeldChanges(damagedHeldChanges.union([
+                        "notes/\(id.uuidString)/changes/\(file.lastPathComponent)"]))
+                    files.removeAll { $0 == file }
+                    continue
+                }
+                // One held before a Replace join belongs to the notebook
+                // that was replaced, and is dropped.
+                if record.notebookID == catalog?.notebookID {
+                    do {
+                        guard try await applyChanges(record) else { continue }
+                    } catch SyncError.invalidRecord {
+                        // The record itself is damaged; a replay brings the same.
+                    }
+                }
+                try? FileManager.default.removeItem(at: file)
+                files.removeAll { $0 == file }
+                progressed = true
+            }
+        }
+    }
+
+    private func applyNote(_ record: SyncRecord) async throws {
+        let id = record.snapshot.noteID
         if let session = sessions[id] {
             if let load = sessionLoads[id] { await load.value }
             if try deletedIDs.contains(id) { return }

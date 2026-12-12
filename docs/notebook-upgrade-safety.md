@@ -154,6 +154,13 @@ Local tests and simulator captures verify injected behavior. They do not prove
 CloudKit's live transaction delivery, Production schema readiness, or the
 rollout status of a user's other devices.
 
+## Format 3: change records
+
+Format 3 lets note records hold only a note's changes since another
+record. Its release sends them, which raises every notebook it syncs to
+format 3 on its first pass. See [change records](sync-change-records.md)
+for the order of that raise.
+
 ## Rebased format 1 compatibility
 
 On 2026-10-04, signed Mac iCloud Dev lab builds from main `03b41f3` and the

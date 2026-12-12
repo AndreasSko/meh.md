@@ -9,6 +9,8 @@ struct NotebookSyncState: Codable, Equatable, Sendable {
     var appliedHeads: [String: Set<String>] = [:]
     var acknowledgedHeads: [String: Set<String>] = [:]
     var deletedIDs: Set<UUID> = []
+    /// Bytes of change records sent since each document's last full copy.
+    var changeBytes: [String: Int]?
     /// Notes whose received versions could not be applied because the copy
     /// on this device was unreadable. Once readable, they are received again.
     var skippedNotes: Set<UUID>?
@@ -101,6 +103,8 @@ public final class NotebookSyncCoordinator {
     /// A failed write can leave new bytes visible before they are durable,
     /// so the next exchange must not trust the file until a write succeeds.
     @ObservationIgnored private var stateWritePending = false
+    /// See `NotebookSyncFormat.sendsChangeRecords`.
+    @ObservationIgnored public var sendsChangeRecords = NotebookSyncFormat.sendsChangeRecords
 
     public init(
         replica: NotebookReplica,
@@ -425,12 +429,16 @@ public final class NotebookSyncCoordinator {
             diagnosticLog?.record("replay_recovered_notes", counts: ["notes": readableAgain.count])
             state.skippedNotes?.subtract(readableAgain)
         }
-        if !hasHistory || !readableAgain.isEmpty {
+        // Held change records damaged on disk are received again, too.
+        let damagedHeldChanges = replica.damagedHeldChanges
+        if !hasHistory || !readableAgain.isEmpty || !damagedHeldChanges.isEmpty {
             diagnosticLog?.record("replay_missing_history")
             state.cursor = nil
             state.appliedHeads = [:]
             state.acknowledgedHeads = [:]
+            state.changeBytes = nil
             try await save(state)
+            try replica.removeDamagedHeldChanges(damagedHeldChanges)
         }
 
         // The latest scan of every stored note. Only received records that
@@ -476,6 +484,10 @@ public final class NotebookSyncCoordinator {
                     // this page's cursor, so the version is received again.
                     state.skippedNotes = (state.skippedNotes ?? []).union([id])
                     diagnosticLog?.record("note_unreadable_skipped")
+                } catch SyncError.invalidRecord where record.isChanges {
+                    // Its changes only show as damaged once applied. Like
+                    // any damaged record, it must not stop sync.
+                    diagnosticLog?.record("change_record_skipped")
                 }
                 if record.kind == .catalog { recordCatalogAcceptance(record, before: before) }
                 applied += 1
@@ -548,6 +560,22 @@ public final class NotebookSyncCoordinator {
                 try await save(state)
             }
         }
+        let changeFormat = sendsChangeRecords
+            ? try await transport.changeRecordFormat() : .unsupported
+        if changeFormat == .needsFormat {
+            // The catalog is published below, which raises the storage's
+            // format. Change records follow from the next pass on.
+            if try replica.catalogFormat < 3 {
+                try await replica.raiseCatalogFormat(to: 3)
+                diagnosticLog?.record("catalog_format_raised", counts: ["format": 3])
+                latestScan = try await replica.scanRecords(includeUnlisted: true)
+            } else if let catalog = latestScan.listed.first(where: { $0.kind == .catalog }) {
+                // An older app's write lowered the format again after this
+                // catalog went out, so send it once more.
+                diagnosticLog?.record("catalog_format_restored")
+                state.acknowledgedHeads[catalog.documentKey] = nil
+            }
+        }
         updateProgress(phase: .comparing)
         diagnosticLog?.record("outgoing_scan_start")
         let outgoing = latestScan.listed
@@ -602,7 +630,11 @@ public final class NotebookSyncCoordinator {
             let end = min(start + 50, pendingNotes.count)
             let capturedBatch = Array(pendingNotes[start..<end])
             let deleted = try replica.deletedIDs
-            let batch = capturedBatch.filter { !deleted.contains($0.snapshot.noteID) }
+            var batch: [SyncRecord] = []
+            for record in capturedBatch where !deleted.contains(record.snapshot.noteID) {
+                batch.append(changeFormat == .accepted
+                    ? await changeRecord(for: record, state: state) : record)
+            }
             let skipped = capturedBatch.count - batch.count
             if skipped > 0 {
                 skippedUploadCount += skipped
@@ -730,6 +762,13 @@ public final class NotebookSyncCoordinator {
         for id in result.acknowledgedIDs {
             guard let record = byID[id] else { throw SyncError.invalidRecord }
             state.acknowledgedHeads[record.documentKey] = record.snapshot.heads
+            if record.isChanges {
+                state.changeBytes = state.changeBytes ?? [:]
+                state.changeBytes?[record.documentKey, default: 0] += record.snapshot.data.count
+            } else {
+                state.changeBytes?[record.documentKey] = nil
+                if state.changeBytes?.isEmpty == true { state.changeBytes = nil }
+            }
         }
         if !result.acknowledgedIDs.isEmpty {
             state.deletedIDs.formUnion(try replica.deletedIDs)
@@ -756,6 +795,30 @@ public final class NotebookSyncCoordinator {
         guard result.acknowledgedIDs == expectedIDs else {
             throw SyncError.unavailable("The sync service did not acknowledge every record.")
         }
+    }
+
+    /// The note's changes since the version the storage already holds, while
+    /// those and earlier change records stay well below a full copy. Then a
+    /// full copy, which cleanup needs before it can remove change records.
+    /// Anything unexpected sends the full copy too.
+    private func changeRecord(for record: SyncRecord, state: NotebookSyncState) async -> SyncRecord {
+        guard record.kind == .note, let notebookID = record.notebookID,
+              let base = state.acknowledgedHeads[record.documentKey], !base.isEmpty,
+              base != record.snapshot.heads,
+              let changes = try? await Self.changes(of: record.snapshot, since: base)
+        else { return record }
+        let sent = state.changeBytes?[record.documentKey] ?? 0
+        guard (sent + changes.count) * 2 < record.snapshot.data.count else { return record }
+        return SyncRecord(
+            changes: NoteSnapshot(
+                data: changes, heads: record.snapshot.heads, noteID: record.snapshot.noteID),
+            since: base, notebookID: notebookID)
+    }
+
+    @concurrent nonisolated private static func changes(
+        of snapshot: NoteSnapshot, since base: Set<String>
+    ) async throws -> Data? {
+        try NoteDocument.changes(of: snapshot, since: base)
     }
 
     /// `known`: this device already had exactly this catalog version, so
