@@ -53,6 +53,10 @@ final class CloudKitWarmSyncPerformanceTests: XCTestCase {
         let sender = try await FakeCloudKitDevice.open(senderDirectory, server: server)
         let receiver = try await FakeCloudKitDevice.open(
             root.appending(path: "receiver"), server: server)
+        // With MEH_WARM_SYNC_BENCHMARK_CHANGES=1, the sender sends change
+        // records; its first pass raises the notebook's format for them.
+        sender.coordinator.sendsChangeRecords =
+            ProcessInfo.processInfo.environment["MEH_WARM_SYNC_BENCHMARK_CHANGES"] == "1"
         await sender.coordinator.synchronize()
         try assertExchanged(sender.coordinator)
         await receiver.coordinator.synchronize()
@@ -88,7 +92,10 @@ final class CloudKitWarmSyncPerformanceTests: XCTestCase {
                     in: NSRange(location: end, length: 0), with: String(character))
             }
             var date = Date()
+            let uploaded = server.uploadedNoteBytes
             record("send", try await measure { await sender.coordinator.synchronize() })
+            samples["send_note_bytes", default: []].append(
+                Double(server.uploadedNoteBytes - uploaded))
             try assertExchanged(sender.coordinator)
             if repetition == repetitions - 1 { printTrace("send", sender, since: date) }
             date = Date()
