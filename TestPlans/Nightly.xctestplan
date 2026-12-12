@@ -104,7 +104,8 @@
         "FolderPagesUITests/testIPadCommandClickSelectsCardsWithoutTheCoveredNote",
         "PictureViewerUITests/testSwipingAPictureDownClosesIt",
         "PictureViewerUITests/testSwipingAPictureInANoteDownClosesIt",
-        "IncludeNewFileUITests"
+        "IncludeNewFileUITests",
+        "MarkdownListSwipeUITests"
       ]
     }
   ],

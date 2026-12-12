@@ -2174,6 +2174,7 @@ struct MarkdownEditor: NSViewRepresentable {
 
 #else
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import ObjectiveC
 
 nonisolated(unsafe) private var markdownTextViewStateKey: UInt8 = 0
@@ -2963,6 +2964,14 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         tap.delegate = self
         addGestureRecognizer(tap)
         markdownState.taskTap = tap
+        let swipe = MarkdownListSwipe(
+            target: self, action: #selector(swipedMarkdownListItem(_:))
+        )
+        swipe.delegate = self
+        swipe.startsOnItem = { [weak self] in self?.listItemLocation(at: $0) != nil }
+        addGestureRecognizer(swipe)
+        panGestureRecognizer.require(toFail: swipe)
+        markdownState.listSwipe = swipe
         accessibilityCustomActions = [UIAccessibilityCustomAction(
             name: String(localized: "Toggle Task"),
             target: self,
@@ -2974,6 +2983,65 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         _ action: UIAccessibilityCustomAction
     ) -> Bool {
         performMarkdownCommand(.toggleTask)
+    }
+
+    /// Indents a list item by one level when it is swiped right and
+    /// outdents it when swiped left, without moving the caret.
+    @objc private func swipedMarkdownListItem(_ swipe: MarkdownListSwipe) {
+        guard let location = listItemLocation(at: swipe.start),
+              !markdownState.isApplyingCommand else { return }
+        let source = text ?? ""
+        guard let change = MarkdownEditingRules.listItemIndentChange(
+                text: source, at: location, selection: selectedRange,
+                outdent: swipe.distance < 0,
+                syntaxResult: markdownSyntaxCache.result(for: source)
+              ),
+              let start = position(from: beginningOfDocument, offset: change.range.location),
+              let end = position(from: start, offset: change.range.length),
+              let range = textRange(from: start, to: end) else { return }
+        let offset = contentOffset
+        markdownState.isApplyingCommand = true
+        defer { markdownState.isApplyingCommand = false }
+        // The new spaces take the line's own style, not the caret's, so the
+        // line keeps its height until the presentation refreshes.
+        let typing = typingAttributes
+        typingAttributes = textStorage.attributes(at: change.range.location, effectiveRange: nil)
+        replace(range, withText: change.replacement)
+        typingAttributes = typing
+        selectedRange = (text ?? "").clampedSelection(change.selection)
+        setContentOffset(offset, animated: false)
+        delegate?.textViewDidChange?(self)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    /// The full-width Back swipe and split view pans wait until a swipe
+    /// turns out not to start on a list item.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === markdownState.listSwipe,
+              other is UIPanGestureRecognizer, let view = other.view,
+              view !== self else { return false }
+        return isDescendant(of: view)
+    }
+
+    /// The source location of the list item at `point`, if a swipe there
+    /// can move it.
+    private func listItemLocation(at point: CGPoint) -> Int? {
+        guard isEditable, markedTextRange == nil,
+              !markdownCellController.isActive,
+              // The left screen edge belongs to the system's Back swipe.
+              convert(point, to: nil).x > 24,
+              let position = closestPosition(to: point) else { return nil }
+        let caret = caretRect(for: position)
+        guard point.y >= caret.minY - 4, point.y <= caret.maxY + 4 else { return nil }
+        let location = offset(from: beginningOfDocument, to: position)
+        let source = text ?? ""
+        return MarkdownEditingRules.startsListItem(
+            text: source, at: location,
+            syntaxResult: markdownSyntaxCache.result(for: source)
+        ) ? location : nil
     }
 
     @objc private func tappedMarkdownTask(_ tap: UITapGestureRecognizer) {
@@ -3180,6 +3248,50 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     }
 }
 
+/// A quick sideways swipe that starts on a list item. It waits for a
+/// clear horizontal move, so a drag that turns vertical still scrolls and
+/// a press and hold still moves the caret.
+final class MarkdownListSwipe: UIGestureRecognizer {
+    var startsOnItem: ((CGPoint) -> Bool)?
+    private(set) var start = CGPoint.zero
+    private(set) var distance: CGFloat = 0
+    private var startTime: TimeInterval = 0
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first, event.allTouches?.count == 1 else {
+            state = .failed
+            return
+        }
+        start = touch.location(in: view)
+        startTime = touch.timestamp
+        if startsOnItem?(start) != true { state = .failed }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        let point = touch.location(in: view)
+        let dx = point.x - start.x, dy = abs(point.y - start.y)
+        if dy > 12 || dy > 6 && dy > abs(dx) || touch.timestamp - startTime > 0.5 {
+            state = .failed
+        } else if abs(dx) >= 32, abs(dx) > dy * 2 {
+            distance = dx
+            state = .recognized
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+    }
+
+    override func reset() {
+        distance = 0
+    }
+}
+
 private final class MarkdownTextViewState: NSObject {
     var windowObservers: [NSObjectProtocol] = []
     var pendingKeyboardSelectionReveal = false
@@ -3203,6 +3315,7 @@ private final class MarkdownTextViewState: NSObject {
     var didLayout: (() -> Void)?
     let syntaxCache = MarkdownSyntaxCache()
     var taskTap: UITapGestureRecognizer?
+    var listSwipe: MarkdownListSwipe?
     var tappedLink: NotebookLinkOccurrence?
     var tappedRuleLink: URL?
     var tappedRemoval: MarkdownHistoryMarks.Ring?

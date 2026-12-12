@@ -57,6 +57,56 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         XCTAssertNil(MarkdownEditingRules.toggleTask(text: "`- [x]`", at: 4))
     }
 
+    func testSwipeIndentsTheListItemItStartsOn() {
+        func swipe(
+            _ text: String, on word: String, outdent: Bool = false,
+            selection: NSRange? = nil
+        ) -> String? {
+            let source = text as NSString
+            let caret = selection ?? NSRange(location: source.length, length: 0)
+            return MarkdownEditingRules.listItemIndentChange(
+                text: text, at: source.range(of: word).location,
+                selection: caret, outdent: outdent
+            ).map { source.replacingCharacters(in: $0.range, with: $0.replacement) }
+        }
+
+        let text = "- Milk\n- Eggs\n- [ ] Bread\nTotal"
+        XCTAssertEqual(swipe(text, on: "Eggs"), "- Milk\n  - Eggs\n- [ ] Bread\nTotal")
+        let indented = "- Milk\n- Eggs\n  - [ ] Bread\nTotal"
+        XCTAssertEqual(swipe(text, on: "Bread"), indented)
+        XCTAssertEqual(swipe(indented, on: "Bread", outdent: true), text)
+        XCTAssertNil(swipe(text, on: "Eggs", outdent: true))
+        XCTAssertNil(swipe(text, on: "Total"))
+        XCTAssertEqual(
+            swipe("1. Parent\n2. Child", on: "Child"), "1. Parent\n  2. Child"
+        )
+        XCTAssertEqual(
+            swipe("- A\n- Use `example()`", on: "example"), "- A\n  - Use `example()`"
+        )
+        XCTAssertNil(swipe("> - A\n> - Quoted", on: "Quoted"))
+        XCTAssertNil(swipe("```\n- A\n- code\n```", on: "code"))
+        XCTAssertNil(swipe("| A | B |\n  - | -\n| 1 | 2 |", on: "-"))
+
+        let list = "- One\n- Two\n- Three" as NSString
+        let selected = NSRange(location: 6, length: 11)
+        XCTAssertEqual(
+            swipe(list as String, on: "Three", selection: selected),
+            "- One\n  - Two\n  - Three",
+            "A swipe on a selected line moves every selected line"
+        )
+        let first = NSRange(location: 0, length: 6)
+        XCTAssertEqual(
+            swipe(list as String, on: "Two", selection: first), "- One\n  - Two\n- Three"
+        )
+        XCTAssertEqual(MarkdownEditingRules.listItemIndentChange(
+            text: list as String, at: 8, selection: first, outdent: false
+        )?.selection, first, "The new indent stays out of the selection")
+        let caret = NSRange(location: list.length, length: 0)
+        XCTAssertEqual(MarkdownEditingRules.listItemIndentChange(
+            text: list as String, at: 8, selection: caret, outdent: false
+        )?.selection, NSRange(location: caret.location + 2, length: 0))
+    }
+
     func testCommandsReadListMarkersLikeTheParser() throws {
         // `2.` under prose continues the paragraph, so Return adds a line.
         let prose = "foo\n2. next"
