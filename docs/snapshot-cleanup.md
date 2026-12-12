@@ -73,12 +73,39 @@ never cross document boundaries. A document with many incomparable snapshots
 can still require quadratic subset comparisons during initial discovery; the
 100-record limit bounds cloud deletion work, not discovery CPU or memory.
 
-Local inbox payloads, generations, and cursor positions are retained. Payloads
-are stored separately from the transport checkpoint so metadata updates do
-not rewrite every snapshot. This reduces repeated writes, not retained local
-replay bytes or the size of each surviving full-history document. Local inbox
-compaction remains separate work. Device registration and old-build
+Payloads are stored separately from the transport checkpoint so metadata
+updates do not rewrite every snapshot. Device registration and old-build
 compatibility gates are outside this rollout's scope, as agreed for #34.
+
+## Local copies
+
+Each device keeps a copy of every record it sent or received, so a replay
+can rebuild the notebook without the network. Without cleanup, these
+copies grow with every sync (#329). After a successful pass, the device
+drops its copies of records iCloud no longer has, whether this pass or
+another device's cleanup deleted them.
+
+A copy goes only when all of the following hold:
+
+- iCloud reported it deleted, and that deletion is resolved. An unresolved
+  deletion still needs the copy for [retirement](snapshot-retirement.md).
+- A full copy this device keeps covers it, by the same rule and ranking as
+  cloud cleanup. The covering copy is never dropped in the same pass.
+- It isn't the canonical record, in the outbox, or part of a pending
+  cleanup plan, and sync isn't halted by a deletion.
+
+Copies iCloud still has stay, because cloud cleanup finds its work in the
+inbox. So local copies shrink as far as iCloud does: change records stay
+until a full copy holds them, and concurrent branches until a merge.
+
+The slot of a dropped copy is emptied, not removed, so issued cursors keep
+their positions and the generation stays the same. Its ID stays among the
+deleted records, so a repeated deletion event changes nothing; a record that
+reappears in iCloud is received as new. Payload files that the saved
+manifest no longer uses are deleted after the manifest is written, which
+also removes files of purged notes and of interrupted saves. Because the
+pass needs work to do, a deleted copy still on the device makes cleanup
+due, at most daily.
 
 ## Verification
 
