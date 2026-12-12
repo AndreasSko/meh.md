@@ -58,6 +58,9 @@ final class MarkdownEditorNavigation {
     var openLink: ((NotebookLinkOccurrence) -> Void)? {
         didSet { linkActivationChanged?() }
     }
+    /// Shows a small popover pointing at a link or its card; false when
+    /// the link isn't on screen.
+    var presentNearLink: ((NotebookLinkOccurrence, (@escaping () -> Void) -> AnyView) -> Bool)?
     /// Opens a link a text rule shows, which isn't part of the note.
     var openURL: ((URL) -> Void)?
     var linkActivationChanged: (() -> Void)?
@@ -1456,6 +1459,9 @@ struct MarkdownEditor: NSViewRepresentable {
             parent.navigation?.clearSearchMark = { [weak self, weak textView] in
                 guard let self, let textView else { return }
                 self.clearDestinationHighlight(in: textView)
+            }
+            parent.navigation?.presentNearLink = { [weak textView] occurrence, content in
+                textView?.presentMarkdownPopover(for: occurrence, content: content) ?? false
             }
             parent.navigation?.revealSearchMatch = {
                 [weak self, weak textView] range in
@@ -3766,6 +3772,9 @@ struct MarkdownEditor: UIViewRepresentable {
             parent.navigation?.clearSearchMark = { [weak self, weak textView] in
                 guard let self, let textView else { return }
                 self.clearDestinationHighlight(in: textView)
+            }
+            parent.navigation?.presentNearLink = { [weak textView] occurrence, content in
+                textView?.presentMarkdownPopover(for: occurrence, content: content) ?? false
             }
             parent.navigation?.revealSearchMatch = {
                 [weak self, weak textView] range in

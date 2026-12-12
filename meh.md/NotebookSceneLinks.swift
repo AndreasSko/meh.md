@@ -538,7 +538,7 @@ extension NotebookSceneState {
             case .resolved(let targetID, _) where notes.contains(where: {
                 $0.id == targetID && $0.isFile
             }):
-                openAttachment(targetID)
+                openAttachment(targetID, fromNote: true, near: occurrence)
             case .resolved(let targetID, let fragment):
                 try await visitLinkedNote(targetID, fragment: fragment)
             case .ambiguous(let ids):
@@ -567,7 +567,7 @@ extension NotebookSceneState {
 
     func chooseLinkedNote(_ note: NotebookLinkNote) {
         linkChoices = []
-        if note.isFile { return openAttachment(note.id) }
+        if note.isFile { return openAttachment(note.id, fromNote: true) }
         perform { [self] in try await visitLinkedNote(note.id, fragment: linkChoiceFragment) }
     }
 

@@ -23,6 +23,7 @@ struct NotebookSyncBackupsView: View {
     @State private var showingSyncEventLog = false
     @State private var confirmingReset = false
     @State private var resetScheduled = false
+    @State private var fileProgress: NotebookFileDownloadProgress?
 
     var body: some View {
         Form {
@@ -53,6 +54,9 @@ struct NotebookSyncBackupsView: View {
                         .font(.callout)
                     }
                 }
+            }
+            if workspace.usesSync {
+                filesSection
             }
             backupSection
             storageSection
@@ -164,6 +168,96 @@ struct NotebookSyncBackupsView: View {
             Text("Sync Notes With")
         } footer: {
             Text(syncFooter)
+        }
+    }
+
+    private var filesSection: some View {
+        Section {
+            // A menu of toggles rather than a Picker: its items can carry a
+            // line that says what each choice does.
+            LabeledContent("Download Files") {
+                Menu {
+                    ForEach(NotebookFileDownloads.allCases) { option in
+                        Toggle(isOn: Binding(
+                            get: { workspace.fileDownloads == option },
+                            set: { if $0 { workspace.setFileDownloads(option) } }
+                        )) {
+                            Text(option.title)
+                            Text(option.detail)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(workspace.fileDownloads.title)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .imageScale(.small)
+                    }
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("notebook-file-downloads")
+            }
+            if workspace.fileDownloads == .always,
+               let progress = fileProgress, progress.count > 0 {
+                fileDownloadProgressRow(progress)
+            }
+        } header: {
+            Text("Files")
+        } footer: {
+            Text(filesFooter)
+        }
+        // Counted again as files arrive or the catalog changes.
+        .task(id: FileProgressTrigger(
+            setting: workspace.fileDownloads,
+            downloading: workspace.attachmentSync?.downloadingIDs ?? [],
+            heads: replica.searchRevision.catalogHeads
+        )) {
+            guard workspace.fileDownloads == .always else { return }
+            let progress = await workspace.fileDownloadProgress()
+            // A newer count may have started meanwhile.
+            guard !Task.isCancelled else { return }
+            fileProgress = progress
+        }
+    }
+
+    private struct FileProgressTrigger: Equatable {
+        let setting: NotebookFileDownloads
+        let downloading: Set<UUID>
+        let heads: Set<String>
+    }
+
+    private func fileDownloadProgressRow(_ progress: NotebookFileDownloadProgress) -> some View {
+        let downloading = workspace.attachmentSync?.downloadingIDs.isEmpty == false
+        return LabeledContent {
+            if progress.storedCount == progress.count {
+                Text(storageBytes(progress.byteCount))
+            } else {
+                Text("\(storageBytes(progress.missingByteCount)) left")
+            }
+        } label: {
+            if progress.storedCount == progress.count {
+                Text("^[All \(progress.count) files](inflect: true) on this device")
+            } else if workspace.network.isConstrained {
+                Text("Paused in Low Data Mode")
+            } else if downloading {
+                Text("Downloading \(progress.storedCount) of \(progress.count) files")
+            } else {
+                Text("\(progress.storedCount) of \(progress.count) files on this device")
+            }
+        }
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+        .accessibilityIdentifier("notebook-file-download-progress")
+    }
+
+    private var filesFooter: String {
+        switch workspace.fileDownloads {
+        case .always:
+            String(localized: "Every file downloads as soon as it syncs, so all of them work offline. In Low Data Mode, files wait until you open them.")
+        case .withNote:
+            String(localized: "Files download when you open a note that includes them. In Low Data Mode, they wait until you open them.")
+        case .whenOpened:
+            String(localized: "Files download only when you open them.")
         }
     }
 

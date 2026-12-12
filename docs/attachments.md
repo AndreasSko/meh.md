@@ -27,6 +27,29 @@ only in the sync storage shows the download mark iOS Files uses and downloads
 when it is opened; downloaded files stay on the device. Renaming a file selects
 its name without the extension.
 
+### When files download
+
+Settings › Sync & Backups › Files › Download Files picks when this device
+downloads files that other devices added:
+
+- **With the Note** (the default): when a note that includes the file
+  opens, so its images and cards show right away. Only embeds such as
+  `![](tram.jpg)` count, also inside a sentence or in Source mode; a
+  plain link downloads when it is tapped.
+- **Always**: every file, as soon as it syncs, so all of them work
+  offline. A row below the picker shows how many files are on the device
+  and how much is left.
+- **When Opened**: only when the file itself is opened.
+
+In Low Data Mode, files wait until they are opened, and a card says
+"Paused in Low Data Mode". A file that was downloading by itself stops.
+Opening a file of 10 MB or more from a note then asks first, in a small
+popover beside its card or link, or in an alert when there is nothing on
+screen to point at. There is no
+setting of the app's own for cellular data: Low Data Mode, and the
+system's per-app Cellular Data switch, already cover it. The choice is
+kept per device.
+
 Files can be renamed, moved, sorted, trashed, restored and deleted
 permanently, like notes. They don't appear in Recents, search, templates,
 snippets or widgets. Markdown export and Markdown copies hold notes only;
@@ -39,7 +62,8 @@ A note can show files from its notebook. An embed such as `![](tram.jpg)`
 alone on its line shows the image below the line in Live Preview, Reading
 Mode and Speaker Mode, at its own size and never wider than the text. Other
 files show as a card with their icon, name, kind and size; a file not
-downloaded yet adds "Downloads when you open it". A tap opens Quick Look.
+downloaded yet adds "Downloading…", "Paused in Low Data Mode" or
+"Downloads when you open it". A tap opens Quick Look.
 The menu also has Show Markdown, which puts the caret on the line so its
 Markdown shows above the image. Embeds inside a sentence, list or quote
 stay text, and Source mode shows only text.
@@ -121,8 +145,18 @@ yet, checking their bytes first, so a damaged copy never leaves the
 device. A file the storage refuses is skipped; the others still go. It
 gets a warning mark in Files, its menu says why, and the sync details
 name it. The sync details also show the file being uploaded and how many
-wait, as notes can be synced before a large file is. Other devices
-download a file only when it is opened.
+wait, as notes can be synced before a large file is.
+
+Downloads that nobody asked for yet, for an open note or for Always, wait
+in a queue and run one at a time; files of the open notes go first. Each
+window reports the files its open note embeds when the note opens and
+when the catalog changes. Always looks at every file again only when the
+catalog changed. A failure that may pass, such as being offline, empties
+the queue, and the next exchange, the network coming back or Low Data
+Mode ending fills it again. Nothing downloads by itself until the app
+knows whether Low Data Mode is on. A file that is opened downloads at
+once, beside the queue. A reset or a storage switch stops the queue
+before anything else, so no download reaches the old storage.
 
 The bytes of a permanently deleted file are removed from the storage only
 once the storage holds the catalog with that deletion, so no device is
@@ -171,7 +205,7 @@ move into the notebook's store on Save Here.
   iCloud storage, and S3 takes up to 5 GB per file, as each goes up in
   one request.
 - Transfers run while the app runs; iOS may stop them in the background.
-  They use cellular data too; see #421.
+  Uploads use cellular data and Low Data Mode too; see #421.
 - A device that permanently deletes a file can race another device that
   is still uploading it; the late upload then stays in the storage unused.
 - Combining two notebooks, or switching storage, keeps the files this

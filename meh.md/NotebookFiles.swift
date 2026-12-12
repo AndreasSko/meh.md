@@ -56,8 +56,26 @@ enum NotebookFiles {
 
 extension NotebookSceneState {
     /// Shows a file in Quick Look, downloading it first if it isn't here.
-    func openAttachment(_ id: UUID) {
+    /// Opened from a note, a large download in Low Data Mode asks first:
+    /// beside its card or link when that is on screen, else in an alert.
+    func openAttachment(_ id: UUID, fromNote: Bool = false,
+                        near occurrence: NotebookLinkOccurrence? = nil) {
         guard openingFileID == nil else { return }
+        if fromNote, workspace?.asksBeforeDownloading(id) == true,
+           let descriptor = replica.attachmentDescriptor(for: id),
+           let name = replica.placements.first(where: { $0.item.id == id })?.displayName {
+            let pending = NotebookPendingDownload(
+                id: id, name: name, byteCount: descriptor.content.byteCount)
+            let presented = occurrence.flatMap { occurrence in
+                editorNavigation.presentNearLink?(occurrence) { close in
+                    AnyView(NotebookDownloadConfirmation(download: pending, close: close) {
+                        [weak self] in self?.openAttachment(id)
+                    })
+                }
+            } ?? false
+            if !presented { pendingDownload = pending }
+            return
+        }
         openingFileID = id
         Task { @MainActor in
             defer { openingFileID = nil }
@@ -223,5 +241,77 @@ struct NotebookFileSyncStatusView: View {
     private func name(_ id: UUID) -> String {
         workspace.replica?.placements.first { $0.item.id == id }?.displayName
             ?? String(localized: "File")
+    }
+}
+
+/// A large file waiting for a yes before it downloads in Low Data Mode.
+struct NotebookPendingDownload: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let byteCount: Int64
+
+    var message: String {
+        String(localized: "\(name) is \(storageBytes(byteCount)).")
+    }
+}
+
+/// Asks before a large download in Low Data Mode, in a popover beside the
+/// file's card or link.
+struct NotebookDownloadConfirmation: View {
+    let download: NotebookPendingDownload
+    let close: () -> Void
+    let confirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Download in Low Data Mode?")
+                .font(.headline)
+            Text(download.message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 8)
+            HStack {
+                Button {
+                    close()
+                } label: {
+                    Text("Not Now").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Button {
+                    close()
+                    confirm()
+                } label: {
+                    Text("Download").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("notebook-download-confirm")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 260)
+        .padding(16)
+    }
+}
+
+/// The same question as an alert, when the link isn't on screen to point
+/// at, as after choosing between files of the same name.
+struct NotebookDownloadConfirmationAlert: ViewModifier {
+    let scene: NotebookSceneState
+
+    func body(content: Content) -> some View {
+        content.alert(
+            "Download in Low Data Mode?",
+            isPresented: Binding(
+                get: { scene.pendingDownload != nil },
+                set: { if !$0 { scene.pendingDownload = nil } }
+            ),
+            presenting: scene.pendingDownload
+        ) { download in
+            Button("Not Now", role: .cancel) {}
+            Button("Download") { scene.openAttachment(download.id) }
+        } message: { download in
+            Text(download.message)
+        }
     }
 }

@@ -191,6 +191,51 @@ extension NotebookSceneState {
         }
     }
 
+    /// Tells the workspace which files the open note embeds, whether or
+    /// not they show as images or cards, as in Source mode.
+    func updateShownFiles() {
+        guard let workspace else { return }
+        guard let sourceID = selectedID, let text = session?.text,
+              MarkdownEmbeds.hasMarker(in: text) else {
+            workspace.showFiles([], inScene: sceneID)
+            return
+        }
+        let catalog = embedCatalog
+        var ids: Set<UUID> = []
+        for occurrence in NotebookLinkParser.parse(text) where occurrence.isEmbed {
+            if case .resolved(let id, _) = catalog.lookup.resolve(occurrence, sourceID: sourceID),
+               catalog.files[id] != nil {
+                ids.insert(id)
+            }
+        }
+        workspace.showFiles(ids, inScene: sceneID)
+    }
+
+    private func downloadState(of id: UUID) -> String {
+        guard let workspace else { return String(localized: "Downloads when you open it") }
+        if workspace.attachmentSync?.downloadingIDs.contains(id) == true {
+            return String(localized: "Downloading…")
+        }
+        if workspace.fileDownloads != .whenOpened, workspace.network.isConstrained {
+            return String(localized: "Paused in Low Data Mode")
+        }
+        return String(localized: "Downloads when you open it")
+    }
+
+    /// What a file card says about its download.
+    struct EmbedDownloadState: Equatable {
+        let downloading: Set<UUID>?
+        let lowDataMode: Bool?
+        let setting: NotebookFileDownloads?
+    }
+
+    var embedDownloadState: EmbedDownloadState {
+        EmbedDownloadState(
+            downloading: workspace?.attachmentSync?.downloadingIDs,
+            lowDataMode: workspace?.network.isConstrained,
+            setting: workspace?.fileDownloads)
+    }
+
     /// A download finished or started: what a file shows may change.
     func embedFilesChanged() {
         embedContents = [:]
@@ -213,7 +258,11 @@ extension NotebookSceneState {
             if let size { return .image(url: url, pixelSize: size, name: file.name) }
         }
         var detail = NotebookFiles.summary(name: file.name, content: descriptor.content)
-        if !stored { detail += " · " + String(localized: "Downloads when you open it") }
+        if !stored {
+            // An embed typed since the note opened.
+            workspace?.showFiles([file.id], inScene: sceneID, adding: true)
+            detail += " · " + downloadState(of: file.id)
+        }
         return .file(name: file.name, detail: detail,
                      symbol: NotebookFiles.symbol(for: file.name))
     }

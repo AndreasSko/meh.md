@@ -99,6 +99,79 @@ final class NotebookAttachmentSyncTests: XCTestCase {
         XCTAssertFalse(left.isAttachmentStored(id))
     }
 
+    func testQueuedDownloadsSkipAFileTheStorageLacks() async throws {
+        let store = InMemorySyncStore()
+        let transport = InMemorySyncTransport(scope: "test", store: store)
+        let left = NotebookReplica(directory: try directory("left"))
+        let right = NotebookReplica(directory: try directory("right"))
+        let leftSync = NotebookSyncCoordinator(replica: left, transport: transport)
+        let rightSync = NotebookSyncCoordinator(replica: right, transport: transport)
+        await leftSync.synchronize()
+        await rightSync.synchronize()
+
+        let uploaded = try await importFiles(
+            [file("Tram.png", Data(repeating: 1, count: 3_000)),
+             file("Map.pdf", Data(repeating: 2, count: 4_000))], into: left)
+        let leftFiles = try NotebookAttachmentSync(
+            replica: left, transport: try await transport.attachmentTransport(), scope: "test")
+        await leftSync.synchronize()
+        await leftFiles.synchronize(deletes: false)
+        // Imported after the upload pass: the catalog knows it, the storage doesn't.
+        let lacking = try await importFiles(
+            [file("Budget.csv", Data(repeating: 3, count: 500))], into: left)
+        await leftSync.synchronize()
+        await rightSync.synchronize()
+
+        let ids = uploaded.entries.map(\.id)
+        let lackingID = try XCTUnwrap(lacking.entries.first?.id)
+        let rightFiles = try NotebookAttachmentSync(
+            replica: right, transport: try await transport.attachmentTransport(), scope: "test")
+        let descriptors = try ([ids[0], lackingID, ids[1]]).map {
+            try XCTUnwrap(right.attachmentDescriptor(for: $0))
+        }
+        // The file the storage lacks comes first; the others still follow.
+        var stoppedEarly = false
+        rightFiles.onQueueStoppedEarly = { stoppedEarly = true }
+        rightFiles.queueDownloads(Array(descriptors[2...]))
+        rightFiles.queueDownloads(Array(descriptors[..<2]).reversed(), first: true)
+        await rightFiles.waitForQueuedDownloads()
+        for id in ids { XCTAssertTrue(right.isAttachmentStored(id)) }
+        XCTAssertFalse(right.isAttachmentStored(lackingID))
+        XCTAssertFalse(stoppedEarly, "A missing file isn't worth a retry")
+        XCTAssertTrue(rightFiles.downloadingIDs.isEmpty)
+    }
+
+    func testStoppedQueueDownloadsNothing() async throws {
+        let store = InMemorySyncStore()
+        let transport = InMemorySyncTransport(scope: "test", store: store)
+        let left = NotebookReplica(directory: try directory("left"))
+        let right = NotebookReplica(directory: try directory("right"))
+        let leftSync = NotebookSyncCoordinator(replica: left, transport: transport)
+        let rightSync = NotebookSyncCoordinator(replica: right, transport: transport)
+        await leftSync.synchronize()
+        await rightSync.synchronize()
+        let plan = try await importFiles(
+            [file("Tram.png", Data(repeating: 1, count: 3_000))], into: left)
+        let leftFiles = try NotebookAttachmentSync(
+            replica: left, transport: try await transport.attachmentTransport(), scope: "test")
+        await leftSync.synchronize()
+        await leftFiles.synchronize(deletes: false)
+        await rightSync.synchronize()
+
+        let id = try XCTUnwrap(plan.entries.first?.id)
+        let descriptor = try XCTUnwrap(right.attachmentDescriptor(for: id))
+        let rightFiles = try NotebookAttachmentSync(
+            replica: right, transport: try await transport.attachmentTransport(), scope: "test")
+        rightFiles.queueDownloads([descriptor])
+        rightFiles.cancelQueuedDownloads(current: true)
+        await rightFiles.waitForQueuedDownloads()
+        XCTAssertFalse(right.isAttachmentStored(id))
+        rightFiles.stop()
+        rightFiles.queueDownloads([descriptor])
+        await rightFiles.waitForQueuedDownloads()
+        XCTAssertFalse(right.isAttachmentStored(id))
+    }
+
     func testDamagedLocalFileIsNotUploaded() async throws {
         let store = InMemorySyncStore()
         let transport = InMemorySyncTransport(scope: "test", store: store)

@@ -29,6 +29,8 @@ final class NotebookSceneState {
     // MARK: Scene
 
     var busy = false
+    /// A large file in Low Data Mode waiting for a yes, asked in an alert.
+    var pendingDownload: NotebookPendingDownload?
     var errorMessage: String? {
         didSet { if errorMessage == nil { errorTitle = nil } }
     }
@@ -328,6 +330,7 @@ final class NotebookSceneState {
     }
 
     func selectedNoteChanged(to id: UUID?) {
+        if id == nil { workspace?.showFiles([], inScene: sceneID) }
         if id != nil { trashedOpenNote = nil }
         historyLoadTask?.cancel()
         dismissEditorCompletion()
@@ -338,6 +341,7 @@ final class NotebookSceneState {
 
     /// Restores the reading position once a newly attached editor is ready.
     func restoreEditorPosition(noteID selectedID: UUID, session: NoteSession) {
+        updateShownFiles()
         guard session.isEditingEnabled, historyBrowser == nil else { return }
         let incomingNavigation = editorNavigation
         guard !incomingNavigation.hasExplicitVisitDestination else { return }
