@@ -93,7 +93,7 @@ if [[ -f "$repo_root/Package.resolved" ]]; then
 fi
 (
   cd "$package_root"
-  xcodebuild build-for-testing -scheme MehCore-Package \
+  "$repo_root/scripts/xcodebuild.sh" build-for-testing -scheme MehCore-Package \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
     -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO ${coverage[@]+"${coverage[@]}"} \
     'OTHER_SWIFT_FLAGS=$(inherited) -D ICLOUD_ENABLED -D ICLOUD_DEV'

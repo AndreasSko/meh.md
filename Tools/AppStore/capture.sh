@@ -45,7 +45,7 @@ run() {
   if [[ $destination == id=* ]]; then
     xcrun simctl uninstall "${destination#id=}" de.andreas-sk.meh-md
   fi
-  TEST_RUNNER_MEH_README_SCREENS=1 xcodebuild test-without-building \
+  TEST_RUNNER_MEH_README_SCREENS=1 scripts/xcodebuild.sh test-without-building \
     -project meh.md.xcodeproj -scheme "$scheme" -destination "$destination" \
     -derivedDataPath "$build/dd" -resultBundlePath "$result" \
     -only-testing:"meh.mdUITests/ReadmeScreenshotUITests${SCREENSHOT_TEST:+/$SCREENSHOT_TEST}" \
@@ -70,7 +70,7 @@ EOF
 
 mkdir -p "$build"
 if (( ${devices[(Ie)iphone]} || ${devices[(Ie)ipad]} )); then
-  xcodebuild build-for-testing -project meh.md.xcodeproj -scheme "$scheme" \
+  scripts/xcodebuild.sh build-for-testing -project meh.md.xcodeproj -scheme "$scheme" \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$build/dd" \
     -skipPackagePluginValidation -quiet > "$build/ios-build.log" 2>&1 \
     || { echo "iOS build failed, see $build/ios-build.log"; exit 1; }
@@ -94,7 +94,7 @@ fi
 if (( ${devices[(Ie)mac]} )); then
   # The app and its widgets share an App Group, which the Mac's development
   # profiles only include once Xcode may update them.
-  xcodebuild build-for-testing -project meh.md.xcodeproj -scheme "$scheme" \
+  scripts/xcodebuild.sh build-for-testing -project meh.md.xcodeproj -scheme "$scheme" \
     -destination 'platform=macOS' -derivedDataPath "$build/dd" \
     -allowProvisioningUpdates -skipPackagePluginValidation -quiet \
     > "$build/mac-build.log" 2>&1 \

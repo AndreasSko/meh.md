@@ -84,6 +84,7 @@ STEPS = {
         "anchor": "meh.md/MarkdownEditor.swift",
         "paths": [
             "scripts/run_native_editor_baseline_parity.sh",
+            "scripts/xcodebuild.sh",
             "scripts/check_native_editor_baseline_parity.py",
             "scripts/fixtures/native-editor-inventory.json",
         ],

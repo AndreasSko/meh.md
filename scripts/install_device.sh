@@ -61,7 +61,7 @@ if [[ "$scheme" == "meh.md" ]]; then
   fi
 fi
 
-xcodebuild build -project meh.md.xcodeproj -scheme "$scheme" \
+scripts/xcodebuild.sh build -project meh.md.xcodeproj -scheme "$scheme" \
   -configuration "$configuration" \
   -destination "id=$udid" -derivedDataPath "$derived" \
   -allowProvisioningUpdates -skipPackagePluginValidation -quiet
