@@ -26,6 +26,7 @@ final class NotebookBrowserDragState {
     private(set) var landingIDs: Set<UUID> = []
     @ObservationIgnored private var landingToken: UUID?
     @ObservationIgnored private var landingSteps = 0
+    @ObservationIgnored private var landingShowsWithMove = false
     @ObservationIgnored private var landingTimeout: Task<Void, Never>?
     @ObservationIgnored var rowFrames: [UUID: CGRect] = [:]
     @ObservationIgnored var filesHeaderFrame: CGRect = .zero
@@ -93,6 +94,21 @@ final class NotebookBrowserDragState {
         rowAnchors.keys.first { rowFrame(for: $0)?.contains(point) == true }
     }
 
+    #if os(iOS)
+    /// Like rowID(at:), but over the whole list cell, so the row's insets
+    /// and highlight count as the row.
+    func cellRowID(at point: CGPoint) -> UUID? {
+        rowAnchors.first { _, anchor in
+            var view = anchor.view
+            while let current = view, !(current is UICollectionViewCell) {
+                view = current.superview
+            }
+            guard let cell = view, cell.window != nil else { return false }
+            return cell.convert(cell.bounds, to: nil).contains(point)
+        }?.key
+    }
+    #endif
+
     func begin(_ drag: NotebookBrowserDrag, link: URL? = nil) -> NSItemProvider {
         if let current = self.drag, current.notebookID == drag.notebookID,
            current.sources == drag.sources, let provider { return provider }
@@ -142,10 +158,13 @@ final class NotebookBrowserDragState {
 
     /// Hides the dropped rows until both the drop preview and the move have
     /// finished. Steps of an earlier drop don't count toward a later one.
-    func beginLanding(_ ids: [UUID], token: UUID) {
+    /// A preview that shrinks away leaves no spot to fill, so its rows can
+    /// show with the move.
+    func beginLanding(_ ids: [UUID], token: UUID, showsWithMove: Bool = false) {
         landingToken = token
         landingIDs = Set(ids)
         landingSteps = 2
+        landingShowsWithMove = showsWithMove
         landingTimeout?.cancel()
         landingTimeout = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -160,12 +179,19 @@ final class NotebookBrowserDragState {
         if landingSteps == 0 { endLanding(token) }
     }
 
+    /// Called inside the move's animation, so rows whose preview shrank
+    /// away appear as their folder opens rather than after it.
+    func moveShown(_ token: UUID) {
+        if landingShowsWithMove { endLanding(token) }
+    }
+
     /// Shows the rows right away, as when the drop is turned down.
     func endLanding(_ token: UUID) {
         guard landingToken == token else { return }
         landingTimeout?.cancel()
         landingToken = nil
         landingSteps = 0
+        landingShowsWithMove = false
         landingIDs = []
     }
 
@@ -210,14 +236,49 @@ struct NotebookBrowserDropInteraction {
     let commit: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> Void
     /// Whether holding over the target would open something.
     var canExpand: (UUID?) -> Bool = { _ in false }
-    /// Where the drop preview goes once the move is done.
-    var landing: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> NotebookBrowserLanding? = {
-        _, _ in nil
+    /// Whether Files and the page highlight the target. Files highlights
+    /// the row it names, which is wrong for a drop on a page itself.
+    var showsTarget: (NotebookBrowserDropTarget) -> Bool = { _ in true }
+    /// The items whose rows stay hidden until the drop lands.
+    var landingIDs: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> [UUID] = { drag, _ in
+        drag.itemIDs
+    }
+    /// Whether the target would leave the dragged items where they are.
+    var isInPlace: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> Bool = { _, _ in false }
+    /// Whether the point is over a dragged row itself, which is no target.
+    var isOverSource: (CGPoint) -> Bool = { _ in false }
+    /// Where the drop preview goes once the move is done, given the drop's
+    /// point in the window.
+    var landing: (NotebookBrowserDrag, NotebookBrowserDropTarget, CGPoint)
+        -> NotebookBrowserLanding? = { _, _, _ in nil }
+
+    /// The target at the point. A drop that would leave the items where
+    /// they are has none: it shows no line and the items slide back,
+    /// rather than landing a little off after a move that changes nothing.
+    func resolution(at point: CGPoint) -> NotebookBrowserDropResolution {
+        guard let target = resolve(point) else {
+            return NotebookBrowserDropResolution(isInPlace: isOverSource(point))
+        }
+        guard let drag = state.drag, isInPlace(drag, target) else {
+            return NotebookBrowserDropResolution(target: target, hover: target)
+        }
+        // A folder still springs open, so a finer spot inside it can be
+        // reached.
+        return NotebookBrowserDropResolution(
+            hover: target.position == .into ? target : nil, isInPlace: true)
     }
 
     func hover(_ target: NotebookBrowserDropTarget?) {
-        state.hover(target, expand: expand, canExpand: canExpand)
+        state.hover(target.flatMap { showsTarget($0) ? $0 : nil },
+                    expand: expand, canExpand: canExpand)
     }
+}
+
+struct NotebookBrowserDropResolution {
+    var target: NotebookBrowserDropTarget?
+    /// What Files highlights and springs open.
+    var hover: NotebookBrowserDropTarget?
+    var isInPlace = false
 }
 
 /// In window coordinates.

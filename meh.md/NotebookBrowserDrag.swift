@@ -8,6 +8,14 @@ struct NotebookBrowserDrag {
     let sources: [NotebookBrowserPlacementExpectation]
 
     var itemIDs: [UUID] { sources.map(\.itemID) }
+
+    /// The items a drop moves. A drop on a folder page itself leaves those
+    /// already in its folder where they are.
+    func movingSources(
+        to target: NotebookBrowserDropTarget, keepsItemsInPlace: Bool
+    ) -> [NotebookBrowserPlacementExpectation] {
+        keepsItemsInPlace ? sources.filter { $0.parentID != target.parentID } : sources
+    }
 }
 
 struct NotebookBrowserDropTarget: Equatable {
@@ -78,6 +86,38 @@ enum NotebookBrowserDragPlacement {
         return NotebookBrowserDropTarget(
             rowID: rowID, position: position, parentID: parentID, beforeID: beforeID
         )
+    }
+
+    /// Whether the drop would leave every item where it is, by the same rule
+    /// the catalog uses to skip a move. A move that settles a conflict from
+    /// two devices still counts.
+    static func movesNothing(
+        _ drag: NotebookBrowserDrag, to target: NotebookBrowserDropTarget,
+        placements: [NotebookPlacement]
+    ) -> Bool {
+        let parentID = target.parentID
+        let byID = Dictionary(uniqueKeysWithValues: placements.map { ($0.item.id, $0) })
+        guard drag.itemIDs.allSatisfy({ id in
+            guard let placement = byID[id] else { return false }
+            return placement.parentID == parentID && placement.item.parentID == parentID
+                && !placement.issues.contains(.concurrentMove)
+                && !placement.issues.contains(.concurrentReorder)
+        }) else { return false }
+        let moving = Set(drag.itemIDs)
+        // Recovered rows show here but belong elsewhere.
+        let current = NotebookOrdering.orderedChildren(
+            placements, parentID: parentID, inTrash: false
+        ).filter { $0.item.parentID == parentID }.map(\.item.id)
+        let remaining = current.filter { !moving.contains($0) }
+        let index: Int
+        if let beforeID = target.beforeID {
+            guard let found = remaining.firstIndex(of: beforeID) else { return false }
+            index = found
+        } else {
+            index = remaining.endIndex
+        }
+        return current == Array(remaining.prefix(index)) + drag.itemIDs
+            + Array(remaining.dropFirst(index))
     }
 
     /// Display recovery must not hide ancestry that a durable move rejects.
