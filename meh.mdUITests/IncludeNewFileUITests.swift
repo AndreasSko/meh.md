@@ -11,6 +11,7 @@ final class IncludeNewFileUITests: XCTestCase {
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW"] = "1"
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW_RUN"] = "include-\(UUID().uuidString)"
         app.launchEnvironment["MEH_SYNC_AUTOMATIC"] = "0"
+        app.launchEnvironment["MEH_KEEP_NOTICES"] = "1"
         app.launchArguments += ["-editor.mode", "livePreview", "-AppleLanguages", "(en)"]
         app.launch()
 

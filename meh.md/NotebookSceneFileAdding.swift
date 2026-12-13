@@ -79,7 +79,9 @@ extension NotebookSceneState {
         #else
         let isVoiceOverRunning = NSWorkspace.shared.isVoiceOverEnabled
         #endif
-        guard !isVoiceOverRunning else { return }
+        // UI tests on a slow runner can take longer than that to reach Undo.
+        let keepsNotice = ProcessInfo.processInfo.environment["MEH_KEEP_NOTICES"] == "1"
+        guard !isVoiceOverRunning, !keepsNotice else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(6))
             if self?.fileAddedNotice?.id == notice.id { self?.fileAddedNotice = nil }
