@@ -26,6 +26,7 @@ final class NotebookBrowserDragState {
     private(set) var landingIDs: Set<UUID> = []
     @ObservationIgnored private var landingToken: UUID?
     @ObservationIgnored private var landingSteps = 0
+    @ObservationIgnored private var landingShowsWithMove = false
     @ObservationIgnored private var landingTimeout: Task<Void, Never>?
     @ObservationIgnored var rowFrames: [UUID: CGRect] = [:]
     @ObservationIgnored var filesHeaderFrame: CGRect = .zero
@@ -157,10 +158,13 @@ final class NotebookBrowserDragState {
 
     /// Hides the dropped rows until both the drop preview and the move have
     /// finished. Steps of an earlier drop don't count toward a later one.
-    func beginLanding(_ ids: [UUID], token: UUID) {
+    /// A preview that shrinks away leaves no spot to fill, so its rows can
+    /// show with the move.
+    func beginLanding(_ ids: [UUID], token: UUID, showsWithMove: Bool = false) {
         landingToken = token
         landingIDs = Set(ids)
         landingSteps = 2
+        landingShowsWithMove = showsWithMove
         landingTimeout?.cancel()
         landingTimeout = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -175,12 +179,19 @@ final class NotebookBrowserDragState {
         if landingSteps == 0 { endLanding(token) }
     }
 
+    /// Called inside the move's animation, so rows whose preview shrank
+    /// away appear as their folder opens rather than after it.
+    func moveShown(_ token: UUID) {
+        if landingShowsWithMove { endLanding(token) }
+    }
+
     /// Shows the rows right away, as when the drop is turned down.
     func endLanding(_ token: UUID) {
         guard landingToken == token else { return }
         landingTimeout?.cancel()
         landingToken = nil
         landingSteps = 0
+        landingShowsWithMove = false
         landingIDs = []
     }
 

@@ -883,6 +883,7 @@ extension NotebookSceneState {
             withAnimation(.notebookBrowserRows) {
                 if let parentID = target.parentID { expandedIDs.insert(parentID) }
                 for id in itemIDs { reveal(id) }
+                browserDrag.moveShown(drag.token)
             }
         }, onCompletion: { [self] succeeded in
             // The hidden rows show once they've slid into place. A move that
