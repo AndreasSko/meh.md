@@ -59,13 +59,14 @@ final class NotebookBrowserScrollReference: NSObject {
     override init() {
         super.init()
         NotificationCenter.default.addObserver(
-            self, selector: #selector(focusUpdated),
+            self, selector: #selector(focusUpdated(_:)),
             name: UIFocusSystem.didUpdateNotification, object: nil)
     }
 
     weak var value: UIScrollView? {
         didSet {
             guard value !== oldValue else { return }
+            releaseQuietCell()
             clickRecorder.view?.removeGestureRecognizer(clickRecorder)
             value?.addGestureRecognizer(clickRecorder)
         }
@@ -95,9 +96,11 @@ final class NotebookBrowserScrollReference: NSObject {
             self?.click = (kind, location, nil)
             self?.taken = nil
         },
+        moved: { [weak self] in self?.releaseQuietCell() },
         ended: { [weak self] cancelled in
             guard let self else { return }
             if cancelled {
+                releaseQuietCell()
                 click = nil
                 taken = nil
                 return
@@ -107,7 +110,19 @@ final class NotebookBrowserScrollReference: NSObject {
         }
     )
 
-    @objc private func focusUpdated() {
+    @objc private func focusUpdated(_ notification: Notification) {
+        // Focus can reach the tapped row a few updates after the tap, so
+        // only focus leaving the row gives its ring back.
+        let context = notification.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey]
+            as? UIFocusUpdateContext
+        guard let quietCell, context?.previouslyFocusedItem === quietCell.cell else { return }
+        quietCell.cell.focusEffect = quietCell.effect
+        self.quietCell = nil
+    }
+
+    /// Gives the ring back to a row that a touch didn't focus, such as one
+    /// that turned into a scroll, so keyboard focus can show it later.
+    private func releaseQuietCell() {
         guard let quietCell, !quietCell.cell.isFocused else { return }
         quietCell.cell.focusEffect = quietCell.effect
         self.quietCell = nil
@@ -167,11 +182,15 @@ final class NotebookBrowserScrollReference: NSObject {
 private final class NotebookBrowserClickRecorder: UIGestureRecognizer,
     UIGestureRecognizerDelegate {
     private let began: (UIKeyModifierFlags, CGPoint, UICollectionViewCell?) -> Void
+    private let moved: () -> Void
     private let ended: (_ cancelled: Bool) -> Void
+    private var start: CGPoint?
 
     init(began: @escaping (UIKeyModifierFlags, CGPoint, _ cell: UICollectionViewCell?) -> Void,
+         moved: @escaping () -> Void,
          ended: @escaping (_ cancelled: Bool) -> Void) {
         self.began = began
+        self.moved = moved
         self.ended = ended
         super.init(target: nil, action: nil)
         cancelsTouchesInView = false
@@ -189,7 +208,15 @@ private final class NotebookBrowserClickRecorder: UIGestureRecognizer,
         }
         var cell = touch.view
         while let view = cell, !(view is UICollectionViewCell) { cell = view.superview }
+        start = touch.location(in: nil)
         began(event.modifierFlags, touch.location(in: nil), cell as? UICollectionViewCell)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let start, let location = touches.first?.location(in: nil),
+              hypot(location.x - start.x, location.y - start.y) > 10 else { return }
+        self.start = nil
+        moved()
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
