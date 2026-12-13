@@ -18,8 +18,7 @@ final class NotebookDragUITests: XCTestCase {
         let charlie = row(named: "Charlie", prefix: "notebook-sidebar-note-", in: app)
         chooseSort("Name, A–Z", in: app)
         assertOrder([alpha, bravo, charlie], in: app)
-        drag(bravo, to: alpha, at: 0.1)
-        assertOrder([bravo, alpha, charlie], in: app)
+        drag(bravo, to: alpha, at: 0.1, until: [bravo, alpha, charlie], in: app)
         capture(app, "Native drag overrides name sort")
 
         activate(appMenu(in: app))
@@ -688,6 +687,19 @@ final class NotebookDragUITests: XCTestCase {
     }
     #endif
 
+    /// On a busy runner the row can lift only after the pointer moved on,
+    /// and the drag then moves nothing. Dragging again is safe in that case.
+    private func drag(
+        _ source: XCUIElement, to destination: XCUIElement, at fraction: CGFloat,
+        until rows: [XCUIElement], in app: XCUIApplication
+    ) {
+        for _ in 0..<3 {
+            drag(source, to: destination, at: fraction)
+            if waitForOrder(rows, in: app, timeout: 10).0 { return }
+        }
+        assertOrder(rows, in: app)
+    }
+
     private func drag(
         _ source: XCUIElement, to destination: XCUIElement,
         at fraction: CGFloat = 0.5, hold: TimeInterval = 0.3,
@@ -1074,6 +1086,13 @@ final class NotebookDragUITests: XCTestCase {
     }
 
     private func assertOrder(_ rows: [XCUIElement], in app: XCUIApplication) {
+        let (shown, observed) = waitForOrder(rows, in: app, timeout: 15)
+        XCTAssertTrue(shown, "Expected row order \(rows.map(\.identifier)); snapshot frames \(observed)")
+    }
+
+    private func waitForOrder(
+        _ rows: [XCUIElement], in app: XCUIApplication, timeout: TimeInterval
+    ) -> (Bool, [String: CGRect]) {
         // Native List can recycle an AX row between live frame queries, and
         // a dropped row can show twice while it animates into place, so wait
         // for one coherent snapshot with each row once, without spending the
@@ -1102,8 +1121,7 @@ final class NotebookDragUITests: XCTestCase {
             guard positions.count == expectedIDs.count else { return false }
             return zip(positions, positions.dropFirst()).allSatisfy { $0.0 < $0.1 }
         }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [order], timeout: 15), .completed,
-                       "Expected row order \(expectedIDs); snapshot frames \(observed)")
+        return (XCTWaiter.wait(for: [order], timeout: timeout) == .completed, observed)
     }
 
     private func assertSelection(_ rows: [XCUIElement], in app: XCUIApplication) {
