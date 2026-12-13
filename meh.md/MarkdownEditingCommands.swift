@@ -306,13 +306,67 @@ enum MarkdownEditingRules {
         }
     }
 
+    /// Whether the line at `location` starts a list item that
+    /// `listItemIndentChange` can move.
+    static func startsListItem(
+        text: String, at location: Int, syntaxResult: MarkdownSyntaxResult
+    ) -> Bool {
+        let source = text as NSString
+        guard location >= 0, location <= source.length else { return false }
+        let line = contentLine(containing: location, in: source)
+        var marker = line.location
+        while marker < NSMaxRange(line), isHorizontalWhitespace(source.character(at: marker)) {
+            marker += 1
+        }
+        return syntaxResult.spans.contains {
+            $0.role == .listMarker && $0.range.location == marker
+        } && !syntaxResult.tables.contains { NSLocationInRange(line.location, $0.range) }
+    }
+
+    /// Indents or outdents the list item on the line at `location` like
+    /// Tab and Shift-Tab do, as a swipe across it does. When that line is
+    /// part of the selection, all selected lines move; otherwise only that
+    /// line does and the selection stays put.
+    static func listItemIndentChange(
+        text: String,
+        at location: Int,
+        selection: NSRange,
+        outdent: Bool,
+        syntaxResult: MarkdownSyntaxResult? = nil
+    ) -> MarkdownEditingChange? {
+        let source = text as NSString
+        guard startsListItem(
+            text: text, at: location,
+            syntaxResult: syntaxResult ?? MarkdownSyntax.parse(text)
+        ) else { return nil }
+        let selection = safeSelection(selection, in: source)
+        let line = affectedLines(for: NSRange(location: location, length: 0), in: source)
+        if selection.length > 0,
+           NSIntersectionRange(affectedLines(for: selection, in: source), line).length > 0 {
+            return changeIndent(in: source, selection: selection, outdent: outdent)
+        }
+        guard let change = changeIndent(
+            in: source, selection: selection, outdent: outdent,
+            line: NSRange(location: line.location, length: 0)
+        ) else { return nil }
+        // A selection that ends where the indent goes in leaves it out.
+        guard selection.length > 0, NSMaxRange(selection) == line.location else {
+            return change
+        }
+        return MarkdownEditingChange(
+            range: change.range, replacement: change.replacement,
+            selection: selection
+        )
+    }
+
     private static func changeIndent(
         in source: NSString,
         selection: NSRange,
-        outdent: Bool
+        outdent: Bool,
+        line target: NSRange? = nil
     ) -> MarkdownEditingChange? {
-        guard !isInCode(selection, source: source) else { return nil }
-        let affected = affectedLines(for: selection, in: source)
+        guard !isInCode(target ?? selection, source: source) else { return nil }
+        let affected = affectedLines(for: target ?? selection, in: source)
         let lines = lines(in: affected, source: source)
         var edits: [SourceEdit] = []
 

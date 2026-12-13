@@ -27,6 +27,7 @@
         "PictureViewerUITests/testSwipingAPictureDownClosesIt",
         "PictureViewerUITests/testSwipingAPictureInANoteDownClosesIt",
         "IncludeNewFileUITests",
+        "MarkdownListSwipeUITests",
         "NotebookSearchUITests/testSearchResultMenuShowsNoteInFiles",
         "EditorRenderingUITests",
         "EditorScrollTypingUITests/testSourceColdFocusAndReturnKeepInsertionVisible",
