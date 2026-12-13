@@ -44,6 +44,7 @@ final class KeyboardCommandUITests: XCTestCase {
         let editor = app.textViews["markdown-editor"]
         assertSource(editor, "# Fictional voyage\n\nLiteral **Markdown** stays intact.")
         activate(editor)
+        assertKeyboardFocus(on: editor)
         return editor
     }
 
@@ -58,12 +59,14 @@ final class KeyboardCommandUITests: XCTestCase {
             assertSource(editor, line)
             editor.typeKey(.leftArrow, modifierFlags: [.command, .shift])
             // Highlight and Strikethrough had no shortcut before.
-            editor.typeKey("e", modifierFlags: [.command, .shift])
-            assertSource(editor, initial + "\n\n==Tram 28==")
+            let highlighted = initial + "\n\n==Tram 28=="
+            editor.typeShortcut("e", modifierFlags: [.command, .shift], until: highlighted)
+            assertSource(editor, highlighted)
             editor.typeKey("z", modifierFlags: .command)
             assertSource(editor, line)
-            editor.typeKey("x", modifierFlags: [.command, .shift])
-            assertSource(editor, initial + "\n\n~~Tram 28~~")
+            let struck = initial + "\n\n~~Tram 28~~"
+            editor.typeShortcut("x", modifierFlags: [.command, .shift], until: struck)
+            assertSource(editor, struck)
             editor.typeKey("z", modifierFlags: .command)
             assertSource(editor, line)
         }

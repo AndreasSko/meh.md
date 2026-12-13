@@ -37,6 +37,7 @@ final class WritingDurabilityUITests: XCTestCase {
         assertEditor(editor, title: title, source: initial, in: app)
 
         activate(editor)
+        assertKeyboardFocus(on: editor)
         let appended = initial + "\n\nAurora watch"
         let addition = "\n\nUnicode: café naïve 👋🏽 日本語"
         let expected = appended + addition
@@ -48,8 +49,9 @@ final class WritingDurabilityUITests: XCTestCase {
             editor.typeText("\n\nAurora watch")
             assertEditor(editor, title: title, source: appended, in: app)
             editor.typeKey(.leftArrow, modifierFlags: [.command, .shift])
-            editor.typeKey("b", modifierFlags: .command)
-            assertEditor(editor, title: title, source: initial + "\n\n**Aurora watch**", in: app)
+            let bold = initial + "\n\n**Aurora watch**"
+            editor.typeShortcut("b", modifierFlags: .command, until: bold)
+            assertEditor(editor, title: title, source: bold, in: app)
             editor.typeKey("z", modifierFlags: .command)
             assertEditor(editor, title: title, source: appended, in: app)
             editor.typeKey(.downArrow, modifierFlags: .command)
