@@ -93,6 +93,21 @@ final class NotebookBrowserDragState {
         rowAnchors.keys.first { rowFrame(for: $0)?.contains(point) == true }
     }
 
+    #if os(iOS)
+    /// Like rowID(at:), but over the whole list cell, so the row's insets
+    /// and highlight count as the row.
+    func cellRowID(at point: CGPoint) -> UUID? {
+        rowAnchors.first { _, anchor in
+            var view = anchor.view
+            while let current = view, !(current is UICollectionViewCell) {
+                view = current.superview
+            }
+            guard let cell = view, cell.window != nil else { return false }
+            return cell.convert(cell.bounds, to: nil).contains(point)
+        }?.key
+    }
+    #endif
+
     func begin(_ drag: NotebookBrowserDrag, link: URL? = nil) -> NSItemProvider {
         if let current = self.drag, current.notebookID == drag.notebookID,
            current.sources == drag.sources, let provider { return provider }
@@ -210,13 +225,21 @@ struct NotebookBrowserDropInteraction {
     let commit: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> Void
     /// Whether holding over the target would open something.
     var canExpand: (UUID?) -> Bool = { _ in false }
-    /// Where the drop preview goes once the move is done.
-    var landing: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> NotebookBrowserLanding? = {
-        _, _ in nil
+    /// Whether Files and the page highlight the target. Files highlights
+    /// the row it names, which is wrong for a drop on a page itself.
+    var showsTarget: (NotebookBrowserDropTarget) -> Bool = { _ in true }
+    /// The items whose rows stay hidden until the drop lands.
+    var landingIDs: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> [UUID] = { drag, _ in
+        drag.itemIDs
     }
+    /// Where the drop preview goes once the move is done, given the drop's
+    /// point in the window.
+    var landing: (NotebookBrowserDrag, NotebookBrowserDropTarget, CGPoint)
+        -> NotebookBrowserLanding? = { _, _, _ in nil }
 
     func hover(_ target: NotebookBrowserDropTarget?) {
-        state.hover(target, expand: expand, canExpand: canExpand)
+        state.hover(target.flatMap { showsTarget($0) ? $0 : nil },
+                    expand: expand, canExpand: canExpand)
     }
 }
 

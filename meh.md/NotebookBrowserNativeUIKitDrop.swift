@@ -264,9 +264,9 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
                 drag: drag, target: target, state: state,
                 providerCount: providers.count, commit: interaction.commit
             )
-            let landing = interaction.landing(drag, target)
+            let landing = interaction.landing(drag, target, point)
             state.reset()
-            state.beginLanding(drag.itemIDs, token: drag.token)
+            state.beginLanding(interaction.landingIDs(drag, target), token: drag.token)
             // The list moves its rows while the preview lands. The preview
             // settles where the first dropped row appears, or shrinks into
             // a closed folder.

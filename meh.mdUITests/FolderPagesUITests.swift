@@ -386,6 +386,49 @@ final class FolderPagesUITests: XCTestCase {
         #endif
     }
 
+    func testIPadDraggingFromFilesOntoTheListPageMovesTheNoteThere() throws {
+        try dragFromFilesOntoThePage(view: "List")
+    }
+
+    func testIPadDraggingFromFilesOntoTheCardsPageMovesTheNoteThere() throws {
+        try dragFromFilesOntoThePage(view: "Cards")
+    }
+
+    /// Inbox has no folders of its own, so the page itself takes the drop,
+    /// even over one of its notes.
+    private func dragFromFilesOntoThePage(view: String) throws {
+        #if os(iOS)
+        continueAfterFailure = false
+        let app = makeApp()
+        app.launch()
+        app.revealNotebookSidebar(timeout: 30)
+        try XCTSkipUnless(isIPadBesideFiles(app), "Files and the page show side by side on iPad")
+        openFolderPage(named: "Inbox", in: app)
+        chooseView(view, in: app)
+        let groceries = pageItem("Groceries", in: app)
+        XCTAssertTrue(groceries.waitForExistence(timeout: 5))
+        XCTAssertFalse(pageItem("Packing list", in: app).exists)
+
+        let packing = itemID(named: "Packing list", in: app, expanding: "Resources")
+        let row = app.descendants(matching: .any)["notebook-sidebar-note-" + packing]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        // As in NotebookDragUITests: the row itself, away from its title,
+        // and a target found by identifier. Finding the target by a query
+        // during the press held it long enough to open the row's menu.
+        let target = app.descendants(matching: .any)[groceries.identifier]
+        XCTAssertTrue(target.exists)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).press(
+            forDuration: 0.6,
+            thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.8)
+        XCTAssertTrue(pageItem("Packing list", in: app).waitForExistence(timeout: 10),
+                      "The note didn't move onto the page")
+        XCTAssertTrue(groceries.exists)
+        #else
+        throw XCTSkip("The Mac drags with AppKit")
+        #endif
+    }
+
     func testMacDraggingFromAPageMovesNotesIntoAFolder() throws {
         #if os(macOS)
         continueAfterFailure = false

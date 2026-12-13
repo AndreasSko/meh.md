@@ -389,7 +389,7 @@ private struct NotebookFolderList<Header: View>: View {
         self.open = open
         self.select = select
         #if os(iOS)
-        _drop = State(initialValue: NotebookPageListDrop(scene: scene))
+        _drop = State(initialValue: NotebookPageListDrop(scene: scene, folderID: folderID))
         _clicks = State(initialValue: NotebookBrowserScrollReference())
         #endif
     }
@@ -408,6 +408,9 @@ private struct NotebookFolderList<Header: View>: View {
                 .padding(.bottom, 8)
             if children.isEmpty {
                 NotebookFolderEmpty()
+                    #if os(iOS)
+                    .background(NotebookBrowserUIKitSharedDropReader(coordinator: drop.reader))
+                    #endif
                     .listRowInsets(.horizontal, rowInset)
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -418,11 +421,7 @@ private struct NotebookFolderList<Header: View>: View {
                         scene: scene, placement: placement, isCompact: isCompact,
                         isPicked: isPicked(placement.item.id))
                         #if os(iOS)
-                        .background {
-                            if placement.item.kind == .folder {
-                                NotebookBrowserUIKitSharedDropReader(coordinator: drop.reader)
-                            }
-                        }
+                        .background(NotebookBrowserUIKitSharedDropReader(coordinator: drop.reader))
                         // Any row on screen finds the List for the click
                         // reader. On the header it nudged the title off
                         // where Cards shows it.
@@ -499,6 +498,7 @@ private struct NotebookFolderList<Header: View>: View {
         .notebookPageEdgeEffect()
         .notebookPageDragSession(scene)
         #if os(iOS)
+        .onChange(of: folderID, initial: true) { drop.folderID = folderID }
         .onDisappear { drop.reader.detach() }
         #endif
         #if os(macOS)
@@ -624,6 +624,9 @@ private struct NotebookFolderRow: View {
     /// On the tint, so the row's words turn white.
     var isPicked = false
 
+    /// The icon starts the row.
+    static let iconWidth: CGFloat = 28
+
     var body: some View {
         let id = placement.item.id
         let isFolder = placement.item.kind == .folder
@@ -638,7 +641,7 @@ private struct NotebookFolderRow: View {
                     Image(systemName: "doc.text").foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 28)
+            .frame(width: Self.iconWidth)
             VStack(alignment: .leading, spacing: 2) {
                 NotebookFolderItemName(scene: scene, placement: placement, isCompact: isCompact)
                 if let file = placement.item.attachment {
@@ -824,6 +827,19 @@ private struct NotebookFolderCards<Header: View>: View {
         .scrollContentBackground(.hidden)
         .notebookPageEdgeEffect()
         .notebookPageDragSession(scene)
+        #if os(iOS)
+        // Beside the folder tiles, the page takes drops into its own folder.
+        // A tile that turns a drop down must not pass it on to the page.
+        .coordinateSpace(.named(NotebookCardFrames.space))
+        .onDrop(of: [.mehNotebookItem], delegate: NotebookPageDropDelegate(
+            scene: scene, isTargeted: .constant(false), keepsItemsInPlace: true,
+            target: { [frames] point in
+                let overFolder = folders.contains {
+                    frames.items[$0.item.id]?.contains(point) == true
+                }
+                return overFolder ? nil : scene.pageItselfDropTarget(folderID)
+            }))
+        #endif
         #if os(macOS)
         .overlay(NotebookPageDragReader(
             scene: scene, selection: $selection, order: displayOrder,
@@ -866,8 +882,10 @@ private struct NotebookFolderCards<Header: View>: View {
     }
 }
 
-/// Where each card and folder tile is in the window, for Mac drags.
+/// Where each card and folder tile is: in the window for Mac drags, on
+/// iOS in the page, for drops beside the folder tiles.
 private final class NotebookCardFrames {
+    static let space = "notebook-cards-page"
     var items: [UUID: CGRect] = [:]
 }
 
@@ -1165,7 +1183,12 @@ private extension View {
         }
         .onDisappear { frames.items[id] = nil }
         #else
-        self
+        onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .named(NotebookCardFrames.space))
+        } action: {
+            frames.items[id] = $0
+        }
+        .onDisappear { frames.items[id] = nil }
         #endif
     }
 }
@@ -1324,24 +1347,57 @@ private struct NotebookPageDragItem: Transferable, Identifiable {
     }
 }
 
-/// List owns drops on its rows, so a page's list takes them as Files does,
-/// only into its folders.
+/// List owns drops on its rows, so a page's list takes them as Files does:
+/// a folder row takes the drop, and anywhere else the page's own folder.
 @MainActor
 private final class NotebookPageListDrop {
     /// Finds rows from their cells, which UIKit can move without the rows
     /// noticing, as in Files. Kept apart from Files' own rows, which show
     /// the same folders beside the page on iPad.
     let rows = NotebookBrowserDragState()
-    let reader: NotebookBrowserUIKitDropReader.Coordinator
+    /// The page can show another folder without a new list.
+    var folderID: UUID
+    private(set) var reader: NotebookBrowserUIKitDropReader.Coordinator!
 
-    init(scene: NotebookSceneState) {
+    init(scene: NotebookSceneState, folderID: UUID) {
+        self.folderID = folderID
         let rows = rows
         reader = NotebookBrowserUIKitDropReader.Coordinator(
             interaction: NotebookBrowserDropInteraction(
                 state: scene.browserDrag,
-                resolve: { point in rows.rowID(at: point).flatMap(scene.pageDropTarget) },
+                resolve: { [weak self] point in
+                    guard let self else { return nil }
+                    if let id = rows.cellRowID(at: point),
+                       scene.replica.placements.first(where: { $0.item.id == id })?
+                           .item.kind == .folder {
+                        return scene.pageDropTarget(id)
+                    }
+                    return scene.pageItselfDropTarget(self.folderID)
+                },
                 expand: { _ in },
-                commit: { scene.commitBrowserDrop($0, to: $1) }),
+                // Items already in the target folder stay where they are,
+                // as in Files. This doesn't depend on the page's folder,
+                // which can change before the drop's data arrives.
+                commit: { drag, target in
+                    scene.commitBrowserDrop(drag, to: target, keepsItemsInPlace: true)
+                },
+                showsTarget: { [weak self] in $0.rowID != self?.folderID },
+                landingIDs: { drag, target in
+                    drag.movingSources(to: target, keepsItemsInPlace: true).map(\.itemID)
+                },
+                landing: { [weak self] _, target, point in
+                    // A folder row takes the preview into its icon. Rows
+                    // dropped on the page show up by themselves, so the
+                    // preview fades where it was let go.
+                    guard let self else { return nil }
+                    let frame = target.rowID == self.folderID
+                        ? nil : target.rowID.flatMap(rows.rowFrame)
+                    return NotebookBrowserLanding(
+                        icon: frame.map {
+                            CGPoint(x: $0.minX + NotebookFolderRow.iconWidth / 2, y: $0.midY)
+                        } ?? point,
+                        isRow: false)
+                }),
             tapEmptySpace: { _ in })
     }
 }
@@ -1364,32 +1420,38 @@ private struct NotebookPageDropTarget: ViewModifier {
             }
             .scaleEffect(isTargeted ? 1.06 : 1)
             .animation(.snappy(duration: 0.2), value: isTargeted)
-            .onDrop(of: [.mehNotebookItem], delegate: Delegate(
-                scene: scene, folderID: folderID, isTargeted: $isTargeted))
+            .onDrop(of: [.mehNotebookItem], delegate: NotebookPageDropDelegate(
+                scene: scene, isTargeted: $isTargeted,
+                target: { [scene, folderID] _ in scene.pageDropTarget(folderID) }))
+    }
+}
+
+/// Takes notes and folders dragged onto a folder, or onto a page into its
+/// own folder.
+private struct NotebookPageDropDelegate: DropDelegate {
+    let scene: NotebookSceneState
+    @Binding var isTargeted: Bool
+    var keepsItemsInPlace = false
+    /// The target at a point in the drop view.
+    let target: (CGPoint) -> NotebookBrowserDropTarget?
+
+    func validateDrop(info: DropInfo) -> Bool {
+        target(info.location) != nil
     }
 
-    private struct Delegate: DropDelegate {
-        let scene: NotebookSceneState
-        let folderID: UUID
-        @Binding var isTargeted: Bool
+    func dropEntered(info: DropInfo) { isTargeted = true }
 
-        func validateDrop(info: DropInfo) -> Bool {
-            scene.pageDropTarget(folderID) != nil
-        }
+    func dropExited(info: DropInfo) { isTargeted = false }
 
-        func dropEntered(info: DropInfo) { isTargeted = true }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
 
-        func dropExited(info: DropInfo) { isTargeted = false }
-
-        func dropUpdated(info: DropInfo) -> DropProposal? {
-            DropProposal(operation: .move)
-        }
-
-        func performDrop(info: DropInfo) -> Bool {
-            isTargeted = false
-            return scene.dropOnPageFolder(
-                folderID, providers: info.itemProviders(for: [.mehNotebookItem]))
-        }
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        return scene.dropOnPage(
+            target(info.location), keepsItemsInPlace: keepsItemsInPlace,
+            providers: info.itemProviders(for: [.mehNotebookItem]))
     }
 }
 #endif

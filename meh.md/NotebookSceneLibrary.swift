@@ -765,7 +765,7 @@ extension NotebookSceneState {
                 guard let id else { return !navigationState.isTreeExpanded }
                 return !expandedIDs.contains(id)
             },
-            landing: { [self] drag, target in browserDropLanding(drag, target) }
+            landing: { [self] drag, target, _ in browserDropLanding(drag, target) }
         )
     }
 
@@ -841,7 +841,18 @@ extension NotebookSceneState {
         #endif
     }
 
-    func commitBrowserDrop(_ drag: NotebookBrowserDrag, to target: NotebookBrowserDropTarget) {
+    /// A drop on a folder page itself leaves the items already in its
+    /// folder where they are, so a mixed selection doesn't reorder them.
+    func commitBrowserDrop(
+        _ drag: NotebookBrowserDrag, to target: NotebookBrowserDropTarget,
+        keepsItemsInPlace: Bool = false
+    ) {
+        let sources = drag.movingSources(to: target, keepsItemsInPlace: keepsItemsInPlace)
+        let itemIDs = sources.map(\.itemID)
+        guard !itemIDs.isEmpty else {
+            browserDrag.endLanding(drag.token)
+            return
+        }
         guard !busy else {
             errorMessage = String(localized:
                 "Another action is still finishing. Try moving the files again.")
@@ -855,10 +866,10 @@ extension NotebookSceneState {
             let oldHeads = replica.catalogSnapshot?.heads
             // Files clears it once it draws the move.
             browserMove = NotebookBrowserMove(
-                token: drag.token, itemIDs: drag.itemIDs, target: target)
+                token: drag.token, itemIDs: itemIDs, target: target)
             let undo = try await replica.placeItems(
-                drag.itemIDs, to: target.parentID, before: target.beforeID,
-                expecting: drag.sources, notebookID: drag.notebookID
+                itemIDs, to: target.parentID, before: target.beforeID,
+                expecting: sources, notebookID: drag.notebookID
             )
             if replica.catalogSnapshot?.heads != oldHeads {
                 browserUndo = undo
@@ -866,12 +877,12 @@ extension NotebookSceneState {
             }
             // A drop between rows can also land in another folder.
             if target.position == .into
-                || drag.sources.contains(where: { $0.parentID != target.parentID }) {
+                || sources.contains(where: { $0.parentID != target.parentID }) {
                 navigationState.recordMoveDestination(target.parentID)
             }
             withAnimation(.notebookBrowserRows) {
                 if let parentID = target.parentID { expandedIDs.insert(parentID) }
-                for id in drag.itemIDs { reveal(id) }
+                for id in itemIDs { reveal(id) }
             }
         }, onCompletion: { [self] succeeded in
             // The hidden rows show once they've slid into place. A move that
@@ -893,11 +904,22 @@ extension NotebookSceneState {
             rowID: folderID, position: .into, drag: drag, placements: replica.placements)
     }
 
-    /// Moves the drag into a folder of a folder page once every item of the
+    /// Where a drag lands when it is dropped on a folder page itself, beside
+    /// its folders. Items already in the page's folder would not move, and
+    /// a drag within the page isn't meant as one.
+    func pageItselfDropTarget(_ folderID: UUID) -> NotebookBrowserDropTarget? {
+        guard let drag = browserDrag.drag,
+              drag.sources.contains(where: { $0.parentID != folderID }) else { return nil }
+        return pageDropTarget(folderID)
+    }
+
+    /// Moves the drag to a target on a folder page once every item of the
     /// gesture has shown it carries the drag's token.
-    func dropOnPageFolder(_ folderID: UUID, providers: [NSItemProvider]) -> Bool {
-        guard let drag = browserDrag.drag, let target = pageDropTarget(folderID),
-              !providers.isEmpty else { return false }
+    func dropOnPage(
+        _ target: NotebookBrowserDropTarget?, keepsItemsInPlace: Bool = false,
+        providers: [NSItemProvider]
+    ) -> Bool {
+        guard let drag = browserDrag.drag, let target, !providers.isEmpty else { return false }
         browserDrag.reset()
         Task { @MainActor [self] in
             for provider in providers {
@@ -910,7 +932,7 @@ extension NotebookSceneState {
                         == drag.token.uuidString else { return }
             }
             guard browserDrag.latestToken == drag.token, browserDrag.drag == nil else { return }
-            commitBrowserDrop(drag, to: target)
+            commitBrowserDrop(drag, to: target, keepsItemsInPlace: keepsItemsInPlace)
         }
         return true
     }

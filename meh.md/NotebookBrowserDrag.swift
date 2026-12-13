@@ -8,6 +8,14 @@ struct NotebookBrowserDrag {
     let sources: [NotebookBrowserPlacementExpectation]
 
     var itemIDs: [UUID] { sources.map(\.itemID) }
+
+    /// The items a drop moves. A drop on a folder page itself leaves those
+    /// already in its folder where they are.
+    func movingSources(
+        to target: NotebookBrowserDropTarget, keepsItemsInPlace: Bool
+    ) -> [NotebookBrowserPlacementExpectation] {
+        keepsItemsInPlace ? sources.filter { $0.parentID != target.parentID } : sources
+    }
 }
 
 struct NotebookBrowserDropTarget: Equatable {
