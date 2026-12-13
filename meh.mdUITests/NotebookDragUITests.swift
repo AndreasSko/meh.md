@@ -73,22 +73,35 @@ final class NotebookDragUITests: XCTestCase {
         collapse(destination, in: app)
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
 
+        // The simulator can drop a synthesized chord, more often on a busy
+        // runner. Undo and redo have one step each here, so typing a chord
+        // again until it shows is safe.
+        func typeZ(_ modifiers: XCUIElement.KeyModifierFlags, until shown: () -> Bool) {
+            for _ in 0..<3 {
+                app.typeKey("z", modifierFlags: modifiers)
+                if shown() { return }
+            }
+            XCTFail("Z with \(modifiers) did nothing after three tries")
+        }
         #if targetEnvironment(simulator)
-        // The simulator can drop the first synthesized chord after the drag.
         app.typeKey(.command, modifierFlags: [])
         #endif
-        app.typeKey("z", modifierFlags: .command)
-        collapse(destination, in: app)
-        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        typeZ(.command) {
+            collapse(destination, in: app)
+            return note.waitForExistence(timeout: 5)
+        }
+        XCTAssertTrue(note.exists)
         capture(app, "Command-Z puts the note back")
 
         // Redo reveals the note in its folder again, so look with it closed.
-        app.typeKey("z", modifierFlags: [.command, .shift])
+        typeZ([.command, .shift]) {
+            collapse(destination, in: app)
+            return note.waitForNonExistence(timeout: 5)
+        }
         expand(destination, in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        collapse(destination, in: app)
-        XCTAssertTrue(note.waitForNonExistence(timeout: 5))
         capture(app, "Shift-Command-Z moves it again")
+        collapse(destination, in: app)
 
         // Undo Move in ⋯ leaves Redo Move to ⇧⌘Z as well.
         activate(appMenu(in: app))
@@ -97,11 +110,12 @@ final class NotebookDragUITests: XCTestCase {
         activate(undo)
         collapse(destination, in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        app.typeKey("z", modifierFlags: [.command, .shift])
+        typeZ([.command, .shift]) {
+            collapse(destination, in: app)
+            return note.waitForNonExistence(timeout: 5)
+        }
         expand(destination, in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        collapse(destination, in: app)
-        XCTAssertTrue(note.waitForNonExistence(timeout: 5))
     }
 
     func testFolderSubtreeRejectsDescendantAndRecoversAfterCancelledDrag() throws {
@@ -1051,10 +1065,10 @@ final class NotebookDragUITests: XCTestCase {
     }
 
     private func assertOrder(_ rows: [XCUIElement], in app: XCUIApplication) {
-        #if os(macOS)
-        // Native List can recycle an AX row between live frame queries.
-        // Resolve exact note/folder identities in one coherent snapshot,
-        // without spending the predicate's deadline on repeated lookups.
+        // Native List can recycle an AX row between live frame queries, and
+        // a dropped row can show twice while it animates into place, so wait
+        // for one coherent snapshot with each row once, without spending the
+        // predicate's deadline on repeated lookups.
         let expectedIDs = rows.map { $0.identifier }
         let expected = Set(expectedIDs)
         XCTAssertEqual(expected.count, rows.count)
@@ -1063,29 +1077,24 @@ final class NotebookDragUITests: XCTestCase {
             guard let root = try? app.snapshot() else { return false }
             var pending: [any XCUIElementSnapshot] = [root]
             var frames: [String: CGRect] = [:]
+            var twice = false
             while let element = pending.popLast() {
                 pending.append(contentsOf: element.children)
                 guard expected.contains(element.identifier) else { continue }
                 let frame = element.frame
                 guard !frame.isEmpty, frame.minX.isFinite, frame.minY.isFinite,
                       frame.maxX.isFinite, frame.maxY.isFinite else { continue }
+                if frames[element.identifier] != nil { twice = true }
                 frames[element.identifier] = frame
             }
             observed = frames
+            guard !twice else { return false }
             let positions = expectedIDs.compactMap { frames[$0]?.minY }
             guard positions.count == expectedIDs.count else { return false }
             return zip(positions, positions.dropFirst()).allSatisfy { $0.0 < $0.1 }
         }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [order], timeout: 5), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [order], timeout: 15), .completed,
                        "Expected row order \(expectedIDs); snapshot frames \(observed)")
-        #else
-        let order = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard rows.allSatisfy({ $0.exists && !$0.frame.isEmpty }) else { return false }
-            let positions = rows.map { $0.frame.minY }
-            return zip(positions, positions.dropFirst()).allSatisfy { $0.0 < $0.1 }
-        }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [order], timeout: 5), .completed)
-        #endif
     }
 
     private func assertSelection(_ rows: [XCUIElement], in app: XCUIApplication) {

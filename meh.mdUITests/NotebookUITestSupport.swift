@@ -70,6 +70,13 @@ extension XCUICoordinate {
 }
 #endif
 
+/// Whether `condition` holds within `timeout`, checked as XCTest polls.
+func waitUntil(timeout: TimeInterval = 5, _ condition: @escaping () -> Bool) -> Bool {
+    let met = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in condition() }, object: nil)
+    return XCTWaiter.wait(for: [met], timeout: timeout) == .completed
+}
+
 func assertKeyboardFocus(on element: XCUIElement) {
     let focused = XCTNSPredicateExpectation(
         predicate: NSPredicate(format: "hasKeyboardFocus == true"),

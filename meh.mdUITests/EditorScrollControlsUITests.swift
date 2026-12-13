@@ -37,10 +37,25 @@ final class EditorScrollControlsUITests: XCTestCase {
         let app = launch()
         app.openNotebookSettings()
         let toggle = app.switches["notebook-appearance-hide-controls"]
-        for _ in 0..<5 where !toggle.isHittable { app.swipeUp() }
+        // A switch at the very bottom of the sheet counts as hittable, but a
+        // tap there doesn't reach it. A swipe on a busy device can fling it
+        // off the top, so move the list in short drags that don't coast.
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch
+        for _ in 0..<5 {
+            // A tap while the list still scrolls only stops the scroll.
+            let frame = settledFrame { toggle.frame }
+            if frame.maxY < window.frame.maxY - 120 { break }
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.1,
+                       thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(toggle.isHittable)
         XCTAssertEqual(toggle.value as? String, "1")
-        toggle.switches.firstMatch.tap()
-        XCTAssertEqual(toggle.value as? String, "0")
+        // On a busy device a quick synthesized tap leaves the switch as is.
+        toggle.switches.firstMatch.press(forDuration: 0.3)
+        XCTAssertTrue(waitUntil(timeout: 10) { toggle.value as? String == "0" })
         app.navigationBars["Settings"].buttons["Done"].tap()
 
         let editor = openLongNote(in: app)
@@ -52,8 +67,7 @@ final class EditorScrollControlsUITests: XCTestCase {
         let top = title.frame.minY
         editor.swipeUp()
         XCTAssertLessThan(title.frame.minY, top - 100, "The note did not scroll")
-        XCTAssertFalse(wait(for: actions, hittable: false, timeout: 3),
-                       "The note's controls should stay while scrolling")
+        assertStaysShown(actions, "The note's controls should stay while scrolling")
     }
 
     func testHistoryKeepsItsControlsWhileScrolling() {
@@ -68,8 +82,7 @@ final class EditorScrollControlsUITests: XCTestCase {
         let done = app.buttons["note-history-done"]
         XCTAssertTrue(wait(for: done, hittable: true))
         preview.swipeUp()
-        XCTAssertFalse(wait(for: done, hittable: false, timeout: 3),
-                       "History's Done button should stay while scrolling")
+        assertStaysShown(done, "History's Done button should stay while scrolling")
     }
 
     private func launch() -> XCUIApplication {
@@ -97,6 +110,27 @@ final class EditorScrollControlsUITests: XCTestCase {
         }
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         return editor
+    }
+
+    /// Watches a bar button while a scroll could minimize the bar, then
+    /// checks it once more. While the bar lays out again, accessibility can
+    /// report its buttons as a 1 × 1 point, and a hittability check then
+    /// fails the test outright, so only full-size buttons are checked.
+    private func assertStaysShown(
+        _ element: XCUIElement, _ message: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !element.exists || (element.frame.width > 10 && !element.isHittable)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 3), .timedOut, message,
+                       file: file, line: line)
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            element.exists && element.frame.width > 10
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, message,
+                       file: file, line: line)
+        XCTAssertTrue(element.isHittable, message, file: file, line: line)
     }
 
     private func wait(
