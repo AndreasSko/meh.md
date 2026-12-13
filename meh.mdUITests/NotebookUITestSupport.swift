@@ -563,7 +563,8 @@ extension XCUIApplication {
 #endif
     }
 
-    private func notebookMenuAction(
+    /// Opens the notebook's ⋯ menu on iOS and returns one of its actions.
+    func notebookMenuAction(
         identifier: String, timeout: TimeInterval
     ) -> XCUIElement? {
         func waitUntilHittable(_ element: XCUIElement) -> Bool {

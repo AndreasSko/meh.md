@@ -36,7 +36,7 @@
         "WritingDurabilityUITests/testFormattedWritingUndoAndRelaunchPreserveExactNote",
         "UIReleasePolishUITests/testEmptyLibraryCanCreateAndEditItsFirstNote",
         "UIReleasePolishUITests/testEmptyLibraryImportOpensPickerAndCanCancel",
-        "UIReleasePolishUITests/testBrowserActionsExposeSettingsImportAndCreateAnotherNote",
+        "UIReleasePolishUITests/testBrowserActionsOfferImport",
         "UIReleasePolishUITests/testFormattingCommandChangesTheNoteSource",
         "UIReleasePolishUITests/testNoteContextActionCreatesFolderBesideTheNote",
         "UIReleasePolishUITests/testNoteMenusExposeTemplatesAndEditorDisplay",
