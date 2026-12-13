@@ -387,8 +387,7 @@ final class EditorKeyboardUITests: XCTestCase {
         let end = target.coordinate(withNormalizedOffset: CGVector(
             dx: before ? 0.25 : 0.75, dy: 0.5
         ))
-        start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow,
-                    thenHoldForDuration: 0.5)
+        start.slowDrag(to: end, press: 0.8, hold: 0.5)
     }
 
     @discardableResult

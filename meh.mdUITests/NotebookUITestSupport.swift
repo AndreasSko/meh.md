@@ -52,6 +52,24 @@ private func settledValue<T>(
     return still.value
 }
 
+#if os(iOS)
+extension XCUICoordinate {
+    /// Long-presses, then moves to `end` over about three seconds. On a
+    /// busy runner the item can lift partway through a quick move. Touches
+    /// during the lift are lost, and a touch that then rests never tells
+    /// the drop where it is, so the move has to go on after the lift. An
+    /// item with a context menu opens the menu instead, as a touch this
+    /// slow counts as resting.
+    func slowDrag(to end: XCUICoordinate, press: TimeInterval = 1, hold: TimeInterval = 0.8) {
+        let distance = hypot(end.screenPoint.x - screenPoint.x, end.screenPoint.y - screenPoint.y)
+        self.press(
+            forDuration: press, thenDragTo: end,
+            withVelocity: XCUIGestureVelocity(max(distance / 3, 10)),
+            thenHoldForDuration: hold)
+    }
+}
+#endif
+
 func assertKeyboardFocus(on element: XCUIElement) {
     let focused = XCTNSPredicateExpectation(
         predicate: NSPredicate(format: "hasKeyboardFocus == true"),

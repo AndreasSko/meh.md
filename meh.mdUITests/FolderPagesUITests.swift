@@ -387,9 +387,8 @@ final class FolderPagesUITests: XCTestCase {
 
         let folder = app.descendants(matching: .any)["notebook-folder-page-folder-" + templates]
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
-        book.press(
-            forDuration: 1.0, thenDragTo: folder, withVelocity: .slow,
-            thenHoldForDuration: 0.8)
+        book.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .slowDrag(to: folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(book.waitForNonExistence(timeout: 10), "Book notes stayed on the page")
         XCTAssertFalse(packing.exists, "The other selected note stayed")
 
