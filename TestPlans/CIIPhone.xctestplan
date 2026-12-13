@@ -40,7 +40,7 @@
         "LargeNoteHistoryUITests/testLargeHistoryCanCloseWhileIndexingAndBrowseWithoutChangingNote",
         "NoteHistoryUITests/testRestoreAsNewNoteKeepsOriginalCurrentText",
         "NotebookDragUITests/testReorderUndoSortAndRelaunchPreserveOrderAndSource",
-        "NotebookDragUITests/testFolderSubtreeRejectsDescendantAndRecoversAfterCancelledDrag",
+        "NotebookDragUITests/testFolderSubtreeMovesTogetherAndRecoversAfterCancelledDrag",
         "NotebookDragUITests/testLongListDragAutoscrollsAndPersists",
         "NotebookDragUITests/testSelectedNotesDragTogetherAndKeepTheirSource",
         "NotebookOpenNoteUITests/testIPhoneBackKeepsATitleThatCantBeSaved",

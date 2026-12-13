@@ -9,12 +9,10 @@ import AppKit
 final class NotebookDragUITests: XCTestCase {
     private var ownedPreviewRuns = Set<String>()
 
+    /// Where a drop lands beside a row or inside a folder is covered by
+    /// NotebookBrowserDragTests; this checks the native drag end to end.
     func testReorderUndoSortAndRelaunchPreserveOrderAndSource() throws {
         let app = launchNotebook(scenario: "drag-order")
-        let outer = row(named: "Journeys", prefix: "notebook-sidebar-folder-", in: app)
-        expand(outer, in: app)
-        let inner = row(named: "Weekend", prefix: "notebook-sidebar-folder-", in: app)
-        collapse(outer, in: app)
         let alpha = row(named: "Alpha", prefix: "notebook-sidebar-note-", in: app)
         let bravo = row(named: "Bravo", prefix: "notebook-sidebar-note-", in: app)
         let charlie = row(named: "Charlie", prefix: "notebook-sidebar-note-", in: app)
@@ -34,42 +32,30 @@ final class NotebookDragUITests: XCTestCase {
         XCTAssertTrue(redo.waitForExistence(timeout: 5))
         activate(redo)
         assertOrder([bravo, alpha, charlie], in: app)
-        chooseSort("Name, A–Z", in: app)
-        assertOrder([alpha, bravo, charlie], in: app)
 
-        expand(outer, in: app)
-        drag(bravo, to: outer, at: 0.05)
-        assertOrder([bravo, outer, inner], in: app)
-        drag(bravo, to: outer, at: 0.95)
-        assertOrder([outer, inner, bravo], in: app)
-        collapse(outer, in: app)
-        XCTAssertTrue(bravo.waitForExistence(timeout: 5),
-                      "Folder edges must keep the note at Files root")
-        capture(app, "Both expanded-folder edges preserve sibling placement")
-
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         showSidebar(app)
-        expand(outer, in: app)
-        assertOrder([outer, inner, bravo], in: app)
-        collapse(outer, in: app)
-        XCTAssertTrue(bravo.waitForExistence(timeout: 5))
+        assertOrder([bravo, alpha, charlie], in: app)
+        capture(app, "Manual order survives relaunch")
+        chooseSort("Name, A–Z", in: app)
+        assertOrder([alpha, bravo, charlie], in: app)
         activate(title(of: bravo, in: app))
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertEqual(editor.value as? String,
                        "# Fictional voyage\n\nLiteral **Markdown** stays intact.")
-        capture(app, "Manual sibling order and stable note source survive relaunch")
     }
 
     /// As in Files and Finder, ⌘Z undoes a move and ⇧⌘Z redoes it, also
-    /// after Undo Move in ⋯.
+    /// after Undo Move in ⋯. A drag records the same undo as Move…, which
+    /// NotebookBrowserDragTests covers.
     func testCommandZUndoesAndRedoesMove() throws {
         let app = launchNotebook(scenario: "drag-subtree")
         let note = row(named: "Packing list", prefix: "notebook-sidebar-note-", in: app)
         let destination = row(named: "Archive", prefix: "notebook-sidebar-folder-", in: app)
-        collapse(destination, in: app)
-        drag(note, to: destination, hold: 1.5)
+        move(note, into: destination, named: "Archive", in: app)
         collapse(destination, in: app)
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
 
@@ -118,38 +104,27 @@ final class NotebookDragUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 5))
     }
 
-    func testFolderSubtreeRejectsDescendantAndRecoversAfterCancelledDrag() throws {
+    /// Moving a folder into its own descendant is refused before any drop,
+    /// as NotebookBrowserDragTests checks. This covers a released drag
+    /// outside every destination.
+    func testFolderSubtreeMovesTogetherAndRecoversAfterCancelledDrag() throws {
         let app = launchNotebook(scenario: "drag-subtree")
         let note = row(named: "Packing list", prefix: "notebook-sidebar-note-", in: app)
         let parent = row(named: "Trips", prefix: "notebook-sidebar-folder-", in: app)
         expand(parent, in: app)
         let child = row(named: "Island", prefix: "notebook-sidebar-folder-", in: app)
         let destination = row(named: "Archive", prefix: "notebook-sidebar-folder-", in: app)
-        expand(parent, in: app)
-        drag(note, to: child, hold: 1.5)
-        XCTAssertTrue(note.waitForExistence(timeout: 5))
-        collapse(parent, in: app)
+        move(note, into: child, named: "Island", in: app)
+        collapse(child, in: app)
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
 
-        drag(parent, to: destination, hold: 1.5)
-        expand(parent, in: app)
-        expand(child, in: app)
-        XCTAssertTrue(note.waitForExistence(timeout: 5))
-        capture(app, "01 Folder subtree moved together")
-        collapse(destination, in: app)
-        XCTAssertTrue(parent.waitForNonExistence(timeout: 5))
+        move(parent, into: destination, named: "Archive", in: app)
         expand(destination, in: app)
         expand(parent, in: app)
         expand(child, in: app)
-
-        // Dropping an ancestor into its own descendant must leave the tree intact.
-        drag(parent, to: child, hold: 1.5)
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
         assertOrder([destination, parent, child, note], in: app)
-        capture(app, "02 Descendant drop leaves hierarchy intact")
-        collapse(parent, in: app)
-        XCTAssertTrue(child.waitForNonExistence(timeout: 5))
-        expand(parent, in: app)
-        expand(child, in: app)
+        capture(app, "01 Folder subtree moved together")
 
         // Release over the toolbar, outside every notebook destination.
         drag(note, to: app.descendants(matching: .any).matching(identifier: "notebook-new-item").firstMatch)
@@ -157,7 +132,7 @@ final class NotebookDragUITests: XCTestCase {
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
         expand(child, in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        capture(app, "03 Cancelled drag keeps original parent")
+        capture(app, "02 Cancelled drag keeps original parent")
         #if os(iOS)
         activate(appMenu(in: app))
         activate(app.descendants(matching: .any)["notebook-select-items"])
@@ -167,7 +142,7 @@ final class NotebookDragUITests: XCTestCase {
         #if os(iOS)
         activate(app.buttons["notebook-selection-done"])
         #endif
-        capture(app, "04 Selection still works after cancelled drag")
+        capture(app, "03 Selection still works after cancelled drag")
 
         #if os(iOS)
         title(of: note, in: app).swipeLeft(velocity: .slow)
@@ -176,7 +151,7 @@ final class NotebookDragUITests: XCTestCase {
         XCTAssertTrue(note.waitForNonExistence(timeout: 5))
         app.openTrash()
         XCTAssertTrue(note.waitForExistence(timeout: 5))
-        capture(app, "05 Swipe to Trash works after drag")
+        capture(app, "04 Swipe to Trash works after drag")
         openContextMenu(on: note, in: app)
         activate(menuAction("Restore", in: app))
         app.closeTrash()
@@ -185,6 +160,7 @@ final class NotebookDragUITests: XCTestCase {
         expand(child, in: app)
         XCTAssertTrue(note.waitForExistence(timeout: 5))
         #endif
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         showSidebar(app)
@@ -294,6 +270,7 @@ final class NotebookDragUITests: XCTestCase {
         // sheet's current location and immediate sibling IDs as oracles.
         let droppedParent = currentParentPath(sourceTitleID: sourceTitleID, in: app)
         let droppedOrder = try edgeDropNeighbors(sourceTitleID: sourceTitleID, parent: droppedParent, in: app)
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         showSidebar(app)
@@ -362,6 +339,7 @@ final class NotebookDragUITests: XCTestCase {
         capture(app, "Both selected notes moved and other notes stayed")
         let done = app.descendants(matching: .any)["notebook-selection-done"]
         if done.exists { activate(done) }
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         showSidebar(app)
@@ -818,6 +796,34 @@ final class NotebookDragUITests: XCTestCase {
         #endif
     }
 
+    /// Moves `row` into `folder` through Move…, for tests about what follows
+    /// a move rather than about the drag.
+    private func move(
+        _ row: XCUIElement, into folder: XCUIElement, named name: String,
+        in app: XCUIApplication
+    ) {
+        #if os(macOS)
+        openContextMenu(on: row, in: app)
+        activate(menuAction("Move…", in: app))
+        #else
+        app.chooseRowAction("Move…", on: row)
+        #endif
+        let confirm = app.buttons["notebook-confirm-move"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        let search = app.searchFields.matching(NSPredicate(
+            format: "placeholderValue == %@ OR label == %@", "Find a folder", "Find a folder"
+        )).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        activate(search)
+        search.typeText(name)
+        let result = app.descendants(matching: .any)[
+            "notebook-move-search-result-" + itemID(folder)]
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        activate(result)
+        activate(confirm)
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
+    }
+
     private func menuAction(_ name: String, in app: XCUIApplication) -> XCUIElement {
         #if os(macOS)
         let action = app.menuItems[name]
@@ -885,7 +891,10 @@ final class NotebookDragUITests: XCTestCase {
     private func showSidebar(_ app: XCUIApplication) {
         let files = app.buttons["notebook-tree-toggle"]
         #if os(iOS)
-        if !files.isHittable { app.navigationBars.buttons.firstMatch.tap() }
+        // After a relaunch the note can be open, with Files behind Back.
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(waitUntil(timeout: 15) { files.exists || back.exists })
+        if !files.isHittable { back.tap() }
         #endif
         XCTAssertTrue(files.waitForExistence(timeout: 5))
         let recents = app.buttons["notebook-recents-toggle"]

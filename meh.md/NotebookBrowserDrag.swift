@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import NoteCore
 
@@ -43,6 +44,22 @@ struct NotebookBrowserMove {
 }
 
 enum NotebookBrowserDragPlacement {
+    /// The row a drop at `point` aims at, and where: the row whose middle is
+    /// nearest. A folder takes its middle half as inside it; other rows, and
+    /// a folder's outer quarters, split at the middle. On the Files header
+    /// or below the last row, the drop goes to the top level.
+    static func aim(
+        at point: CGPoint, header: CGRect,
+        rows: [(id: UUID, frame: CGRect, isFolder: Bool)]
+    ) -> (rowID: UUID?, position: NotebookBrowserDropTarget.Position) {
+        guard !header.contains(point), point.y <= rows.map(\.frame.maxY).max() ?? header.maxY,
+              let row = rows.min(by: { abs($0.frame.midY - point.y) < abs($1.frame.midY - point.y) })
+        else { return (nil, .root) }
+        let fraction = (point.y - row.frame.minY) / row.frame.height
+        if row.isFolder, fraction > 0.25, fraction < 0.75 { return (row.id, .into) }
+        return (row.id, fraction < 0.5 ? .before : .after)
+    }
+
     static func target(
         rowID: UUID?, position: NotebookBrowserDropTarget.Position,
         drag: NotebookBrowserDrag, placements: [NotebookPlacement]

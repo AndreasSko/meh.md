@@ -768,22 +768,11 @@ extension NotebookSceneState {
             return (row, frame)
         }
         guard visibleActiveRows.isEmpty || !rows.isEmpty else { return nil }
-        let id: UUID?
-        let position: NotebookBrowserDropTarget.Position
-        if header.contains(point) || rows.isEmpty
-            || point.y > (rows.map { $0.1.maxY }.max() ?? header.maxY) {
-            id = nil
-            position = .root
-        } else if let (row, frame) = rows.min(by: {
-            abs($0.1.midY - point.y) < abs($1.1.midY - point.y)
-        }) {
-            id = row.id
-            let isFolder = replica.placements.first { $0.item.id == id }?.item.kind == .folder
-            let fraction = (point.y - frame.minY) / frame.height
-            if isFolder, fraction > 0.25, fraction < 0.75 { position = .into }
-            else { position = fraction < 0.5 ? .before : .after }
-        } else { return nil }
-        return (id, position)
+        let folders = Set(replica.placements.filter { $0.item.kind == .folder }.map(\.item.id))
+        return NotebookBrowserDragPlacement.aim(
+            at: point, header: header,
+            rows: rows.map { (id: $0.0.id, frame: $0.1, isFolder: folders.contains($0.0.id)) }
+        )
     }
 
     func browserDropInteraction() -> NotebookBrowserDropInteraction {

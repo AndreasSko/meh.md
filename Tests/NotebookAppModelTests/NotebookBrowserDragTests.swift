@@ -21,6 +21,37 @@ final class NotebookBrowserDragTests: XCTestCase {
         XCTAssertNil(target(note.item.id, .into, drag, [source, note]))
     }
 
+    /// The top and bottom of an expanded folder place beside it, its middle
+    /// moves into it, and the header or empty space below goes to the top.
+    func testDropAimFollowsRowEdgesAndFolderMiddle() {
+        let header = CGRect(x: 0, y: 0, width: 300, height: 40)
+        let folder = id(1), child = id(2), note = id(3)
+        let rows = [
+            (id: folder, frame: CGRect(x: 0, y: 40, width: 300, height: 44), isFolder: true),
+            (id: child, frame: CGRect(x: 0, y: 84, width: 300, height: 44), isFolder: true),
+            (id: note, frame: CGRect(x: 0, y: 128, width: 300, height: 44), isFolder: false),
+        ]
+        func aim(_ y: CGFloat) -> String {
+            let aim = NotebookBrowserDragPlacement.aim(
+                at: CGPoint(x: 150, y: y), header: header, rows: rows)
+            let names = [folder: "folder", child: "child", note: "note"]
+            return "\(aim.rowID.flatMap { names[$0] } ?? "none") \(aim.position)"
+        }
+        XCTAssertEqual(aim(42), "folder before")
+        XCTAssertEqual(aim(50), "folder before")
+        XCTAssertEqual(aim(52), "folder into")
+        XCTAssertEqual(aim(72), "folder into")
+        XCTAssertEqual(aim(74), "folder after")
+        XCTAssertEqual(aim(82), "folder after")
+        XCTAssertEqual(aim(86), "child before")
+        XCTAssertEqual(aim(145), "note before")
+        XCTAssertEqual(aim(170), "note after")
+        XCTAssertEqual(aim(20), "none root")
+        XCTAssertEqual(aim(200), "none root")
+        XCTAssertEqual(NotebookBrowserDragPlacement.aim(
+            at: CGPoint(x: 150, y: 60), header: header, rows: []).position, .root)
+    }
+
     func testEdgesUseSiblingScopeAndSkipDraggedBatch() {
         let folder = row(1, kind: .folder)
         let a = row(2, parentID: folder.item.id)

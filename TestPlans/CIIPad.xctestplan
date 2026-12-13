@@ -30,7 +30,7 @@
         "NotebookSearchUITests/testDroppingSearchResultOnTheOpenNotePastesNothing",
         "RecentNotesUITests/testIPadDroppingRecentOnTheOpenNotePastesNothing",
         "NotebookDragUITests/testReorderUndoSortAndRelaunchPreserveOrderAndSource",
-        "NotebookDragUITests/testFolderSubtreeRejectsDescendantAndRecoversAfterCancelledDrag",
+        "NotebookDragUITests/testFolderSubtreeMovesTogetherAndRecoversAfterCancelledDrag",
         "NotebookDragUITests/testLongListDragAutoscrollsAndPersists",
         "NotebookDragUITests/testSelectedNotesDragTogetherAndKeepTheirSource",
         "WritingDurabilityUITests/testFormattedWritingUndoAndRelaunchPreserveExactNote",

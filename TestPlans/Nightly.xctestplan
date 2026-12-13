@@ -44,7 +44,7 @@
         "NoteHistoryUITests/testRestoreAsNewNoteKeepsOriginalCurrentText",
         "NoteLinkTourUITests",
         "NotebookAutomaticCloudUITests",
-        "NotebookDragUITests/testFolderSubtreeRejectsDescendantAndRecoversAfterCancelledDrag",
+        "NotebookDragUITests/testFolderSubtreeMovesTogetherAndRecoversAfterCancelledDrag",
         "NotebookDragUITests/testLongListDragAutoscrollsAndPersists",
         "NotebookDragUITests/testReorderUndoSortAndRelaunchPreserveOrderAndSource",
         "NotebookDragUITests/testSelectedNotesDragTogetherAndKeepTheirSource",

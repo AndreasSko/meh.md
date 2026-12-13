@@ -30,7 +30,7 @@
         "MacSidebarClickUITests",
         "NotebookOpenNoteUITests",
         "NotebookDragUITests/testReorderUndoSortAndRelaunchPreserveOrderAndSource",
-        "NotebookDragUITests/testFolderSubtreeRejectsDescendantAndRecoversAfterCancelledDrag",
+        "NotebookDragUITests/testFolderSubtreeMovesTogetherAndRecoversAfterCancelledDrag",
         "NotebookDragUITests/testLongListDragAutoscrollsAndPersists",
         "WritingDurabilityUITests/testFormattedWritingUndoAndRelaunchPreserveExactNote",
         "NotebookReleaseMenuUITests/testFileMenuPickersAndNewWindowPreserveWriting",
