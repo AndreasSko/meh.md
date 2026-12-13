@@ -718,41 +718,50 @@ extension NotebookSceneState {
         #endif
     }
 
+    /// The row and edge under a point in Files, before checking that the
+    /// drag may land there.
+    private func browserDropSpot(
+        at point: CGPoint
+    ) -> (rowID: UUID?, position: NotebookBrowserDropTarget.Position)? {
+        guard !busy, editingID == nil, let drag = browserDrag.drag,
+              drag.notebookID == replica.catalogSnapshot?.notebookID else { return nil }
+        let viewport = browserDropViewportFrame
+        guard !viewport.isEmpty, viewport.contains(point) else { return nil }
+        let header = browserDrag.filesHeaderFrame
+        guard !header.isEmpty, point.y >= header.minY else { return nil }
+        let rows = visibleActiveRows.compactMap { row -> (NotebookSidebarRow, CGRect)? in
+            guard let frame = browserDrag.rowFrame(for: row.id), !frame.isEmpty,
+                  frame.intersects(viewport) else { return nil }
+            return (row, frame)
+        }
+        guard visibleActiveRows.isEmpty || !rows.isEmpty else { return nil }
+        let id: UUID?
+        let position: NotebookBrowserDropTarget.Position
+        if header.contains(point) || rows.isEmpty
+            || point.y > (rows.map { $0.1.maxY }.max() ?? header.maxY) {
+            id = nil
+            position = .root
+        } else if let (row, frame) = rows.min(by: {
+            abs($0.1.midY - point.y) < abs($1.1.midY - point.y)
+        }) {
+            id = row.id
+            let isFolder = replica.placements.first { $0.item.id == id }?.item.kind == .folder
+            let fraction = (point.y - frame.minY) / frame.height
+            if isFolder, fraction > 0.25, fraction < 0.75 { position = .into }
+            else { position = fraction < 0.5 ? .before : .after }
+        } else { return nil }
+        return (id, position)
+    }
+
     func browserDropInteraction() -> NotebookBrowserDropInteraction {
         NotebookBrowserDropInteraction(
             state: browserDrag,
             resolve: { [self] point in
-                guard !busy, editingID == nil, let drag = browserDrag.drag,
-                      drag.notebookID == replica.catalogSnapshot?.notebookID else { return nil }
-                let viewport = browserDropViewportFrame
-                guard !viewport.isEmpty, viewport.contains(point) else { return nil }
-                let header = browserDrag.filesHeaderFrame
-                guard !header.isEmpty, point.y >= header.minY else { return nil }
-                let rows = visibleActiveRows.compactMap { row -> (NotebookSidebarRow, CGRect)? in
-                    guard let frame = browserDrag.rowFrame(for: row.id), !frame.isEmpty,
-                          frame.intersects(viewport) else { return nil }
-                    return (row, frame)
-                }
-                guard visibleActiveRows.isEmpty || !rows.isEmpty else { return nil }
-                let id: UUID?
-                let position: NotebookBrowserDropTarget.Position
-                if header.contains(point) || rows.isEmpty
-                    || point.y > (rows.map { $0.1.maxY }.max() ?? header.maxY) {
-                    id = nil
-                    position = .root
-                } else if let (row, frame) = rows.min(by: {
-                    abs($0.1.midY - point.y) < abs($1.1.midY - point.y)
-                }) {
-                    id = row.id
-                    let isFolder = replica.placements.first { $0.item.id == id }?.item.kind == .folder
-                    let fraction = (point.y - frame.minY) / frame.height
-                    if isFolder, fraction > 0.25, fraction < 0.75 { position = .into }
-                    else { position = fraction < 0.5 ? .before : .after }
-                } else { return nil }
+                guard let drag = browserDrag.drag, let spot = browserDropSpot(at: point)
+                else { return nil }
                 return NotebookBrowserDragPlacement.target(
-                    rowID: id, position: position,
-                    drag: drag, placements: replica.placements
-                )
+                    rowID: spot.rowID, position: spot.position,
+                    drag: drag, placements: replica.placements)
             },
             expand: { [self] id in
                 withAnimation(.notebookBrowserRows) {
@@ -764,6 +773,15 @@ extension NotebookSceneState {
             canExpand: { [self] id in
                 guard let id else { return !navigationState.isTreeExpanded }
                 return !expandedIDs.contains(id)
+            },
+            isInPlace: { [self] drag, target in
+                NotebookBrowserDragPlacement.movesNothing(
+                    drag, to: target, placements: replica.placements)
+            },
+            isOverSource: { [self] point in
+                guard let drag = browserDrag.drag,
+                      let id = browserDropSpot(at: point)?.rowID else { return false }
+                return drag.itemIDs.contains(id)
             },
             landing: { [self] drag, target, _ in browserDropLanding(drag, target) }
         )

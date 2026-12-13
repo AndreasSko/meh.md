@@ -243,15 +243,42 @@ struct NotebookBrowserDropInteraction {
     var landingIDs: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> [UUID] = { drag, _ in
         drag.itemIDs
     }
+    /// Whether the target would leave the dragged items where they are.
+    var isInPlace: (NotebookBrowserDrag, NotebookBrowserDropTarget) -> Bool = { _, _ in false }
+    /// Whether the point is over a dragged row itself, which is no target.
+    var isOverSource: (CGPoint) -> Bool = { _ in false }
     /// Where the drop preview goes once the move is done, given the drop's
     /// point in the window.
     var landing: (NotebookBrowserDrag, NotebookBrowserDropTarget, CGPoint)
         -> NotebookBrowserLanding? = { _, _, _ in nil }
 
+    /// The target at the point. A drop that would leave the items where
+    /// they are has none: it shows no line and the items slide back,
+    /// rather than landing a little off after a move that changes nothing.
+    func resolution(at point: CGPoint) -> NotebookBrowserDropResolution {
+        guard let target = resolve(point) else {
+            return NotebookBrowserDropResolution(isInPlace: isOverSource(point))
+        }
+        guard let drag = state.drag, isInPlace(drag, target) else {
+            return NotebookBrowserDropResolution(target: target, hover: target)
+        }
+        // A folder still springs open, so a finer spot inside it can be
+        // reached.
+        return NotebookBrowserDropResolution(
+            hover: target.position == .into ? target : nil, isInPlace: true)
+    }
+
     func hover(_ target: NotebookBrowserDropTarget?) {
         state.hover(target.flatMap { showsTarget($0) ? $0 : nil },
                     expand: expand, canExpand: canExpand)
     }
+}
+
+struct NotebookBrowserDropResolution {
+    var target: NotebookBrowserDropTarget?
+    /// What Files highlights and springs open.
+    var hover: NotebookBrowserDropTarget?
+    var isInPlace = false
 }
 
 /// In window coordinates.

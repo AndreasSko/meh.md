@@ -148,8 +148,9 @@ struct NotebookBrowserAppKitDropSurface: NSViewRepresentable {
                     NSPasteboard.PasteboardType(UTType.mehNotebookItem.identifier)
                   ) == true else { return [] }
             let point = convert(sender.draggingLocation, from: nil)
-            let target = globalLocation(sender).flatMap(interaction.resolve)
-            interaction.hover(target)
+            let resolved = globalLocation(sender).map(interaction.resolution)
+            let target = resolved?.target
+            interaction.hover(resolved?.hover)
             scroll(at: point)
             return target == nil ? [] : .move
         }
@@ -196,7 +197,7 @@ struct NotebookBrowserAppKitDropSurface: NSViewRepresentable {
         override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
             guard let interaction, let drag = interaction.state.drag,
                   let point = globalLocation(sender),
-                  let target = interaction.resolve(point),
+                  let target = interaction.resolution(at: point).target,
                   let data = sender.draggingPasteboard.data(forType:
                     NSPasteboard.PasteboardType(UTType.mehNotebookItem.identifier)),
                   String(data: data, encoding: .utf8) == drag.token.uuidString

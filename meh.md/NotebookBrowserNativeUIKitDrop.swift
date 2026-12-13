@@ -230,7 +230,8 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
             withDestinationIndexPath destinationIndexPath: IndexPath?
         ) -> UICollectionViewDropProposal {
             let point = location(session)
-            let target = canHandle(session) ? point.flatMap(interaction.resolve) : nil
+            let resolved = canHandle(session) ? point.map(interaction.resolution) : nil
+            let target = resolved?.target
             let state = interaction.state
             if !state.hasMoved, let point {
                 if let liftPoint {
@@ -239,10 +240,11 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
                     liftPoint = point
                 }
             }
-            interaction.hover(state.hasMoved ? target : nil)
-            return UICollectionViewDropProposal(
-                operation: target == nil ? .forbidden : .move, intent: .unspecified
-            )
+            interaction.hover(state.hasMoved ? resolved?.hover : nil)
+            // Back in place isn't refused, so it shows no badge.
+            let operation: UIDropOperation = target != nil ? .move
+                : resolved?.isInPlace == true ? .cancel : .forbidden
+            return UICollectionViewDropProposal(operation: operation, intent: .unspecified)
         }
 
         func collectionView(
@@ -251,7 +253,7 @@ struct NotebookBrowserUIKitDropReader: UIViewRepresentable {
         ) {
             guard canHandle(coordinator.session), let drag = interaction.state.drag,
                   let point = location(coordinator.session),
-                  let target = interaction.resolve(point),
+                  let target = interaction.resolution(at: point).target,
                   let window = collectionView.window else {
                 return
             }
