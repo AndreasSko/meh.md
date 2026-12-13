@@ -23,9 +23,11 @@ final class FilesPreviewAndMoveUITests: XCTestCase {
         // shows that it flipped.
         toggle.click()
         #else
-        // The row's middle is its label, which doesn't flip the switch.
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        XCTAssertEqual(toggle.value as? String, "1")
+        // A tap while Settings still moves only stops it, and a busy device
+        // can lose a quick tap on a switch.
+        _ = settledFrame { toggle.frame }
+        toggle.switches.firstMatch.press(forDuration: 0.3)
+        XCTAssertTrue(waitUntil(timeout: 10) { toggle.value as? String == "1" })
         #endif
         #if os(macOS)
         app.closeNotebookSettings()
