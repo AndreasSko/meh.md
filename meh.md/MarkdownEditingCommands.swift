@@ -309,7 +309,8 @@ enum MarkdownEditingRules {
     /// Whether the line at `location` starts a list item that
     /// `listItemIndentChange` can move.
     static func startsListItem(
-        text: String, at location: Int, syntaxResult: MarkdownSyntaxResult
+        text: String, at location: Int, syntaxResult: MarkdownSyntaxResult,
+        parsedOnly: Bool = false
     ) -> Bool {
         let source = text as NSString
         guard location >= 0, location <= source.length else { return false }
@@ -318,9 +319,51 @@ enum MarkdownEditingRules {
         while marker < NSMaxRange(line), isHorizontalWhitespace(source.character(at: marker)) {
             marker += 1
         }
-        return syntaxResult.spans.contains {
+        guard !syntaxResult.tables.contains(where: { NSLocationInRange(line.location, $0.range) })
+        else { return false }
+        if syntaxResult.spans.contains(where: {
             $0.role == .listMarker && $0.range.location == marker
-        } && !syntaxResult.tables.contains { NSLocationInRange(line.location, $0.range) }
+        }) { return true }
+        // An item indented too far reads as text, but it should still
+        // swipe back out.
+        return !parsedOnly && marker > line.location
+            && containerPrefix(in: source, line: line).containers.first?.isList == true
+            && isUnderParsedListItem(line, text: text, syntaxResult: syntaxResult)
+            && !isInCode(
+                NSRange(location: marker, length: 0), source: source,
+                syntaxResult: syntaxResult
+            )
+    }
+
+    /// Whether the nearest list item above `line`, past blank and indented
+    /// lines, is one the parser reads as an item and has its text at or
+    /// before this line's indent.
+    private static func isUnderParsedListItem(
+        _ line: NSRange, text: String, syntaxResult: MarkdownSyntaxResult
+    ) -> Bool {
+        let source = text as NSString
+        let indent = indentColumn(of: line, source: source)
+        var location = line.location
+        while location > 0 {
+            let previous = contentLine(containing: location - 1, in: source)
+            location = previous.location
+            guard !source.substring(with: previous)
+                .trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            let prefix = containerPrefix(in: source, line: previous)
+            if let list = prefix.containers.first, list.isList, startsListItem(
+                text: text, at: previous.location, syntaxResult: syntaxResult,
+                parsedOnly: true
+            ) {
+                let content = previous.location + prefix.indentation.utf16.count
+                    + list.source.utf16.count
+                return indent >= indentColumn(
+                    of: NSRange(location: previous.location, length: content - previous.location),
+                    source: source, all: true
+                )
+            }
+            if indentColumn(of: previous, source: source) == 0 { return false }
+        }
+        return false
     }
 
     /// Indents or outdents the list item on the line at `location` like
@@ -335,20 +378,40 @@ enum MarkdownEditingRules {
         syntaxResult: MarkdownSyntaxResult? = nil
     ) -> MarkdownEditingChange? {
         let source = text as NSString
-        guard startsListItem(
-            text: text, at: location,
-            syntaxResult: syntaxResult ?? MarkdownSyntax.parse(text)
-        ) else { return nil }
+        let parsed = syntaxResult ?? MarkdownSyntax.parse(text)
+        guard startsListItem(text: text, at: location, syntaxResult: parsed) else { return nil }
         let selection = safeSelection(selection, in: source)
         let line = affectedLines(for: NSRange(location: location, length: 0), in: source)
+        // Indenting past the item above turns an item into text, so the
+        // swipe stops before any moved item would.
+        func keepsItem(_ change: MarkdownEditingChange?) -> MarkdownEditingChange? {
+            guard let change, !outdent else { return change }
+            let result = source.replacingCharacters(in: change.range, with: change.replacement)
+            let after = MarkdownSyntax.parse(result)
+            let oldStarts = lineStarts(text), newStarts = lineStarts(result)
+            let firstRow = source.substring(to: change.range.location)
+                .utf16.filter { $0 == 10 }.count
+            let rows = source.substring(with: change.range)
+                .utf16.filter { $0 == 10 }.count
+            let swiped = source.substring(to: line.location).utf16.filter { $0 == 10 }.count
+            for row in firstRow...(firstRow + rows) where row < oldStarts.count {
+                guard row == swiped || startsListItem(
+                    text: text, at: oldStarts[row], syntaxResult: parsed, parsedOnly: true
+                ) else { continue }
+                guard row < newStarts.count, startsListItem(
+                    text: result, at: newStarts[row], syntaxResult: after, parsedOnly: true
+                ) else { return nil }
+            }
+            return change
+        }
         if selection.length > 0,
            NSIntersectionRange(affectedLines(for: selection, in: source), line).length > 0 {
-            return changeIndent(in: source, selection: selection, outdent: outdent)
+            return keepsItem(changeIndent(in: source, selection: selection, outdent: outdent))
         }
-        guard let change = changeIndent(
+        guard let change = keepsItem(changeIndent(
             in: source, selection: selection, outdent: outdent,
             line: NSRange(location: line.location, length: 0)
-        ) else { return nil }
+        )) else { return nil }
         // A selection that ends where the indent goes in leaves it out.
         guard selection.length > 0, NSMaxRange(selection) == line.location else {
             return change
@@ -357,6 +420,14 @@ enum MarkdownEditingRules {
             range: change.range, replacement: change.replacement,
             selection: selection
         )
+    }
+
+    private static func lineStarts(_ text: String) -> [Int] {
+        var starts = [0]
+        for (offset, unit) in text.utf16.enumerated() where unit == 10 {
+            starts.append(offset + 1)
+        }
+        return starts
     }
 
     private static func changeIndent(

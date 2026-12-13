@@ -87,6 +87,26 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         XCTAssertNil(swipe("```\n- A\n- code\n```", on: "code"))
         XCTAssertNil(swipe("| A | B |\n  - | -\n| 1 | 2 |", on: "-"))
 
+        let nested = "- test\n  - testdd\n- test"
+        XCTAssertEqual(swipe(nested, on: "testdd"), "- test\n    - testdd\n- test")
+        XCTAssertNil(
+            swipe("- test\n    - testdd\n- test", on: "testdd"),
+            "A swipe never indents an item so far that it turns into text"
+        )
+        let tooDeep = "- test\n      - testdd\n- test"
+        XCTAssertEqual(
+            swipe(tooDeep, on: "testdd", outdent: true), "- test\n    - testdd\n- test",
+            "An item that already reads as text still swipes back out"
+        )
+        XCTAssertNil(swipe(tooDeep, on: "testdd"))
+        XCTAssertNil(swipe("foo\n  2. next", on: "next", outdent: true))
+        XCTAssertNil(swipe("foo\n  2. previous\n      2. next", on: "next", outdent: true))
+        let ordered = "  2. A\n  2. B\n    2. C" as NSString
+        XCTAssertNil(
+            swipe(ordered as String, on: "B", selection: ordered.range(of: "2. B\n    2. C")),
+            "A swipe stops when any selected item would turn into text"
+        )
+
         let list = "- One\n- Two\n- Three" as NSString
         let selected = NSRange(location: 6, length: 11)
         XCTAssertEqual(

@@ -2969,6 +2969,7 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         )
         swipe.delegate = self
         swipe.startsOnItem = { [weak self] in self?.listItemLocation(at: $0) != nil }
+        swipe.moves = { [weak self] in self?.listItemIndentChange(at: $0, outdent: $1) != nil }
         addGestureRecognizer(swipe)
         panGestureRecognizer.require(toFail: swipe)
         markdownState.listSwipe = swipe
@@ -2988,14 +2989,8 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     /// Indents a list item by one level when it is swiped right and
     /// outdents it when swiped left, without moving the caret.
     @objc private func swipedMarkdownListItem(_ swipe: MarkdownListSwipe) {
-        guard let location = listItemLocation(at: swipe.start),
-              !markdownState.isApplyingCommand else { return }
-        let source = text ?? ""
-        guard let change = MarkdownEditingRules.listItemIndentChange(
-                text: source, at: location, selection: selectedRange,
-                outdent: swipe.distance < 0,
-                syntaxResult: markdownSyntaxCache.result(for: source)
-              ),
+        guard !markdownState.isApplyingCommand,
+              let change = listItemIndentChange(at: swipe.start, outdent: swipe.distance < 0),
               let start = position(from: beginningOfDocument, offset: change.range.location),
               let end = position(from: start, offset: change.range.length),
               let range = textRange(from: start, to: end) else { return }
@@ -3012,6 +3007,15 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         setContentOffset(offset, animated: false)
         delegate?.textViewDidChange?(self)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    private func listItemIndentChange(at point: CGPoint, outdent: Bool) -> MarkdownEditingChange? {
+        guard let location = listItemLocation(at: point) else { return nil }
+        let source = text ?? ""
+        return MarkdownEditingRules.listItemIndentChange(
+            text: source, at: location, selection: selectedRange, outdent: outdent,
+            syntaxResult: markdownSyntaxCache.result(for: source)
+        )
     }
 
     /// The full-width Back swipe and split view pans wait until a swipe
@@ -3253,6 +3257,9 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
 /// a press and hold still moves the caret.
 final class MarkdownListSwipe: UIGestureRecognizer {
     var startsOnItem: ((CGPoint) -> Bool)?
+    /// Whether a swipe from the start point, outdenting when true, would
+    /// change the text. A swipe that wouldn't leaves the touch to others.
+    var moves: ((CGPoint, Bool) -> Bool)?
     private(set) var start = CGPoint.zero
     private(set) var distance: CGFloat = 0
     private var startTime: TimeInterval = 0
@@ -3274,6 +3281,10 @@ final class MarkdownListSwipe: UIGestureRecognizer {
         if dy > 12 || dy > 6 && dy > abs(dx) || touch.timestamp - startTime > 0.5 {
             state = .failed
         } else if abs(dx) >= 32, abs(dx) > dy * 2 {
+            guard moves?(start, dx < 0) != false else {
+                state = .failed
+                return
+            }
             distance = dx
             state = .recognized
         }
