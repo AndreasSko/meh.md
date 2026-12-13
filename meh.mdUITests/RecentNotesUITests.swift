@@ -27,6 +27,7 @@ final class RecentNotesUITests: XCTestCase {
         if recentToggle.value as? String == "Expanded" { activate(recentToggle) }
         XCTAssertEqual(tree.value as? String, "Collapsed")
         XCTAssertEqual(recentToggle.value as? String, "Collapsed")
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         let editor = app.textViews["markdown-editor"]
@@ -346,6 +347,7 @@ final class RecentNotesUITests: XCTestCase {
         XCTAssertFalse(editor.isHittable)
 
         // Closing the app backgrounds it first, which saves its window.
+        app.waitForNotebookIdle()
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
@@ -361,6 +363,7 @@ final class RecentNotesUITests: XCTestCase {
         recent.tap()
         XCTAssertTrue(waitUntilHittable(editor))
         XCTAssertEqual(editor.value as? String, "Fictional moon journal")
+        app.waitForNotebookIdle()
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
@@ -403,6 +406,7 @@ final class RecentNotesUITests: XCTestCase {
             },
             "Expected a visible Moon log entry before backgrounding"
         )
+        app.waitForNotebookIdle()
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()

@@ -70,6 +70,17 @@ extension XCUICoordinate {
 }
 #endif
 
+extension XCUIApplication {
+    /// Waits until the notebook has no write, load or sync running, as the
+    /// app reports in preview runs. A relaunch before that loses the write.
+    func waitForNotebookIdle(
+        timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(descendants(matching: .any)["notebook-test-idle"].waitForExistence(timeout: timeout),
+                      "The notebook stayed busy", file: file, line: line)
+    }
+}
+
 /// Whether `condition` holds within `timeout`, checked as XCTest polls.
 func waitUntil(timeout: TimeInterval = 5, _ condition: @escaping () -> Bool) -> Bool {
     let met = XCTNSPredicateExpectation(
