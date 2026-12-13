@@ -416,7 +416,7 @@ def main():
             stage(
                 "build",
                 [
-                    "xcodebuild",
+                    str(ROOT / "scripts/xcodebuild.sh"),
                     "build-for-testing",
                     *common,
                     "-testPlan",

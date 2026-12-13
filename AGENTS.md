@@ -47,10 +47,16 @@ Just a few things to note:
 ## Building and testing
 
 * Markdown-only changes need no build or test run.
-* Use `-derivedDataPath build/<name>`; `build/` is ignored by git.
-* Pass `-skipPackagePluginValidation` to every `xcodebuild` that builds.
-  The AWS SDK generates code with a package plug-in, and xcodebuild
-  refuses to run an untrusted plug-in. In Xcode, trust it once when asked.
+* Run `scripts/xcodebuild.sh` instead of `xcodebuild`; it takes the same
+  arguments. It shares Swift packages between worktrees
+  (docs/build-caches.md) and adds `-skipPackagePluginValidation`, which
+  the AWS SDK's package plug-in needs. In Xcode, trust the plug-in once.
+* Build into `-derivedDataPath build/ios` or `build/mac`. Add another
+  folder under `build/` only for a second build of the same platform that
+  must exist at the same time. Each folder costs a few GB.
+* To add or update a Swift package, run plain `xcodebuild
+  -resolvePackageDependencies`; the script only uses the versions in
+  `Package.resolved`.
 * Pipe `xcodebuild` output through `xcbeautify` when it is installed. Keep
   the raw log with `tee` and use `set -o pipefail` so failures still show.
 * Run UI tests with `build-for-testing` once, then `test-without-building
