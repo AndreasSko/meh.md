@@ -30,10 +30,10 @@ func settledFrame(
 
 /// Compares each read with the first of the still run, so a slow drift
 /// never counts as still.
-private func settledValue<T>(
-    timeout: TimeInterval,
-    file: StaticString,
-    line: UInt,
+func settledValue<T>(
+    timeout: TimeInterval = 10,
+    file: StaticString = #filePath,
+    line: UInt = #line,
     _ read: () throws -> T,
     same: (T, T) -> Bool
 ) rethrows -> T {
