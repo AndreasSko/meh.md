@@ -210,13 +210,14 @@ extension XCUIApplication {
         guard let settings = notebookMenuAction(
             identifier: "notebook-settings", timeout: timeout
         ) else { return }
-        activate(settings)
 #if os(iOS)
+        withoutIdleWait { settings.tap() }
         XCTAssertTrue(
             navigationBars["Settings"].waitForExistence(timeout: timeout),
             "Expected notebook Settings to open"
         )
 #else
+        settings.click()
         let tab = toolbars.buttons[macTab]
         XCTAssertTrue(
             tab.waitForExistence(timeout: timeout),
@@ -569,7 +570,8 @@ extension XCUIApplication {
             XCTFail("Expected a hittable notebook app menu")
             return nil
         }
-        menu.tap()
+        // XCUITest can miss the menu's animations, so wait for the action.
+        withoutIdleWait { menu.tap() }
         guard waitUntilHittable(action) else {
             XCTFail("Expected a hittable \(identifier) in the notebook app menu")
             return nil
