@@ -341,6 +341,7 @@ final class NotebookSceneState {
         updateSnippetMenu()
         if historyBrowser != nil { closeHistory() }
         recentCommands.selectedNoteID = id
+        workspace?.editingDidFinish(trigger: "note switched")
     }
 
     /// Restores the reading position once a newly attached editor is ready.
@@ -380,6 +381,7 @@ final class NotebookSceneState {
                 return
             }
             rememberEditorPosition()
+            workspace?.editingDidFinish(trigger: "note closed")
             if detailEditingID != nil {
                 // Files shows the note's name, so a title still being
                 // typed is saved. The split view goes back regardless, so

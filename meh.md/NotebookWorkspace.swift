@@ -1144,6 +1144,25 @@ final class NotebookWorkspace {
         armScheduledRefresh()
     }
 
+    /// Syncs unsynced edits soon instead of after the idle delay, for
+    /// moments when the person is clearly done typing: leaving a note,
+    /// hiding the keyboard, ticking a checkbox, or switching apps on Mac.
+    func editingDidFinish(trigger: String) {
+        Task { await syncFinishedEditing(trigger: trigger) }
+    }
+
+    func syncFinishedEditing(trigger: String) async {
+        guard !isResetPending, automaticSync, usesSync else { return }
+        let finishedAt = syncTime
+        // Sync sends what's on disk, so save the open notes first.
+        try? await replica?.flushOpenNotes()
+        guard !isResetPending, automaticSync,
+              syncSchedule.finishEditing(at: syncTime, editedBefore: finishedAt)
+        else { return }
+        pendingSyncTrigger = trigger
+        armScheduledRefresh()
+    }
+
     func requestAutomaticRefresh(trigger: String) {
         guard !isResetPending, automaticSync else { return }
         scheduleRefresh(trigger: trigger)
@@ -1482,6 +1501,8 @@ final class NotebookWorkspace {
         // While the user decides about another notebook in the storage, only
         // a manual pass reads it again; each one lists the whole folder.
         if isSyncUpdateRequired || (!manual && storageMismatch != nil) {
+            // Publishing the copies serves the pending request.
+            syncSchedule.clearPending()
             try? await replica.cleanupDeletedContent()
             await publishCopies()
             return

@@ -15,6 +15,15 @@ APNs entitlements and the iOS remote-notification background mode.
   see [sync performance](sync-performance.md). Further edits or cloud
   events do not reset that maximum. With no recent typing, requests retain
   the short 750-millisecond coalescing delay.
+- Some moments show that typing is over: leaving a note (Back on iPhone,
+  picking another note), the editor ending editing (keyboard hidden on
+  iPhone and iPad, focus leaving the editor on Mac), ticking a checkbox,
+  and the Mac app losing focus to another app. If edits are waiting to
+  sync, these save the open notes and sync after the 750-millisecond
+  coalescing delay, skipping the typing delay until that pass starts.
+  Without waiting edits they do nothing. The Sync Log names each one
+  (`note closed`, `note switched`, `editing ended`, `task toggled`,
+  `app deactivated`).
 - Saved changes, foreground activation, incoming cloud activity, connectivity
   restoration, and development polling share that automatic schedule.
   Startup and Sync Now bypass the typing delay. An exchange already running
