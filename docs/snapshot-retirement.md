@@ -2,8 +2,8 @@
 
 This is the first part of #34. Updated clients can receive deletion of a
 redundant immutable note or catalog snapshot without losing editing history.
-It does not select or remove redundant records, compact the local inbox, or
-truncate Automerge history.
+It does not select or remove redundant records or truncate Automerge history.
+Local copies are dropped by [cleanup](snapshot-cleanup.md#local-copies).
 
 ## Acceptance rule
 
@@ -48,6 +48,7 @@ live CloudKit delivery timing or account-dependent behavior.
 The [cleanup follow-up](snapshot-cleanup.md) confirms complete remote snapshots
 before deleting covered records, preserves concurrent branches and deletion
 markers, and keeps the canonical bootstrap discoverable. Device registration
-and old-build compatibility gates are outside the agreed rollout scope. Local
-inbox compaction and its cursor protocol remain separate work. Storage and
-transfer savings are measured using fictional long-history fixtures.
+and old-build compatibility gates are outside the agreed rollout scope.
+Cleanup also drops local copies of deleted records without moving cursors.
+Storage and transfer savings are measured using fictional long-history
+fixtures.

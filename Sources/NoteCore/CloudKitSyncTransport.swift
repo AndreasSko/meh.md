@@ -351,6 +351,17 @@ struct CloudKitTransportState: Codable, Equatable {
             || remoteDeletedSnapshotIDs != priorRemoteDeletedIDs
     }
 
+    /// Empties the records' slots, so cursors keep their positions. Their IDs
+    /// stay in `remoteDeletedSnapshotIDs`, so the deletion isn't observed
+    /// again; a record that reappears in iCloud is received as new.
+    mutating func compactInbox(_ recordIDs: Set<String>) {
+        for index in inboxSlots.indices {
+            if let record = inboxSlots[index], recordIDs.contains(record.id) {
+                inboxSlots[index] = nil
+            }
+        }
+    }
+
     mutating func purgeDeletedNotes(
         _ noteIDs: Set<UUID>, notebookID: UUID
     ) throws -> Set<String> {
@@ -623,11 +634,14 @@ actor CloudKitTransportStateStore {
             at: directory, withIntermediateDirectories: true
         )
         self.protocolVersion = protocolVersion
-        self.writeState = writeState ?? SyncFileIO.replace
-        diskStorage = CloudKitStateDiskStorage(
+        let write = writeState ?? SyncFileIO.replace
+        self.writeState = write
+        let disk = CloudKitStateDiskStorage(
             directory: directory, recordValidationStamp: recordValidationStamp
         )
-        fileURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        diskStorage = disk
+        let stateURL = directory.appendingPathComponent("cloudkit-sync-state.json")
+        fileURL = stateURL
         let statePath = fileURL.standardizedFileURL.path
         // Kept until an open checks every record or replaces the state, so
         // an open that fails to read the file doesn't lose it.
@@ -691,7 +705,7 @@ actor CloudKitTransportStateStore {
                    recordValidationStamp != nil {
                     // Records were already validated above, so a failed stamp
                     // write only means the next launch validates them again.
-                    try? self.writeState(diskStorage.encode(decoded.state), fileURL)
+                    try? disk.locked { try write(disk.encode(decoded.state), stateURL) }
                 }
             } catch {
                 if error as? SyncError == .scopeChanged { throw error }
@@ -728,7 +742,7 @@ actor CloudKitTransportStateStore {
                     protocolVersion: protocolVersion
                 )
                 fresh.rebuiltAfterJoining = joined
-                try self.writeState(diskStorage.encode(fresh), fileURL)
+                try disk.locked { try write(disk.encode(fresh), stateURL) }
                 loaded = fresh
                 rebuilt = true
             }
@@ -737,12 +751,13 @@ actor CloudKitTransportStateStore {
         if let loaded {
             state = loaded
         } else {
-            state = CloudKitTransportState(
+            let fresh = CloudKitTransportState(
                 accountRecordName: accountRecordName,
                 zoneName: zoneName,
                 protocolVersion: protocolVersion
             )
-            try self.writeState(diskStorage.encode(state), fileURL)
+            state = fresh
+            try disk.locked { try write(disk.encode(fresh), stateURL) }
         }
         rebuiltDamagedState = rebuilt
         if failedEarlier, diskStorage.recordsVerified {
@@ -835,7 +850,7 @@ actor CloudKitTransportStateStore {
               writeHealth.failure == nil else { return }
         diskStorage.recordsVerified = true
         // A failed write only means the next launch checks them again.
-        try? writeState(diskStorage.encode(state), fileURL)
+        try? diskStorage.locked { try writeState(diskStorage.encode(state), fileURL) }
     }
 
     /// Saves that a record failed, so the next open checks every record
@@ -846,7 +861,7 @@ actor CloudKitTransportStateStore {
         isRetired = true
         Self.failedVerification.withLock { _ = $0.insert(fileURL.standardizedFileURL.path) }
         diskStorage.recordsFailedVerification = true
-        try? writeState(diskStorage.encode(state), fileURL)
+        try? diskStorage.locked { try writeState(diskStorage.encode(state), fileURL) }
     }
 
     /// Revokes writes on this instance before a replacement opens the same
@@ -929,7 +944,8 @@ actor CloudKitTransportStateStore {
                 total + (groupBytes[key]! - maximumBytes[key]!)
             },
             hasPendingCleanup: !state.pendingSnapshotCleanup.isEmpty
-                || counts.values.contains { $0 > 1 },
+                || counts.values.contains { $0 > 1 }
+                || state.hasCompactionCandidates,
             hasNewSnapshotsSinceLastCleanup: state.lastSnapshotCleanupInboxCount.map {
                 state.inboxPositionCount > $0
             } ?? true,
@@ -951,6 +967,25 @@ actor CloudKitTransportStateStore {
     }
 
 
+    /// Drops local copies that `compactableRecordIDs` selects, then deletes
+    /// payload files no saved record uses. Returns the records dropped and
+    /// the payload bytes removed.
+    func compactInbox() async throws -> (records: Int, bytes: Int) {
+        try await verifyRecords()
+        try Task.checkCancellation()
+        var cache = historyCache
+        defer { historyCache = cache }
+        let dropped = try update { state in
+            let ids = try state.compactableRecordIDs {
+                try cache.value(for: $0, compute: storedSnapshotHistoryChangeHashes)
+            }
+            state.compactInbox(ids)
+            return ids.count
+        }
+        cache.retain(recordIDs: Set(state.inbox.map(\.id)))
+        return (dropped, diskStorage.removeUnusedPayloads(of: state, manifestURL: fileURL))
+    }
+
     func update<Result: Sendable>(
         _ body: (inout CloudKitTransportState) throws -> Result
     ) throws -> Result {
@@ -963,8 +998,7 @@ actor CloudKitTransportStateStore {
         if next == state { return result }
         try next.validate(expectedProtocolVersion: protocolVersion, reusing: state)
         do {
-            let data = try diskStorage.encode(next)
-            try writeState(data, fileURL)
+            try diskStorage.locked { try writeState(diskStorage.encode(next), fileURL) }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -994,7 +1028,8 @@ actor CloudKitEventCommitter {
         deleting recordNames: Set<String> = [],
         unreadable: Set<String> = [],
         bootstrapRecordName: String = "",
-        zoneChangeToken: Data? = nil
+        zoneChangeToken: Data? = nil,
+        deletedBeforeRead: Set<String> = []
     ) async throws -> CloudKitFetchedCommit {
         guard failure == nil else { throw failure! }
         guard !records.isEmpty || !recordNames.isEmpty || !unreadable.isEmpty
@@ -1013,9 +1048,12 @@ actor CloudKitEventCommitter {
                 var records = records
                 if let zoneChangeToken {
                     // The engine may have delivered a deletion while the
-                    // direct read was in flight; its copy is older.
+                    // direct read was in flight; its copy is older. A
+                    // record deleted before the read began and listed by it
+                    // was saved again, so it is received.
                     records.removeAll {
                         state.remoteDeletedSnapshotIDs.contains($0.id)
+                            && !deletedBeforeRead.contains($0.id)
                     }
                     state.zoneChangeToken = zoneChangeToken
                 }
@@ -3126,6 +3164,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         while moreComing {
             let changes: CloudKitZoneChanges
             let since = token
+            let deletedBeforeRead = await store.snapshot().remoteDeletedSnapshotIDs
             // A full read lists IDs only: most records are already in the
             // inbox, and downloading them all again would be costly.
             let withFields = token != nil
@@ -3152,6 +3191,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                 modifications,
                 deletions: changes.deletions,
                 zoneChangeToken: changes.token,
+                deletedBeforeRead: deletedBeforeRead,
                 event: "server_check_fetched"
             )
             token = changes.token
@@ -3184,6 +3224,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         _ modifications: [CKRecord],
         deletions: [CKRecord.ID],
         zoneChangeToken: Data? = nil,
+        deletedBeforeRead: Set<String> = [],
         event: String
     ) async throws -> CloudKitFetchedCommit {
         if mode == .notebook {
@@ -3259,7 +3300,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
             deleting: recordNames,
             unreadable: unreadable,
             bootstrapRecordName: mode.bootstrapName,
-            zoneChangeToken: zoneChangeToken
+            zoneChangeToken: zoneChangeToken,
+            deletedBeforeRead: deletedBeforeRead
         )
         if committed.unreadableCount > 0 {
             await diagnose("unreadable_records_skipped", counts: [
@@ -3464,7 +3506,23 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         }
     }
 
+    /// Deletes redundant snapshots in iCloud, then this device's copies of
+    /// the snapshots iCloud no longer has.
     public func cleanupRedundantSnapshots(
+        notebookID: UUID
+    ) async throws -> SyncSnapshotCleanupReport {
+        let report = try await cleanupRemoteSnapshots(notebookID: notebookID)
+        try Task.checkCancellation()
+        try assertWritable()
+        try await assertHealthy()
+        let compacted = try await store.compactInbox()
+        await diagnose("inbox_compaction", counts: [
+            "records": compacted.records, "payloadBytes": compacted.bytes,
+        ])
+        return report
+    }
+
+    private func cleanupRemoteSnapshots(
         notebookID: UUID
     ) async throws -> SyncSnapshotCleanupReport {
         try assertWritable()

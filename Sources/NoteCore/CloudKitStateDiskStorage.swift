@@ -75,7 +75,9 @@ final class CloudKitStateDiskStorage {
     }
 
     func reference(for record: SyncRecord) throws -> Reference {
-        if let entry = cached[record.id], entry.record == record {
+        // Another store on this directory may have removed the file since.
+        if let entry = cached[record.id], entry.record == record,
+           FileManager.default.fileExists(atPath: try payloadURL(entry.reference).path) {
             return entry.reference
         }
         try Task.checkCancellation()
@@ -147,11 +149,63 @@ final class CloudKitStateDiskStorage {
             .map { parent.appendingPathComponent($0) }
     }
 
-    /// Release in-memory evidence for retired records. Disk payloads remain
-    /// available to the old manifest and any interrupted/local replay.
+    /// Release in-memory evidence for retired records. Their payload files
+    /// stay until `removeUnusedPayloads(of:)`.
     func didCommit(_ state: CloudKitTransportState) {
         let retained = Set(state.inbox.map(\.id)).union(state.outbox.keys)
         cached = cached.filter { retained.contains($0.key) }
+    }
+
+    /// Holds a lock on this directory, shared by every store that opens it,
+    /// so payload files written for a manifest and that manifest's save
+    /// can't interleave with another store's sweep.
+    func locked<T>(_ body: () throws -> T) throws -> T {
+        let url = directory.deletingLastPathComponent()
+            .appendingPathComponent("cloudkit-sync-state.lock")
+        let descriptor = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(descriptor) }
+        guard flock(descriptor, LOCK_EX) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { flock(descriptor, LOCK_UN) }
+        return try body()
+    }
+
+    /// Deletes payload files that neither `state`, already saved, nor the
+    /// manifest now at `manifestURL` uses: those of dropped and purged
+    /// records, and any left by an interrupted save. Returns the bytes
+    /// removed.
+    func removeUnusedPayloads(of state: CloudKitTransportState, manifestURL: URL) -> Int {
+        (try? locked { () throws -> Int in
+            var used = Set(try (state.inbox + Array(state.outbox.values)).map {
+                try reference(for: $0).digest + ".json"
+            })
+            // Written by another store on this directory, if any.
+            let manifest = try JSONSerialization.jsonObject(
+                with: Data(contentsOf: manifestURL)) as? [String: Any]
+            let inbox = manifest?["inbox"] as? [Any] ?? []
+            let outbox = (manifest?["outbox"] as? [String: Any])?.values.map { $0 } ?? []
+            for entry in inbox + outbox {
+                if let digest = (entry as? [String: Any])?["digest"] as? String {
+                    used.insert(digest + ".json")
+                }
+            }
+            guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey])
+                .isSymbolicLink) != true else { return 0 }
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            var removed = 0
+            for name in names where !used.contains(name) && name.hasSuffix(".json")
+                && Self.isDigest(String(name.dropLast(".json".count))) {
+                let url = directory.appendingPathComponent(name)
+                let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard values?.isRegularFile == true else { continue }
+                if unlink(url.path) == 0 { removed += values?.fileSize ?? 0 }
+            }
+            return removed
+        }) ?? 0
     }
 
     private func payloadURL(_ reference: Reference) throws -> URL {

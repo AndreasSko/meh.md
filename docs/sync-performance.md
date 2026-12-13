@@ -164,9 +164,28 @@ Reopening verifies payload digests, record identity, notebook scope, and all
 existing state invariants. Unknown local disk versions fail closed. Missing
 or corrupt payloads are [set aside and rebuilt](sync-damage-recovery.md).
 A failed manifest replacement leaves the earlier state
-usable and can leave harmless unused payload files. No automatic local
-compaction or disk-space reduction is claimed. The initial migration and full
-startup validation remain measurable costs.
+usable and can leave harmless unused payload files, which the next cleanup
+deletes. The initial migration and full startup validation remain measurable
+costs.
+
+## Drop local copies of deleted records
+
+Snapshot cleanup now also drops this device's copies of records iCloud has
+deleted ([local copies](snapshot-cleanup.md#local-copies)). Measured with
+`MEH_INBOX_COMPACTION_BENCHMARK=1 swift test -c release --filter
+testCompactionShrinksSavedStateAndItsFullCheck` on 2026-12-12 (M3 Max,
+fake CloudKit): a note with 20,000 keystrokes of history, typed into and
+synced 100 times with change records on, then cleaned up once.
+
+| | Before | After |
+| --- | ---: | ---: |
+| Saved records | 103 | 31 |
+| Payload bytes | 120 KB | 38 KB |
+| Full check when opening | 8.3 ms | 2.6 ms |
+
+The 31 records left are the latest full copies and the change records sent
+since, which iCloud keeps too. Without change records every sync adds a
+full copy, and cleanup drops all but the newest.
 
 Deletion checks now derive permanent-deletion markers only when unresolved
 note bodies need them. Exact catalog evidence is cached for the lifetime of
