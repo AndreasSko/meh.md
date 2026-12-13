@@ -113,17 +113,18 @@ final class EditorScrollControlsUITests: XCTestCase {
     }
 
     /// Watches a bar button while a scroll could minimize the bar, then
-    /// checks it once more. While the bar lays out again, accessibility can
-    /// report its buttons as a 1 × 1 point, and a hittability check then
-    /// fails the test outright, so only full-size buttons are checked.
+    /// checks it once more. A minimized bar and a bar laying out again both
+    /// report their buttons as a point, and a hittability check on a button
+    /// that moves can fail the test outright. So the watch only catches a
+    /// button that goes away; the check afterwards, once the button has its
+    /// full size, catches a bar that stays minimized.
     private func assertStaysShown(
         _ element: XCUIElement, _ message: String,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            !element.exists || (element.frame.width > 10 && !element.isHittable)
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 3), .timedOut, message,
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 3), .timedOut, message,
                        file: file, line: line)
         let shown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             element.exists && element.frame.width > 10
