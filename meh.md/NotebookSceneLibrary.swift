@@ -373,7 +373,13 @@ extension NotebookSceneState {
     /// when unfinished input must stay where it is.
     @discardableResult
     func coverEditor() -> Bool {
-        editorFocusedBeforePage = editorNavigation.captureHasEditingFocus?() ?? false
+        // The tap in Files that opens a page moves focus to the list. On a
+        // busy device that can happen just before this runs.
+        let lostFocusJustNow = editorNavigation.editingFocusEndedAt.map {
+            ProcessInfo.processInfo.systemUptime - $0 < 0.5
+        } ?? false
+        editorFocusedBeforePage = editorNavigation.captureHasEditingFocus?() == true
+            || lostFocusJustNow
         if session?.isEditingEnabled == true {
             guard editorNavigation.prepareToLeave?() != false, !unrecordedEdit else {
                 errorMessage = NotebookNavigationError.unrecordedEdit.localizedDescription

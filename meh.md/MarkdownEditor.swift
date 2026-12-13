@@ -43,6 +43,8 @@ final class MarkdownEditorNavigation {
     var setCovered: ((Bool) -> Void)?
     var focusEditor: (() -> Void)?
     var captureHasEditingFocus: (() -> Bool)?
+    /// When the note last lost the keyboard, in system uptime.
+    var editingFocusEndedAt: TimeInterval?
     var performCommand: ((MarkdownEditingCommand) -> Void)?
     var prepareCommand: ((MarkdownEditingCommand) -> (() -> Void)?)?
     let snippetMenu = EditorSnippetMenuState()
@@ -2385,7 +2387,11 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     }
 
     override func resignFirstResponder() -> Bool {
+        let wasFirstResponder = isFirstResponder
         let accepted = super.resignFirstResponder()
+        if accepted, wasFirstResponder {
+            markdownLinkNavigation?.editingFocusEndedAt = ProcessInfo.processInfo.systemUptime
+        }
         if accepted {
             markdownState.pendingKeyboardSelectionReveal = false
             markdownState.offsetBeforeDeactivation = nil
