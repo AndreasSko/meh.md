@@ -96,6 +96,12 @@ final class NotebookAppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    /// Mac windows stay active while another app is in front, so switching
+    /// apps is the Mac's moment to sync what was just typed.
+    func applicationDidResignActive(_ notification: Notification) {
+        NotebookWorkspace.shared.editingDidFinish(trigger: "app deactivated")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard RemoteNotificationLaunch.isEnabled else { return }
         Task { await NotebookWorkspace.shared.start() }

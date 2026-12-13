@@ -13,6 +13,8 @@ struct NotebookNoteEditor: View {
     var onPersist: () -> Void = {}
     var onLocalEdit: () -> Void = {}
     var onBeginEditing: () -> Void = {}
+    var onEndEditing: () -> Void = {}
+    var onToggleTask: () -> Void = {}
     var fontSize: Double = 17
     var fontFamily: EditorFontFamily = .system
     var mode: MarkdownEditorMode = .source
@@ -65,6 +67,7 @@ struct NotebookNoteEditor: View {
                         editError = error.localizedDescription
                         hasUnrecordedEdit = true
                     }, navigation: navigation, onBeginEditing: onBeginEditing,
+                    onEndEditing: onEndEditing, onToggleTask: onToggleTask,
                     title: title, titleHeight: titleHeight,
                     focusRequest: focusRequest,
                     fontSize: fontSize,

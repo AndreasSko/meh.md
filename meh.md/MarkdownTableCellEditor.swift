@@ -753,6 +753,16 @@ extension MarkdownTableCellEditorController: NSTextViewDelegate {
         return false
     }
     func textViewDidChangeSelection(_ notification: Notification) { synchronizeSelection() }
+
+    func textDidEndEditing(_ notification: Notification) {
+        // Focus has moved on by the next turn; back to the note body is
+        // still editing.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let owner, !isActive,
+                  owner.window?.firstResponder !== owner else { return }
+            owner.markdownDidEndEditing?()
+        }
+    }
 }
 final class MarkdownTableNativeCellEditor: NSTextView {
     weak var controller: MarkdownTableCellEditorController?
@@ -842,6 +852,15 @@ extension MarkdownTableCellEditorController: UITextViewDelegate {
         return false
     }
     func textViewDidChangeSelection(_ textView: UITextView) { synchronizeSelection() }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+        // Focus has moved on by the next turn; back to the note body is
+        // still editing.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let owner, !isActive, !owner.isFirstResponder else { return }
+            owner.markdownDidEndEditing?()
+        }
+    }
 
     /// A long-press on the cell also offers its row and column actions.
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,

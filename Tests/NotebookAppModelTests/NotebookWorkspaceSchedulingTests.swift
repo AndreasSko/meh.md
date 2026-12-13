@@ -333,6 +333,28 @@ final class NotebookWorkspaceSchedulingTests: XCTestCase {
         XCTAssertEqual(manual, baseline + 1)
     }
 
+    func testFinishedEditingSyncsWithoutIdleDelay() async throws {
+        let transport = RecordingTransport(scope: "finished-editing")
+        let workspace = makeWorkspace(transport: transport)
+        workspace.sceneActivityChanged(id: UUID(), isActive: true)
+        await workspace.start()
+        let baseline = await transport.fetchCount
+
+        await workspace.syncFinishedEditing(trigger: "note closed")
+        XCTAssertFalse(workspace.hasPendingRefresh)
+
+        workspace.noteDidEdit()
+        workspace.contentDidSave()
+        await workspace.syncFinishedEditing(trigger: "note closed")
+        clock.advance(by: .seconds(1))
+        try await waitUntil {
+            await transport.fetchCount > baseline && !workspace.isRefreshing
+        }
+        XCTAssertTrue(workspace.syncEventLog.entries.contains {
+            $0.event == "refresh started: note closed"
+        })
+    }
+
     func testManualRequestDuringExchangeRunsImmediateFollowUp() async throws {
         let transport = RecordingTransport(scope: "in-flight")
         let workspace = makeWorkspace(transport: transport)

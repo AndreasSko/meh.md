@@ -140,6 +140,12 @@ struct NotebookDetail: View {
                                     scene.submitDetailTitle(focusBody: false)
                                 }
                             },
+                            onEndEditing: {
+                                scene.workspace?.editingDidFinish(trigger: "editing ended")
+                            },
+                            onToggleTask: {
+                                scene.workspace?.editingDidFinish(trigger: "task toggled")
+                            },
                             fontSize: editorFontSize,
                             fontFamily: editorFontFamily,
                             mode: editorMode,

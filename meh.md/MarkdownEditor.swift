@@ -443,6 +443,8 @@ final class MarkdownEditorScrollView: NSScrollView {
 final class MarkdownTextView: NSTextView {
     let markdownSyntaxCache = MarkdownSyntaxCache()
     var markdownDidBeginEditing: (() -> Void)?
+    var markdownDidEndEditing: (() -> Void)?
+    var markdownDidToggleTask: (() -> Void)?
     var markdownDidLayout: (() -> Void)?
     /// History's preview marks the lines this version changed.
     var markdownHistoryChanges = NoteHistoryChanges.none {
@@ -970,6 +972,7 @@ final class MarkdownTextView: NSTextView {
         didChangeText()
         breakUndoCoalescing()
         setSelectedRange(string.clampedSelection(selection))
+        markdownDidToggleTask?()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1161,6 +1164,8 @@ struct MarkdownEditor: NSViewRepresentable {
     var onEditError: ((Error) -> Void)?
     var navigation: MarkdownEditorNavigation?
     var onBeginEditing: () -> Void
+    var onEndEditing: () -> Void
+    var onToggleTask: () -> Void
     var title: AnyView?
     var titleHeight: CGFloat
     var focusRequest: Int
@@ -1197,6 +1202,8 @@ struct MarkdownEditor: NSViewRepresentable {
         onEditError: ((Error) -> Void)? = nil,
         navigation: MarkdownEditorNavigation? = nil,
         onBeginEditing: @escaping () -> Void = {},
+        onEndEditing: @escaping () -> Void = {},
+        onToggleTask: @escaping () -> Void = {},
         title: AnyView? = nil,
         titleHeight: CGFloat = 0,
         focusRequest: Int = 0,
@@ -1221,6 +1228,8 @@ struct MarkdownEditor: NSViewRepresentable {
         self.onEditError = onEditError
         self.navigation = navigation
         self.onBeginEditing = onBeginEditing
+        self.onEndEditing = onEndEditing
+        self.onToggleTask = onToggleTask
         self.title = title
         self.titleHeight = titleHeight
         self.focusRequest = focusRequest
@@ -1408,6 +1417,12 @@ struct MarkdownEditor: NSViewRepresentable {
             textView.markdownDidBeginEditing = { [weak self] in
                 self?.cancelPositionRestore()
                 self?.parent.onBeginEditing()
+            }
+            textView.markdownDidEndEditing = { [weak self] in
+                self?.parent.onEndEditing()
+            }
+            textView.markdownDidToggleTask = { [weak self] in
+                self?.parent.onToggleTask()
             }
             textView.markdownDidLayout = { [weak self, weak textView] in
                 guard let self, let textView else { return }
@@ -2150,6 +2165,11 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else {
                 return
             }
+            // Moving into a table cell keeps editing the same note.
+            if let textView = textView as? MarkdownTextView,
+               !textView.markdownCellController.isActive {
+                textView.markdownDidEndEditing?()
+            }
             MarkdownPresentation.refresh(
                 textView,
                 fontSize: parent.fontSize,
@@ -2183,6 +2203,8 @@ nonisolated(unsafe) private var markdownTextViewStateKey: UInt8 = 0
 // Keep editor state in a normally initialized object attached to the view.
 final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     UIPointerInteractionDelegate {
+    var markdownDidEndEditing: (() -> Void)?
+    var markdownDidToggleTask: (() -> Void)?
     override var contentSize: CGSize {
         get { super.contentSize }
         set {
@@ -2952,6 +2974,7 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         ) {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
+        markdownDidToggleTask?()
     }
 
     func installMarkdownTaskTap() {
@@ -2983,7 +3006,10 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
     @objc private func accessibilityToggleMarkdownTask(
         _ action: UIAccessibilityCustomAction
     ) -> Bool {
-        performMarkdownCommand(.toggleTask)
+        // The VoiceOver action stands in for tapping the checkbox.
+        guard performMarkdownCommand(.toggleTask) else { return false }
+        markdownDidToggleTask?()
+        return true
     }
 
     /// Indents a list item by one level when it is swiped right and
@@ -3488,6 +3514,8 @@ struct MarkdownEditor: UIViewRepresentable {
     var onEditError: ((Error) -> Void)?
     var navigation: MarkdownEditorNavigation?
     var onBeginEditing: () -> Void
+    var onEndEditing: () -> Void
+    var onToggleTask: () -> Void
     var title: AnyView?
     var titleHeight: CGFloat
     var focusRequest: Int
@@ -3527,6 +3555,8 @@ struct MarkdownEditor: UIViewRepresentable {
         onEditError: ((Error) -> Void)? = nil,
         navigation: MarkdownEditorNavigation? = nil,
         onBeginEditing: @escaping () -> Void = {},
+        onEndEditing: @escaping () -> Void = {},
+        onToggleTask: @escaping () -> Void = {},
         title: AnyView? = nil,
         titleHeight: CGFloat = 0,
         focusRequest: Int = 0,
@@ -3554,6 +3584,8 @@ struct MarkdownEditor: UIViewRepresentable {
         self.onEditError = onEditError
         self.navigation = navigation
         self.onBeginEditing = onBeginEditing
+        self.onEndEditing = onEndEditing
+        self.onToggleTask = onToggleTask
         self.title = title
         self.titleHeight = titleHeight
         self.focusRequest = focusRequest
@@ -3837,6 +3869,12 @@ struct MarkdownEditor: UIViewRepresentable {
                 textView.inputAccessoryView = nil
             }
             textView.markdownFindPresentation = parent.navigation?.findPresentation
+            textView.markdownDidEndEditing = { [weak self] in
+                self?.parent.onEndEditing()
+            }
+            textView.markdownDidToggleTask = { [weak self] in
+                self?.parent.onToggleTask()
+            }
             textView.markdownCellController.onCompositionEnded = { [weak self, weak textView] in
                 guard let self, let textView else { return }
                 self.update(parent: self.parent, textView: textView)
@@ -4675,6 +4713,11 @@ struct MarkdownEditor: UIViewRepresentable {
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            // Moving into a table cell keeps editing the same note.
+            if let textView = textView as? MarkdownTextView,
+               !textView.markdownCellController.isActive {
+                textView.markdownDidEndEditing?()
+            }
             MarkdownPresentation.refresh(
                 textView,
                 fontSize: parent.fontSize,
