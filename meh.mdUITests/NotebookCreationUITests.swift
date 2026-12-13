@@ -82,6 +82,7 @@ final class NotebookCreationUITests: XCTestCase {
             "Opening a note must finish inline folder naming")
         showFiles(in: app)
         XCTAssertTrue(title("Orbit Pending", in: app).waitForExistence(timeout: 5))
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         showFiles(in: app)

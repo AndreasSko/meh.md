@@ -142,6 +142,7 @@ final class NotebookTemplatesUITests: XCTestCase {
         closeTemplatesSettings(app)
 
         // A second launch verifies these are saved notebook settings.
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         XCTAssertTrue(fileTitle("Meeting", in: app).waitForExistence(timeout: 15))

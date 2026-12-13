@@ -76,6 +76,7 @@ final class WritingDurabilityUITests: XCTestCase {
         openNote(noteID, title: title)
         assertEditor(editor, title: title, source: expected, in: app)
         assertNoSaveStatus()
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         // Open the stored UUID, even if launch restores a different note.

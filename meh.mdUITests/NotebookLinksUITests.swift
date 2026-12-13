@@ -185,6 +185,7 @@ final class NotebookLinksUITests: XCTestCase {
         activate(meetingRow)
         // The selected editor can retain editing focus when its own Files row
         // is reopened. Relaunch also verifies the saved literal link survives.
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
@@ -267,6 +268,7 @@ final class NotebookLinksUITests: XCTestCase {
         let meeting = fileRow("Fictional Meeting", in: app)
         XCTAssertTrue(meeting.waitForExistence(timeout: 10))
         activate(meeting)
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         assertTitle("Fictional Meeting", in: app)
@@ -365,6 +367,7 @@ final class NotebookLinksUITests: XCTestCase {
         let project = fileRow("Fictional Project", in: app)
         XCTAssertTrue(project.waitForExistence(timeout: 10))
         activate(project)
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
 
@@ -443,6 +446,7 @@ final class NotebookLinksUITests: XCTestCase {
         assertTitle("Fictional Meeting", in: app)
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
@@ -619,6 +623,7 @@ final class NotebookLinksUITests: XCTestCase {
         let meeting = fileRow("Fictional Meeting", in: app)
         XCTAssertTrue(meeting.waitForExistence(timeout: 10))
         activate(meeting)
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         let editor = app.textViews["markdown-editor"]

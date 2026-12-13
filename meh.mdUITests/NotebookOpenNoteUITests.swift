@@ -126,6 +126,7 @@ final class NotebookOpenNoteUITests: XCTestCase {
 
         let lanternID = row(titled: "Lantern inventory", in: app).identifier
         capture(app, name: "Typed title in Files after Back")
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         XCTAssertEqual(row(titled: "Lantern inventory", in: app).identifier, lanternID,
