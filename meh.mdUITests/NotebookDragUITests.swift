@@ -452,7 +452,16 @@ final class NotebookDragUITests: XCTestCase {
             return EdgeDropNeighbors(previousID: nil, sourceID: "", nextID: nil)
         }
         #if os(macOS)
-        let viewport = macSidebar(in: app).frame
+        // Page Down can stop with the source on the last visible line, which
+        // hides its next sibling. Bring the source to the middle first.
+        let sidebar = macSidebar(in: app)
+        let sourceTitle = app.staticTexts[sourceTitleID]
+        let offset = sourceTitle.exists ? sidebar.frame.midY - sourceTitle.frame.midY : 0
+        if offset.isFinite, abs(offset) > sidebar.frame.height / 4 {
+            scrollMacBrowser(sidebar, by: Int32(offset), in: app)
+            _ = settledFrame { sourceTitle.frame }
+        }
+        let viewport = sidebar.frame
         #else
         let viewport = app.collectionViews.firstMatch.frame
         #endif
