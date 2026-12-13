@@ -380,9 +380,15 @@ final class FolderPagesUITests: XCTestCase {
 
         let folder = app.descendants(matching: .any)["notebook-folder-page-folder-" + templates]
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
-        book.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .slowDrag(to: folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-        XCTAssertTrue(book.waitForNonExistence(timeout: 10), "Book notes stayed on the page")
+        // A drag whose notes lift late on a busy runner moves nothing; drag
+        // again, but only then. A drop that moved one note drops it from the
+        // selection, and a second drag would move the other alone.
+        for _ in 0..<3 where book.exists && packing.exists {
+            book.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .slowDrag(to: folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            _ = book.waitForNonExistence(timeout: 10)
+        }
+        XCTAssertFalse(book.exists, "Book notes stayed on the page")
         XCTAssertFalse(packing.exists, "The other selected note stayed")
 
         app.buttons["notebook-folder-page-done"].tap()

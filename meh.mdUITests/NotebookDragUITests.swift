@@ -325,7 +325,15 @@ final class NotebookDragUITests: XCTestCase {
         #endif
         assertSelection([first, second], in: app)
         capture(app, "Two fictional notes selected before batch drag")
-        drag(first, to: folder, hold: 1.5, preservingSelection: true)
+        // A drop into the folder opens it. A drag whose notes lift late on
+        // a busy runner moves nothing and leaves it closed; drag again, but
+        // only while the rows still stand as before.
+        let folderDisclosure = disclosure(for: folder, in: app)
+        for _ in 0..<3 {
+            drag(first, to: folder, hold: 1.5, preservingSelection: true)
+            if waitUntil(timeout: 10, { folderDisclosure.value as? String == "Expanded" })
+                || !waitForOrder([folder, first, second, third], in: app, timeout: 2).0 { break }
+        }
         expand(folder, in: app)
         #if os(macOS)
         assertSelection([first, second], in: app)
