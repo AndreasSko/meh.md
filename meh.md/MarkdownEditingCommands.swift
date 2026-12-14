@@ -83,7 +83,7 @@ enum MarkdownEditingRules {
 
         switch command {
         case .continueLine:
-            return continueLine(in: source, selection: selection)
+            return continueLine(in: source, selection: selection, syntaxResult: syntaxResult)
         case .indent:
             return changeIndent(
                 in: source,
@@ -167,7 +167,8 @@ enum MarkdownEditingRules {
 
     private static func continueLine(
         in source: NSString,
-        selection: NSRange
+        selection: NSRange,
+        syntaxResult: MarkdownSyntaxResult? = nil
     ) -> MarkdownEditingChange {
         guard selection.length == 0,
               !isInCode(selection, source: source) else {
@@ -191,6 +192,25 @@ enum MarkdownEditingRules {
             .trimmingCharacters(in: .whitespaces).isEmpty,
            let innermost = prefix.containers.last {
             var indentation = prefix.indentation
+            if innermost.isQuote,
+               endsQuoteText(above: line, prefixEnd: prefix.contentStart, in: source,
+                             syntaxResult: syntaxResult) {
+                // Without its `>` the next line would continue the quote's
+                // text. A bare `>` ends the quote's paragraph first.
+                var markers = source.substring(with: NSRange(
+                    location: line.location, length: prefix.contentStart - line.location
+                ))
+                while markers.last == " " || markers.last == "\t" { markers.removeLast() }
+                let next = indentation + prefix.containers.dropLast().map(\.source).joined()
+                return MarkdownEditingChange(
+                    range: line,
+                    replacement: markers + "\n" + next,
+                    selection: NSRange(
+                        location: line.location + markers.utf16.count + 1 + next.utf16.count,
+                        length: 0
+                    )
+                )
+            }
             let remaining: String
             if innermost.isTask {
                 remaining = prefix.containers.dropLast(2)
@@ -216,6 +236,33 @@ enum MarkdownEditingRules {
         let continuation = prefix.indentation
             + prefix.containers.map(\.continuation).joined()
         return insertion("\n" + continuation, replacing: selection)
+    }
+
+    /// Whether the line above is quote text, written with `>` or lazily,
+    /// that a line without `>` would continue. A line that starts a list
+    /// item opens a new quote, so it has nothing to end.
+    private static func endsQuoteText(
+        above line: NSRange, prefixEnd: Int, in source: NSString,
+        syntaxResult: MarkdownSyntaxResult?
+    ) -> Bool {
+        guard line.location > 0 else { return false }
+        let markers = source.substring(with: NSRange(
+            location: line.location, length: prefixEnd - line.location
+        ))
+        guard markers.allSatisfy({ $0 == ">" || $0 == " " || $0 == "\t" }) else { return false }
+        let above = source.lineRange(for: NSRange(location: line.location - 1, length: 0))
+        let text = contentLine(containing: above.location, in: source)
+        guard !source.substring(with: text)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "> \t")).isEmpty else { return false }
+        let result = syntaxResult ?? MarkdownSyntax.parse(source as String)
+        guard let run = result.paragraphRuns.last(where: {
+            NSLocationInRange(above.location, $0.range)
+        }) else { return false }
+        // A line with more `>` than that text opens a deeper quote that
+        // holds nothing yet.
+        let depth = source.substring(with: run.contentPrefixRange).filter { $0 == ">" }.count
+        guard markers.filter({ $0 == ">" }).count <= depth else { return false }
+        return run.kind == .blockquote || (run.kind == .list && depth > 0)
     }
 
     private static func insertion(

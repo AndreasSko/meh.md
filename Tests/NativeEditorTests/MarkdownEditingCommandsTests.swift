@@ -508,6 +508,72 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         )
     }
 
+    func testReturnOnAnEmptyQuoteLineAfterQuoteTextKeepsItsMarker() throws {
+        // Without the `>`, text typed on the next line would continue the
+        // quote as a lazy line.
+        try assertChange(
+            .continueLine,
+            text: "> Bla\n> ",
+            selection: caret(atEndOf: "> Bla\n> "),
+            equals: "> Bla\n>\n",
+            selected: NSRange(location: 8, length: 0)
+        )
+        try assertChange(
+            .continueLine,
+            text: "> > Bla\n> > ",
+            selection: caret(atEndOf: "> > Bla\n> > "),
+            equals: "> > Bla\n> >\n> ",
+            selected: NSRange(location: 14, length: 0)
+        )
+        try assertChange(
+            .continueLine,
+            text: "* > Bla\n  > ",
+            selection: caret(atEndOf: "* > Bla\n  > "),
+            equals: "* > Bla\n  >\n  ",
+            selected: NSRange(location: 14, length: 0)
+        )
+        // A lazy line continues the quote, and CRLF is one line break.
+        try assertChange(
+            .continueLine,
+            text: "> Bla\nlazy\n> ",
+            selection: caret(atEndOf: "> Bla\nlazy\n> "),
+            equals: "> Bla\nlazy\n>\n",
+            selected: NSRange(location: 13, length: 0)
+        )
+        try assertChange(
+            .continueLine,
+            text: "> 🪐\r\n> ",
+            selection: caret(atEndOf: "> 🪐\r\n> "),
+            equals: "> 🪐\r\n>\n",
+            selected: NSRange(location: 8, length: 0)
+        )
+        // A new list item starts its own quote: Return leaves the quote and
+        // keeps the item.
+        try assertChange(
+            .continueLine,
+            text: "- > First\n- > ",
+            selection: caret(atEndOf: "- > First\n- > "),
+            equals: "- > First\n- ",
+            selected: NSRange(location: 12, length: 0)
+        )
+        // A deeper quote that holds nothing yet only goes back one level.
+        try assertChange(
+            .continueLine,
+            text: "> Bla\n> > ",
+            selection: caret(atEndOf: "> Bla\n> > "),
+            equals: "> Bla\n> ",
+            selected: NSRange(location: 8, length: 0)
+        )
+        // After an empty `>` line the quote's text has already ended.
+        try assertChange(
+            .continueLine,
+            text: "> Bla\n>\n> ",
+            selection: caret(atEndOf: "> Bla\n>\n> "),
+            equals: "> Bla\n>\n",
+            selected: NSRange(location: 8, length: 0)
+        )
+    }
+
     func testRepeatedReturnOutdentsThenExitsNestedLists() throws {
         try assertChange(
             .continueLine,
