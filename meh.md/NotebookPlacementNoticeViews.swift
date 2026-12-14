@@ -272,7 +272,7 @@ struct NotebookGhostRow: View {
 
     private var leading: CGFloat {
         #if os(macOS)
-        12
+        16
         #else
         26
         #endif
