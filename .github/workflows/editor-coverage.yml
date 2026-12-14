@@ -5,7 +5,7 @@ name: Editor performance coverage
 # select_editor_steps.py).
 on:
   schedule:
-    - cron: "23 2 * * *"
+    - cron: "23 20 * * *"
   workflow_dispatch:
 
 permissions:

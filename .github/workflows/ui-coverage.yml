@@ -4,7 +4,7 @@ name: UI goal coverage
 # run only the goals that ran a line they change (see select_ui_tests.py).
 on:
   schedule:
-    - cron: "41 3 * * *"
+    - cron: "41 21 * * *"
   workflow_dispatch:
 
 permissions:
