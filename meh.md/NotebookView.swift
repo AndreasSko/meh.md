@@ -68,6 +68,9 @@ struct NotebookView: View {
             .modifier(NotebookScenePresentation(scene: scene))
             .modifier(NotebookMoveUndoMirror(scene: scene))
             .modifier(SpeakerKeepsScreenAwake(scene: scene))
+            #if DEBUG
+            .modifier(NotebookUITestActivity(scene: scene))
+            #endif
             .onChange(of: isCompact, initial: true) { _, compact in
                 scene.isCompact = compact
             }

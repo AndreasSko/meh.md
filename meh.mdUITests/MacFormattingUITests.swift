@@ -172,7 +172,7 @@ final class MacFormattingUITests: XCTestCase {
         ]
     }
 
-    private func makeFixture(windowTop: CGFloat? = nil) -> XCUIApplication {
+    private func makeFixture(windowTop: Int? = nil) -> XCUIApplication {
         let fixturePath = ProcessInfo.processInfo.environment["MEH_MAC_UI_FIXTURE_APP_PATH"]
         let app = fixturePath.map { XCUIApplication(url: URL(fileURLWithPath: $0)) }
             ?? XCUIApplication()
@@ -183,15 +183,10 @@ final class MacFormattingUITests: XCTestCase {
                                 "-AppleShowScrollBars",
                                 ProcessInfo.processInfo.environment["MEH_MAC_UI_SCROLLBARS"]
                                     ?? "Always"]
-        if let windowTop, let screen = NSScreen.main?.frame {
+        if let windowTop {
             // Dragging the title bar barely moves the window on the CI
-            // runner, so open it in place. The frame counts from the bottom.
-            let bottom = Int(screen.height - windowTop) - 450
-            app.launchArguments += [
-                "-ApplePersistenceIgnoreState", "YES",
-                "-NSWindow Frame notebook-AppWindow-1",
-                "62 \(bottom) 900 450 0 0 \(Int(screen.width)) \(Int(screen.height))",
-            ]
+            // runner, so open it in place.
+            app.openWindow(top: windowTop)
         }
         app.launch()
         app.activate()

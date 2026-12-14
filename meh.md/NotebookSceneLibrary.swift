@@ -373,7 +373,13 @@ extension NotebookSceneState {
     /// when unfinished input must stay where it is.
     @discardableResult
     func coverEditor() -> Bool {
-        editorFocusedBeforePage = editorNavigation.captureHasEditingFocus?() ?? false
+        // The tap in Files that opens a page moves focus to the list. On a
+        // busy device that can happen just before this runs.
+        let lostFocusJustNow = editorNavigation.editingFocusEndedAt.map {
+            ProcessInfo.processInfo.systemUptime - $0 < 0.5
+        } ?? false
+        editorFocusedBeforePage = editorNavigation.captureHasEditingFocus?() == true
+            || lostFocusJustNow
         if session?.isEditingEnabled == true {
             guard editorNavigation.prepareToLeave?() != false, !unrecordedEdit else {
                 errorMessage = NotebookNavigationError.unrecordedEdit.localizedDescription
@@ -762,22 +768,11 @@ extension NotebookSceneState {
             return (row, frame)
         }
         guard visibleActiveRows.isEmpty || !rows.isEmpty else { return nil }
-        let id: UUID?
-        let position: NotebookBrowserDropTarget.Position
-        if header.contains(point) || rows.isEmpty
-            || point.y > (rows.map { $0.1.maxY }.max() ?? header.maxY) {
-            id = nil
-            position = .root
-        } else if let (row, frame) = rows.min(by: {
-            abs($0.1.midY - point.y) < abs($1.1.midY - point.y)
-        }) {
-            id = row.id
-            let isFolder = replica.placements.first { $0.item.id == id }?.item.kind == .folder
-            let fraction = (point.y - frame.minY) / frame.height
-            if isFolder, fraction > 0.25, fraction < 0.75 { position = .into }
-            else { position = fraction < 0.5 ? .before : .after }
-        } else { return nil }
-        return (id, position)
+        let folders = Set(replica.placements.filter { $0.item.kind == .folder }.map(\.item.id))
+        return NotebookBrowserDragPlacement.aim(
+            at: point, header: header,
+            rows: rows.map { (id: $0.0.id, frame: $0.1, isFolder: folders.contains($0.0.id)) }
+        )
     }
 
     func browserDropInteraction() -> NotebookBrowserDropInteraction {

@@ -58,6 +58,8 @@ final class NotebookSceneState {
     /// move's undo, if it was one.
     @ObservationIgnored var awaitedLinkUpdates: [(request: UUID, receipt: NotebookBrowserUndo?)] = []
     var recentActivityFailureIDs = Set<UUID>()
+    /// Recents writes still running, which UI tests wait for.
+    private(set) var recentActivityWrites = 0
     var preferredCompactColumn = NavigationSplitViewColumn.sidebar
     /// Mirrors the window's size class for actions; views read their own.
     var isCompact = false {
@@ -406,7 +408,9 @@ final class NotebookSceneState {
         searchDestinationID = nil
         searchLandingPosition = nil
         if !replica.isLatestRecentActivity(selectedID) {
+            recentActivityWrites += 1
             Task { @MainActor in
+                defer { recentActivityWrites -= 1 }
                 do {
                     try await replica.recordRecentActivity(for: selectedID)
                     recentActivityFailureIDs.remove(selectedID)

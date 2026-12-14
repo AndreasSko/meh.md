@@ -16,8 +16,9 @@ final class MacSpeakerModeUITests: XCTestCase {
         app.launchEnvironment["MEH_SYNC_CLOUDKIT"] = "0"
         app.launchArguments += [
             "-labs.speakerMode", "YES", "-speaker.lengthMinutes", "15",
-            "-ApplePersistenceIgnoreState", "YES", "-AppleLanguages", "(en)",
+            "-AppleLanguages", "(en)",
         ]
+        app.openWindow()
         app.launch()
         defer { app.terminate() }
 
@@ -38,9 +39,13 @@ final class MacSpeakerModeUITests: XCTestCase {
         let close = window.buttons["speaker-close"]
         XCTAssertTrue(actions.waitForExistence(timeout: 10))
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        let searchWidth = search.frame.width
+        // Speaker Mode turns Reading Mode on, whose Edit button is wider
+        // than the Aa it replaces. Measure the search field with it on.
+        toggle("notebook-reading-mode", label: "Reading Mode", in: app, actions: actions)
+        XCTAssertTrue(window.buttons["notebook-reading-edit"].waitForExistence(timeout: 5))
+        let searchWidth = settledValue { search.frame.width }
 
-        toggleSpeakerMode(in: app, actions: actions)
+        toggle("notebook-speaker-mode", label: "Speaker Mode", in: app, actions: actions)
         XCTAssertTrue(island.waitForExistence(timeout: 5))
         XCTAssertLessThan(island.frame.midY, window.frame.minY + 60, "Starts in the toolbar")
         XCTAssertFalse(close.exists)
@@ -80,14 +85,15 @@ final class MacSpeakerModeUITests: XCTestCase {
     }
 
     @MainActor
-    private func toggleSpeakerMode(in app: XCUIApplication, actions: XCUIElement) {
+    private func toggle(
+        _ identifier: String, label: String, in app: XCUIApplication, actions: XCUIElement
+    ) {
         actions.click()
-        let speakerMode = app.menuItems.matching(NSPredicate(
-            format: "identifier == %@ OR label == %@",
-            "notebook-speaker-mode", "Speaker Mode"
+        let item = app.menuItems.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", identifier, label
         )).firstMatch
-        XCTAssertTrue(speakerMode.waitForExistence(timeout: 5))
-        speakerMode.click()
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
     }
 
     @MainActor

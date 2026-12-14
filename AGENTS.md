@@ -61,6 +61,11 @@ Just a few things to note:
   the raw log with `tee` and use `set -o pipefail` so failures still show.
 * Run UI tests with `build-for-testing` once, then `test-without-building
   -only-testing:<target>/<class>/<test>` for each rerun.
+* A new or changed iOS UI test must also pass with the app slowed down, as
+  CI runners are much slower than a local Mac. Keep `scripts/sim.py slow
+  iphone` (or `ipad`) running in the background during the test run. Wait
+  for what the test checks, such as a value or an element, never for a
+  fixed time.
 * UI test runs often exceed the tool timeout. Run them in the background with
   output to a log file, and tell the user how many tests passed and failed
   each time you check on the log.

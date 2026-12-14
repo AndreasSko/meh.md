@@ -5,6 +5,8 @@
     scripts/sim.py cleanup              delete this worktree's simulators and
                                         those of worktrees that no longer exist
     scripts/sim.py list                 show agent simulators
+    scripts/sim.py slow iphone|ipad     slow down the app in this worktree's
+                                        simulator until stopped
 
 Simulators are named meh-agent-<repo>-<worktree>-<platform>, where <repo>
 identifies this clone. Parallel worktrees never share one, leftovers can be
@@ -14,8 +16,11 @@ found later, and other clones' simulators are never touched.
 import argparse
 import hashlib
 import json
+import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -116,15 +121,68 @@ def list_devices():
         print(f"{d['name']}  {d['udid']}  {d['state']}{stale}")
 
 
+def slow(platform):
+    """Run every meh.md process in the simulator as a background task.
+
+    macOS then gives it little CPU time and slow disk access, much like the
+    CI runners when a test fails there but not locally. Each launch is a new
+    process, so this keeps watching until stopped with Ctrl-C or a kill,
+    then puts the apps still running back to normal.
+    """
+    name = f"{prefix()}{current_worktree()}-{platform}"
+    devices = [d for d in agent_devices(simctl_json()) if d["name"] == name]
+    if not devices:
+        sys.exit(f"No {platform} simulator for this worktree; run create first.")
+    # The app's own executable, as "meh.md iCloud Dev.app" and the like, not
+    # the test runner or a Mac process that only names a file in it.
+    pattern = re.compile(
+        rf"^/\S.*/Devices/{devices[0]['udid']}/.*/meh\.md(?: [^/]*)?\.app/"
+    )
+    # A reused PID shows up with a new command line.
+    slowed = set()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    print(f"Slowing meh.md in {name}; stop with Ctrl-C.", flush=True)
+    try:
+        while True:
+            for line in run("ps", "-axo", "pid=,command=").splitlines():
+                process = tuple(line.strip().split(" ", 1))
+                if len(process) < 2 or process in slowed:
+                    continue
+                if not pattern.match(process[1]):
+                    continue
+                if taskpolicy("-b", process[0]):
+                    slowed.add(process)
+                    print(f"slowed {process[0]}", flush=True)
+            time.sleep(0.2)
+    finally:
+        # Only processes that still run the slowed command, not ones that
+        # took over a PID after it ended.
+        running = {tuple(line.strip().split(" ", 1))
+                   for line in run("ps", "-axo", "pid=,command=").splitlines()}
+        for pid, _ in slowed & running:
+            taskpolicy("-B", pid)
+
+
+def taskpolicy(flag, pid):
+    result = subprocess.run(["taskpolicy", flag, "-p", pid], capture_output=True)
+    return result.returncode == 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("create").add_argument("platform", choices=PLATFORMS)
     sub.add_parser("cleanup")
     sub.add_parser("list")
+    sub.add_parser("slow").add_argument("platform", choices=PLATFORMS)
     args = parser.parse_args()
     if args.command == "create":
         create(args.platform)
+    elif args.command == "slow":
+        try:
+            slow(args.platform)
+        except KeyboardInterrupt:
+            pass
     elif args.command == "cleanup":
         cleanup()
     else:

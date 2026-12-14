@@ -27,6 +27,7 @@ final class RecentNotesUITests: XCTestCase {
         if recentToggle.value as? String == "Expanded" { activate(recentToggle) }
         XCTAssertEqual(tree.value as? String, "Collapsed")
         XCTAssertEqual(recentToggle.value as? String, "Collapsed")
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         let editor = app.textViews["markdown-editor"]
@@ -346,6 +347,7 @@ final class RecentNotesUITests: XCTestCase {
         XCTAssertFalse(editor.isHittable)
 
         // Closing the app backgrounds it first, which saves its window.
+        app.waitForNotebookIdle()
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
@@ -361,6 +363,7 @@ final class RecentNotesUITests: XCTestCase {
         recent.tap()
         XCTAssertTrue(waitUntilHittable(editor))
         XCTAssertEqual(editor.value as? String, "Fictional moon journal")
+        app.waitForNotebookIdle()
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
@@ -389,24 +392,32 @@ final class RecentNotesUITests: XCTestCase {
         editor.swipeDown()
         editor.swipeUp()
         // XCTest can finish a swipe while the native scroll view decelerates.
-        Thread.sleep(forTimeInterval: 1)
+        _ = try settledValue {
+            try readingLines(in: app.screenshot(), app: app, editor: editor).map(\.text)
+        }
         let beforeScreenshot = app.screenshot()
         capture(beforeScreenshot, name: "Reading viewport before background")
         // The navigation controls can cover the top lines after relaunch,
         // and the keyboard can still cover the bottom before backgrounding.
-        let anchorY = editor.frame.height / 3
+        let anchorY = app.frame.height / 3
         let before = try XCTUnwrap(
             readingLines(in: beforeScreenshot, app: app, editor: editor).min {
                 abs($0.y - anchorY) < abs($1.y - anchorY)
             },
             "Expected a visible Moon log entry before backgrounding"
         )
+        app.waitForNotebookIdle()
         XCUIDevice.shared.press(.home)
         app.terminate()
         app.launch()
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         XCTAssertEqual(editor.value as? String, source)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
+        // A busy device can show the note before it scrolls back.
+        _ = waitUntil(timeout: 10) {
+            (try? self.readingLines(in: app.screenshot(), app: app, editor: editor))?
+                .contains { $0.text == before.text && abs($0.y - before.y) <= 8 } == true
+        }
         let afterScreenshot = app.screenshot()
         capture(afterScreenshot, name: "Restored reading viewport after relaunch")
         let after = try XCTUnwrap(
@@ -426,7 +437,9 @@ final class RecentNotesUITests: XCTestCase {
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
         try VNImageRequestHandler(cgImage: image).perform([request])
-        let frame = editor.frame
+        // Compare places on screen. While a busy device relaunches, the
+        // editor's frame can change between the screenshot and this read.
+        let column = editor.frame
         let screen = app.frame
         return (request.results ?? []).compactMap { observation
             -> (text: String, y: CGFloat)? in
@@ -437,8 +450,8 @@ final class RecentNotesUITests: XCTestCase {
                 x: screen.minX + box.midX * screen.width,
                 y: screen.minY + (1 - box.midY) * screen.height
             )
-            guard frame.contains(center) else { return nil }
-            return (text, center.y - frame.minY)
+            guard center.x >= column.minX, center.x <= column.maxX else { return nil }
+            return (text, center.y)
         }
     }
     #endif

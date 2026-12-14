@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 
 /// Reads a value until it stays the same for a second, such as a position
 /// once scrolling or an animation has stopped. The timeout only bounds a
@@ -49,6 +52,42 @@ private func settledValue<T>(
     return still.value
 }
 
+#if os(iOS)
+extension XCUICoordinate {
+    /// Long-presses, then moves to `end` over about three seconds. On a
+    /// busy runner the item can lift partway through a quick move. Touches
+    /// during the lift are lost, and a touch that then rests never tells
+    /// the drop where it is, so the move has to go on after the lift. An
+    /// item with a context menu opens the menu instead, as a touch this
+    /// slow counts as resting.
+    func slowDrag(to end: XCUICoordinate, press: TimeInterval = 1, hold: TimeInterval = 0.8) {
+        let distance = hypot(end.screenPoint.x - screenPoint.x, end.screenPoint.y - screenPoint.y)
+        self.press(
+            forDuration: press, thenDragTo: end,
+            withVelocity: XCUIGestureVelocity(max(distance / 3, 10)),
+            thenHoldForDuration: hold)
+    }
+}
+#endif
+
+extension XCUIApplication {
+    /// Waits until the notebook has no write, load or sync running, as the
+    /// app reports in preview runs. A relaunch before that loses the write.
+    func waitForNotebookIdle(
+        timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(descendants(matching: .any)["notebook-test-idle"].waitForExistence(timeout: timeout),
+                      "The notebook stayed busy", file: file, line: line)
+    }
+}
+
+/// Whether `condition` holds within `timeout`, checked as XCTest polls.
+func waitUntil(timeout: TimeInterval = 5, _ condition: @escaping () -> Bool) -> Bool {
+    let met = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in condition() }, object: nil)
+    return XCTWaiter.wait(for: [met], timeout: timeout) == .completed
+}
+
 func assertKeyboardFocus(on element: XCUIElement) {
     let focused = XCTNSPredicateExpectation(
         predicate: NSPredicate(format: "hasKeyboardFocus == true"),
@@ -77,6 +116,27 @@ extension XCUIElement {
         label.isEmpty ? (value as? String ?? "") : label
     }
 }
+
+#if os(macOS)
+extension XCUIApplication {
+    /// Opens the window with this frame instead of the one macOS saved from
+    /// an earlier run, so a test sees the same layout locally as on the CI
+    /// runner, whose fresh account opens 900 × 450. `top` counts from the
+    /// top of the screen.
+    func openWindow(width: Int = 900, height: Int = 450, top: Int = 220) {
+        // The primary display, whose origin is 0, 0 in screen coordinates.
+        guard let screen = NSScreen.screens.first?.frame else { return }
+        // The saved frame counts from the bottom of the screen.
+        let bottom = Int(screen.height) - top - height
+        launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-NSWindow Frame notebook-AppWindow-1",
+            "62 \(bottom) \(width) \(height) 0 0 "
+                + "\(Int(screen.width)) \(Int(screen.height))",
+        ]
+    }
+}
+#endif
 
 extension XCUIApplication {
     /// The New Note button. On the Mac it is a pop-up button whose inner
@@ -161,13 +221,14 @@ extension XCUIApplication {
         guard let settings = notebookMenuAction(
             identifier: "notebook-settings", timeout: timeout
         ) else { return }
-        activate(settings)
 #if os(iOS)
+        withoutIdleWait { settings.tap() }
         XCTAssertTrue(
             navigationBars["Settings"].waitForExistence(timeout: timeout),
             "Expected notebook Settings to open"
         )
 #else
+        settings.click()
         let tab = toolbars.buttons[macTab]
         XCTAssertTrue(
             tab.waitForExistence(timeout: timeout),
@@ -520,7 +581,8 @@ extension XCUIApplication {
             XCTFail("Expected a hittable notebook app menu")
             return nil
         }
-        menu.tap()
+        // XCUITest can miss the menu's animations, so wait for the action.
+        withoutIdleWait { menu.tap() }
         guard waitUntilHittable(action) else {
             XCTFail("Expected a hittable \(identifier) in the notebook app menu")
             return nil
