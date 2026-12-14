@@ -1264,7 +1264,7 @@ struct NotebookFileRow: View {
 
     private var disclosureSpacing: CGFloat {
         #if os(macOS)
-        0
+        4
         #else
         6
         #endif
