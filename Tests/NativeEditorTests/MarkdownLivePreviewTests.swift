@@ -228,6 +228,84 @@ final class MarkdownLivePreviewTests: XCTestCase {
         )
     }
 
+    func testEmptyLinesEndingAQuoteCollapseUntilTheCaretIsOnThem() {
+        let source = "Before\n> Bla\n>\n> \nAfter"
+        let selection = (source as NSString).range(of: "After")
+
+        XCTAssertEqual(
+            collapsedLines(in: source, selection: selection),
+            [">\n", "> \n"]
+        )
+        XCTAssertEqual(
+            collapsedLines(in: source, selection: NSRange(location: 15, length: 0)),
+            [">\n"]
+        )
+        XCTAssertEqual(
+            collapsedLines(in: source, selection: selection, mode: .source),
+            []
+        )
+    }
+
+    func testOnlyTheEmptyLinesAtAQuoteEndCollapse() {
+        let source = """
+        > first
+        >
+        > second
+        >
+        After
+
+        >
+        >
+
+        > Bla
+        > Lazy
+        >
+        """
+        let selection = (source as NSString).range(of: "After")
+
+        // A blank line between quote paragraphs stays, and so does a quote
+        // that holds nothing but empty lines.
+        XCTAssertEqual(
+            collapsedLines(in: source, selection: selection),
+            [">\n", ">"]
+        )
+    }
+
+    func testQuoteEndsFollowListItemsDepthAndNativeParagraphs() {
+        func lines(_ source: String) -> [String] {
+            collapsedLines(in: source, selection: NSRange(location: (source as NSString).length, length: 0))
+        }
+        // The next item's quote is a quote of its own.
+        XCTAssertEqual(lines("- > First\n  >\n- > Second\n\nEnd"), ["  >\n"])
+        // A deeper empty line opens an empty quote, which stays visible.
+        XCTAssertEqual(lines("> Bla\n> >\nAfter"), [])
+        XCTAssertEqual(lines("> > Bla\n>\nAfter"), [">\n"])
+        // A lazy line is quote text too.
+        XCTAssertEqual(lines("> Bla\nlazy\n>\nAfter"), [">\n"])
+        XCTAssertEqual(lines("> Bla\r\n>\r\nAfter"), [">\r\n"])
+        // A lone CR splits the line into two native paragraphs.
+        XCTAssertEqual(lines("> Bla\n>\r>\nAfter"), [])
+    }
+
+    func testDeletingNextToAHiddenQuoteLineMovesOntoItFirst() {
+        let text = "> Bla\n>\r\nAfter" as NSString
+        let line = [NSRange(location: 6, length: 3)]
+        func caret(_ backward: Bool, at location: Int) -> Int? {
+            MarkdownLivePreview.caretRevealingCollapsedLine(
+                deletingBackward: backward, selection: NSRange(location: location, length: 0),
+                in: text, collapsedLines: line
+            )
+        }
+        XCTAssertEqual(caret(true, at: 9), 7)
+        XCTAssertEqual(caret(false, at: 5), 6)
+        XCTAssertNil(caret(true, at: 10))
+        XCTAssertNil(caret(false, at: 4))
+        XCTAssertNil(MarkdownLivePreview.caretRevealingCollapsedLine(
+            deletingBackward: true, selection: NSRange(location: 8, length: 1),
+            in: text, collapsedLines: line
+        ))
+    }
+
 #if os(macOS)
     func testInactiveEmptyHeadingRetainsVisibleTextAttributes() throws {
         let source = "##\nActive"
@@ -747,6 +825,18 @@ final class MarkdownLivePreviewTests: XCTestCase {
             result: result,
             snapshot: snapshot
         ).map { (source as NSString).substring(with: $0) }
+    }
+
+    private func collapsedLines(
+        in source: String,
+        selection: NSRange,
+        mode: MarkdownEditorMode = .livePreview
+    ) -> [String] {
+        MarkdownLivePreview.ranges(
+            in: source,
+            result: MarkdownSyntax.parse(source),
+            snapshot: MarkdownLivePreviewSnapshot(mode: mode, selection: selection)
+        ).collapsedLines.map { (source as NSString).substring(with: $0) }
     }
 
     private func transparentSubstrings(
