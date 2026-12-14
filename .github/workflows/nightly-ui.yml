@@ -4,7 +4,7 @@ name: Nightly UI tests
 # on main once a night, so features without a PR goal still get checked.
 on:
   schedule:
-    - cron: "23 2 * * *"
+    - cron: "23 20 * * *"
   workflow_dispatch:
 
 permissions:

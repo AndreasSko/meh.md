@@ -5,7 +5,7 @@ on:
   # A full timed run of every step on main, in case a PR skipped one it
   # should not have.
   schedule:
-    - cron: "17 5 * * *"
+    - cron: "17 23 * * *"
   workflow_dispatch:
     inputs:
       diagnostic_only:
