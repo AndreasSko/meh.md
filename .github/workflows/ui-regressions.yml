@@ -59,7 +59,7 @@ jobs:
     if: needs.select.outputs.matrix != '[]' && (github.event.pull_request.stack == null || github.event.pull_request.stack.position == github.event.pull_request.stack.size)
     runs-on: xcode-27
     # Harness watchdog with export/cleanup headroom, not an app speed budget.
-    timeout-minutes: 195
+    timeout-minutes: 215
     strategy:
       fail-fast: false
       matrix:

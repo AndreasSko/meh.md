@@ -82,7 +82,7 @@ WATCHDOG_SECONDS = {
     "startup": 600,
     "build": 2700,
     "discovery": 300,
-    "test": 4200,
+    "test": 5400,
     "nightly_test": 13200,
     "coverage_test": 13200,
     "retry": 1800,
