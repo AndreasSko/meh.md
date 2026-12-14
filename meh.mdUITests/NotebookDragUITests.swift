@@ -325,7 +325,15 @@ final class NotebookDragUITests: XCTestCase {
         #endif
         assertSelection([first, second], in: app)
         capture(app, "Two fictional notes selected before batch drag")
-        drag(first, to: folder, hold: 1.5, preservingSelection: true)
+        // A drop into the folder opens it. A drag whose notes lift late on
+        // a busy runner moves nothing and leaves it closed; drag again, but
+        // only while the rows still stand as before.
+        let folderDisclosure = disclosure(for: folder, in: app)
+        for _ in 0..<3 {
+            drag(first, to: folder, hold: 1.5, preservingSelection: true)
+            if waitUntil(timeout: 10, { folderDisclosure.value as? String == "Expanded" })
+                || !waitForOrder([folder, first, second, third], in: app, timeout: 2).0 { break }
+        }
         expand(folder, in: app)
         #if os(macOS)
         assertSelection([first, second], in: app)
@@ -660,41 +668,26 @@ final class NotebookDragUITests: XCTestCase {
     }
 
     private func expand(_ row: XCUIElement, in app: XCUIApplication) {
-        let button = disclosure(for: row, in: app)
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
-        if button.value as? String == "Collapsed" {
-            #if os(macOS)
-            toggleDisclosure(of: row, to: "Expanded", in: app)
-            #else
-            activate(button)
-            #endif
-        }
+        setDisclosure(of: row, to: "Expanded", in: app)
     }
 
     private func collapse(_ row: XCUIElement, in app: XCUIApplication) {
-        let button = disclosure(for: row, in: app)
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
-        if button.value as? String == "Expanded" {
-            #if os(macOS)
-            toggleDisclosure(of: row, to: "Collapsed", in: app)
-            #else
-            activate(button)
-            #endif
-        }
+        setDisclosure(of: row, to: "Collapsed", in: app)
     }
 
-    #if os(macOS)
-    private func toggleDisclosure(
-        of row: XCUIElement, to value: String, in app: XCUIApplication
-    ) {
-        activate(disclosure(for: row, in: app))
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            self.disclosure(for: row, in: app).value as? String == value
-        }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed,
-                       "One native disclosure click must toggle the folder")
+    /// While dropped rows land, the disclosure can briefly be missing or
+    /// show no state, so read it only once it shows one, and wait for the
+    /// toggle to show.
+    private func setDisclosure(of row: XCUIElement, to value: String, in app: XCUIApplication) {
+        let button = disclosure(for: row, in: app)
+        let state = { button.value as? String }
+        XCTAssertTrue(waitUntil(timeout: 10) { ["Expanded", "Collapsed"].contains(state()) },
+                      "The disclosure shows no state")
+        guard state() != value else { return }
+        activate(button)
+        XCTAssertTrue(waitUntil(timeout: 10) { state() == value },
+                      "One disclosure tap must toggle the folder")
     }
-    #endif
 
     /// On a busy runner the row can lift only after the pointer moved on,
     /// and the drag then moves nothing. Dragging again is safe in that case.

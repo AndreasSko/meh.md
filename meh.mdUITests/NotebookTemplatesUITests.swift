@@ -142,6 +142,7 @@ final class NotebookTemplatesUITests: XCTestCase {
         closeTemplatesSettings(app)
 
         // A second launch verifies these are saved notebook settings.
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         XCTAssertTrue(fileTitle("Meeting", in: app).waitForExistence(timeout: 15))
@@ -453,8 +454,11 @@ final class NotebookTemplatesUITests: XCTestCase {
     private func enableCustomFilename(_ app: XCUIApplication) {
         let toggle = app.switches["notebook-template-custom-filename"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        XCTAssertEqual(toggle.value as? String, "1")
+        // A tap while the screen still moves only stops it, and a busy
+        // device can lose a quick tap on a switch.
+        _ = settledFrame { toggle.frame }
+        toggle.switches.firstMatch.press(forDuration: 0.3)
+        XCTAssertTrue(waitUntil(timeout: 10) { toggle.value as? String == "1" })
     }
 }
 #endif

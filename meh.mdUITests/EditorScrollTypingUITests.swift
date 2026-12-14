@@ -98,11 +98,14 @@ final class EditorScrollTypingUITests: XCTestCase {
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             // The keyboard slides back in; measure once the note stops moving.
-            let after = try settledFrame {
-                try requireText("TARGET", in: app, editor: editor, last: true)
-            }
+            // Only the height counts: text recognition can start the line
+            // at its "-" or after it, and a busy runner reads only a few
+            // screenshots before the timeout.
+            let after = try settledValue({
+                try requireText("TARGET", in: app, editor: editor, last: true).midY
+            }, same: { abs($0 - $1) <= 1 })
             capture(app, name: "After switching apps \(round)")
-            XCTAssertEqual(after.midY, before.midY, accuracy: 4,
+            XCTAssertEqual(after, before.midY, accuracy: 4,
                            "Switching apps must not move the note (round \(round))")
         }
 

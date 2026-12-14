@@ -260,15 +260,8 @@ final class FolderPagesUITests: XCTestCase {
         app.launch()
         app.revealNotebookSidebar(timeout: 30)
         try XCTSkipIf(isCompact(app), "Beside Files only")
-        #if os(macOS)
-        // On the Mac the empty space is a row under the footer. In a short
-        // window Recents pushes it below the visible part of Files, and
-        // XCUITest's scrolling doesn't reach the list, so make room.
-        let recents = app.buttons["notebook-recents-toggle"]
-        XCTAssertTrue(recents.waitForExistence(timeout: 10))
-        if recents.value as? String != "Collapsed" { recents.click() }
-        #endif
-
+        // On the Mac the empty space is a row under the footer, which
+        // itemID() makes room for.
         let review = itemID(named: "Weekly review 2026-10-24", in: app, expanding: "Areas")
         activate(app.staticTexts["notebook-sidebar-title-" + review])
         XCTAssertTrue(app.textViews["markdown-editor"].waitForExistence(timeout: 10))
@@ -387,9 +380,15 @@ final class FolderPagesUITests: XCTestCase {
 
         let folder = app.descendants(matching: .any)["notebook-folder-page-folder-" + templates]
         XCTAssertTrue(folder.waitForExistence(timeout: 5))
-        book.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .slowDrag(to: folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-        XCTAssertTrue(book.waitForNonExistence(timeout: 10), "Book notes stayed on the page")
+        // A drag whose notes lift late on a busy runner moves nothing; drag
+        // again, but only then. A drop that moved one note drops it from the
+        // selection, and a second drag would move the other alone.
+        for _ in 0..<3 where book.exists && packing.exists {
+            book.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .slowDrag(to: folder.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            _ = book.waitForNonExistence(timeout: 10)
+        }
+        XCTAssertFalse(book.exists, "Book notes stayed on the page")
         XCTAssertFalse(packing.exists, "The other selected note stayed")
 
         app.buttons["notebook-folder-page-done"].tap()
@@ -830,6 +829,13 @@ final class FolderPagesUITests: XCTestCase {
     private func itemID(
         named name: String, in app: XCUIApplication, expanding folder: String? = nil
     ) -> String {
+        #if os(macOS)
+        // In the CI runner's 900 × 450 window Recents pushes most of Files
+        // out of view, and XCUITest's scrolling doesn't reach the list.
+        let recents = app.buttons["notebook-recents-toggle"]
+        XCTAssertTrue(recents.waitForExistence(timeout: 10))
+        if recents.value as? String != "Collapsed" { recents.click() }
+        #endif
         if let folder {
             let control = app.descendants(matching: .any)[
                 "notebook-disclosure-" + itemID(named: folder, in: app)]

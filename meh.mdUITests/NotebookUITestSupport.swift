@@ -30,10 +30,10 @@ func settledFrame(
 
 /// Compares each read with the first of the still run, so a slow drift
 /// never counts as still.
-private func settledValue<T>(
-    timeout: TimeInterval,
-    file: StaticString,
-    line: UInt,
+func settledValue<T>(
+    timeout: TimeInterval = 10,
+    file: StaticString = #filePath,
+    line: UInt = #line,
     _ read: () throws -> T,
     same: (T, T) -> Bool
 ) rethrows -> T {
@@ -93,7 +93,7 @@ func assertKeyboardFocus(on element: XCUIElement) {
         predicate: NSPredicate(format: "hasKeyboardFocus == true"),
         object: element
     )
-    XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed)
+    XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 10), .completed)
 }
 
 func nameNewNote(_ title: String, in app: XCUIApplication) {
@@ -111,6 +111,23 @@ func nameNewNote(_ title: String, in app: XCUIApplication) {
 }
 
 extension XCUIElement {
+    /// Types a shortcut into this text view until it shows `expected`. A
+    /// busy iPad simulator sometimes drops a whole key chord before it
+    /// reaches the app, so a chord that left the text unchanged is sent
+    /// again. Any other change is left for the caller's check. Undo is
+    /// never resent: a late first ⌘Z would then undo one step too many.
+    func typeShortcut(
+        _ key: String, modifierFlags: XCUIElement.KeyModifierFlags, until expected: String
+    ) {
+        let before = value as? String
+        for _ in 0..<3 {
+            typeKey(key, modifierFlags: modifierFlags)
+            if waitUntil(timeout: 10, {
+                (self.value as? String)?.utf8.elementsEqual(expected.utf8) == true
+            }) || value as? String != before { return }
+        }
+    }
+
     /// The text a static text shows: its label on iOS, its value on the Mac.
     var text: String {
         label.isEmpty ? (value as? String ?? "") : label
@@ -563,7 +580,8 @@ extension XCUIApplication {
 #endif
     }
 
-    private func notebookMenuAction(
+    /// Opens the notebook's ⋯ menu on iOS and returns one of its actions.
+    func notebookMenuAction(
         identifier: String, timeout: TimeInterval
     ) -> XCUIElement? {
         func waitUntilHittable(_ element: XCUIElement) -> Bool {

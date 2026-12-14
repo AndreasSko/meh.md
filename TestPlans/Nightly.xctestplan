@@ -73,7 +73,7 @@
         "NotebookSyncStatusUITests/testToolbarOpensStatusAndShowsActiveFilesDuringSync",
         "RecentNotesUITests/testIPadDroppingRecentOnTheOpenNotePastesNothing",
         "ReadmeScreenshotUITests",
-        "UIReleasePolishUITests/testBrowserActionsExposeSettingsImportAndCreateAnotherNote",
+        "UIReleasePolishUITests/testBrowserActionsOfferImport",
         "UIReleasePolishUITests/testEmptyLibraryCanCreateAndEditItsFirstNote",
         "UIReleasePolishUITests/testEmptyLibraryImportOpensPickerAndCanCancel",
         "UIReleasePolishUITests/testFormattingCommandChangesTheNoteSource",

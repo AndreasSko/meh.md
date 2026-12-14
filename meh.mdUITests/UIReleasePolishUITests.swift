@@ -23,48 +23,23 @@ final class UIReleasePolishUITests: XCTestCase {
     func testEmptyLibraryCanCreateAndEditItsFirstNote() throws {
         app.launch()
         let startWriting = app.buttons["notebook-start-writing"]
-        let plus = app.buttons["notebook-new-item"].firstMatch
-        let hasStartWriting = isBeforeCapture
-            ? false
-            : startWriting.waitForExistence(timeout: 20)
-        if isBeforeCapture {
-            XCTAssertTrue(plus.waitForExistence(timeout: 20))
-        } else {
-            XCTAssertTrue(hasStartWriting,
-                          "The empty library should lead with Start Writing")
-            XCTAssertFalse(app.textFields["title-field"].exists,
-                           "Start Writing should skip the title prompt")
-        }
-        let importButton = app.buttons["notebook-empty-import"]
-        let importFallback = app.buttons["Import"]
-        if hasStartWriting {
-            let emptyImport = importButton.exists ? importButton : importFallback
-            XCTAssertTrue(emptyImport.waitForExistence(timeout: 5))
-            XCTAssertTrue(emptyImport.isHittable)
-        }
-        capture("Before - empty library")
+        XCTAssertTrue(startWriting.waitForExistence(timeout: 20),
+                      "The empty library should lead with Start Writing")
+        XCTAssertTrue(app.buttons["notebook-empty-import"].isHittable)
+        capture("Empty library")
 
-        if hasStartWriting { startWriting.tap() }
-        else { plus.tap() }
-        let title = app.textFields["title-field"]
-        if isBeforeCapture && title.waitForExistence(timeout: 3) {
-            title.typeText("Fictional release note\n")
-        }
+        startWriting.tap()
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        if hasStartWriting {
-            XCTAssertFalse(title.exists,
-                           "Start Writing should open the body without a title prompt")
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
-                          "Start Writing should focus the new note for immediate typing")
-        } else {
-            editor.tap()
-        }
+        XCTAssertFalse(app.textFields["title-field"].exists,
+                       "Start Writing should open the body without a title prompt")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
+                      "Start Writing should focus the new note for immediate typing")
         editor.typeText("A first note written in an isolated preview.")
 
         XCTAssertTrue(app.buttons["note-title"].waitForExistence(timeout: 5))
         XCTAssertTrue((editor.value as? String)?.contains("isolated preview") == true)
-        capture("After - first note is created and edited")
+        capture("First note is created and edited")
     }
 
     func testReturnFromTitleContinuesAtStartOfBody() throws {
@@ -95,85 +70,33 @@ final class UIReleasePolishUITests: XCTestCase {
         app.launch()
         let importButton = app.buttons["notebook-empty-import"]
         XCTAssertTrue(importButton.waitForExistence(timeout: 20))
-        capture("After - empty library import entry point")
         importButton.tap()
 
         let files = app.buttons["notebook-import-files"].firstMatch
         XCTAssertTrue(files.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["notebook-import-folder"].firstMatch.exists)
-        capture("After - empty library import choices")
+        capture("Empty library import choices")
         files.tap()
 
-        let cancelPicker = app.buttons.matching(NSPredicate(
-            format: "label IN %@", ["Cancel", "Abbrechen"]
-        )).firstMatch
-        XCTAssertTrue(cancelPicker.waitForExistence(timeout: 15),
-                      "The native Files picker should expose Cancel")
-        cancelPicker.tap()
+        filesPickerCancel().tap()
         XCTAssertTrue(importButton.waitForExistence(timeout: 10),
                       "Cancel should return to the empty library")
     }
 
-    func testBrowserActionsExposeSettingsImportAndCreateAnotherNote() throws {
+    func testBrowserActionsOfferImport() throws {
         app.launchEnvironment["MEH_NOTEBOOK_TEST_FIXTURE"] = "writing"
         app.launch()
-        let browserMenu = app.buttons["notebook-application-actions"]
-        let oldBrowserMenu = app.buttons["notebook-app-menu"]
-        let menu = browserMenu.exists ? browserMenu : oldBrowserMenu
-        if !menu.exists {
-            let back = app.navigationBars.buttons.firstMatch
-            XCTAssertTrue(back.waitForExistence(timeout: 10))
-            back.tap()
-        }
-        let visibleMenu = app.buttons["notebook-application-actions"].exists
-            ? app.buttons["notebook-application-actions"]
-            : app.buttons["notebook-app-menu"]
-        XCTAssertTrue(visibleMenu.waitForExistence(timeout: 10))
-        visibleMenu.tap()
-        let importBrowser = app.buttons["notebook-import-browser"]
-        let settings = app.buttons["notebook-settings"]
-        if importBrowser.exists {
-            XCTAssertTrue(importBrowser.isHittable)
-            capture("After - import is reachable from notebook actions")
-            importBrowser.tap()
-            for action in ["Import Files…", "Import Folder…"] {
-                XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 5))
-            }
-            capture("After - import file and folder actions")
-            app.buttons["Import Files…"].firstMatch.tap()
-            let cancel = app.buttons.matching(NSPredicate(
-                format: "label IN %@", ["Cancel", "Abbrechen"]
-            )).firstMatch
-            XCTAssertTrue(cancel.waitForExistence(timeout: 15))
-            cancel.tap()
-            XCTAssertTrue(app.buttons["notebook-app-menu"].waitForExistence(timeout: 10))
-            return
-        }
-
-        if !isBeforeCapture {
-            XCTFail("The browser actions should expose Import")
-            return
-        }
-
-        if !app.buttons["notebook-import"].exists {
-            XCTAssertTrue(settings.waitForExistence(timeout: 5))
-            settings.tap()
-        }
-        let importAction = app.buttons["notebook-import"]
-        XCTAssertTrue(importAction.waitForExistence(timeout: 10))
-        XCTAssertTrue(importAction.isHittable)
-        capture("After - import is reachable from notebook actions")
-        importAction.tap()
+        app.revealNotebookSidebar(timeout: 30)
+        let importMenu = try XCTUnwrap(
+            app.notebookMenuAction(identifier: "notebook-import-browser", timeout: 15))
+        importMenu.tap()
         XCTAssertTrue(app.buttons["Import Files…"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Import Folder…"].exists)
-        capture("After - import file and folder actions")
+        capture("Import file and folder actions")
         app.buttons["Import Files…"].tap()
-        let cancel = app.buttons.matching(NSPredicate(
-            format: "label IN %@", ["Cancel", "Abbrechen"]
-        )).firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 15))
+        let cancel = filesPickerCancel()
         cancel.tap()
-        XCTAssertTrue(app.buttons["notebook-import"].waitForExistence(timeout: 10))
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 10))
     }
 
     func testFormattingCommandChangesTheNoteSource() throws {
@@ -195,7 +118,7 @@ final class UIReleasePolishUITests: XCTestCase {
 
         XCTAssertTrue((editor.value as? String)?.contains("**") == true,
                       "Bold should be written as literal Markdown in the note")
-        capture("After - formatting command updates literal Markdown")
+        capture("Formatting command updates literal Markdown")
     }
 
     func testLongNoteTitleRemainsAccessibleInTheToolbar() throws {
@@ -215,7 +138,7 @@ final class UIReleasePolishUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.label, longTitle)
         XCTAssertTrue(title.isHittable)
-        capture("After - iPad note title in the editor toolbar")
+        capture("IPad note title in the editor toolbar")
     }
 
     func testNoteContextActionCreatesFolderBesideTheNote() throws {
@@ -232,7 +155,6 @@ final class UIReleasePolishUITests: XCTestCase {
             "notebook-sidebar-title-", "Fictional field notes"
         )).firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 10))
-        var opened = false
         app.withoutIdleWait {
             note.press(forDuration: 1)
             // Creating beside a note lives in its New submenu.
@@ -241,20 +163,16 @@ final class UIReleasePolishUITests: XCTestCase {
             let newMenu = app.buttons.matching(NSPredicate(
                 format: "identifier == %@ OR label == %@", "notebook-menu-new", "New"
             )).firstMatch
-            if newMenu.waitForExistence(timeout: 2) { newMenu.tap() }
-            let newFolderID = app.buttons["notebook-menu-new-folder"]
-            let newFolderFallback = app.buttons["New Folder"]
-            let newFolder = newFolderID.exists ? newFolderID : newFolderFallback
-            if isBeforeCapture && !newFolder.waitForExistence(timeout: 2) {
-                capture("Before - note context actions")
-                return
-            }
+            XCTAssertTrue(newMenu.waitForExistence(timeout: 5))
+            newMenu.tap()
+            let newFolder = app.buttons.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@",
+                "notebook-menu-new-folder", "New Folder"
+            )).firstMatch
             XCTAssertTrue(newFolder.waitForExistence(timeout: 5))
-            capture("Before - note context actions")
+            capture("Note context actions")
             newFolder.tap()
-            opened = true
         }
-        guard opened else { return }
 
         let folderName = app.textFields["Name"]
         XCTAssertTrue(folderName.waitForExistence(timeout: 5))
@@ -264,7 +182,7 @@ final class UIReleasePolishUITests: XCTestCase {
             "notebook-sidebar-title-", "Fictional folder"
         )).firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 10))
-        capture("After - folder created beside the selected note")
+        capture("Folder created beside the selected note")
     }
 
     func testNoteMenusExposeTemplatesAndEditorDisplay() throws {
@@ -288,7 +206,7 @@ final class UIReleasePolishUITests: XCTestCase {
             note.press(forDuration: 1)
             let templates = app.buttons["Templates & Snippets"]
             XCTAssertTrue(templates.waitForExistence(timeout: 10))
-            capture("After - Templates and Snippets submenu is reachable")
+            capture("Templates and Snippets submenu is reachable")
             templates.tap()
             let useAsTemplate = app.buttons["Use as Template"]
             XCTAssertTrue(useAsTemplate.waitForExistence(timeout: 5))
@@ -308,17 +226,17 @@ final class UIReleasePolishUITests: XCTestCase {
         noteActions.tap()
         editorDisplay.tap()
         XCTAssertTrue(livePreview.waitForExistence(timeout: 5))
-        capture("After - Editor Display choices are reachable")
+        capture("Editor Display choices are reachable")
         livePreview.tap()
         let editor = app.textViews["markdown-editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertTrue((editor.value as? String)?.contains("Fictional") == true)
-        capture("After - live preview keeps the note source available")
+        capture("Live preview keeps the note source available")
         noteActions.tap()
         editorDisplay.tap()
         XCTAssertTrue(livePreview.waitForExistence(timeout: 5))
         let modeValue = livePreview.value
-        capture("After - Live Preview remains checked when reopened")
+        capture("Live Preview remains checked when reopened")
         XCTAssertTrue(livePreview.isSelected
                       || (modeValue as? NSNumber)?.boolValue == true
                       || modeValue as? String == "1",
@@ -326,7 +244,7 @@ final class UIReleasePolishUITests: XCTestCase {
                       + "value: \(String(describing: modeValue))")
         livePreview.tap()
         editor.tap()
-        capture("After - Live Preview renders outside the active paragraph")
+        capture("Live Preview renders outside the active paragraph")
     }
 
     func testPlusContextActionOffersImport() throws {
@@ -339,7 +257,7 @@ final class UIReleasePolishUITests: XCTestCase {
             format: "identifier == %@ OR label == %@", "notebook-menu-import", "Import"
         )).firstMatch
         XCTAssertTrue(importMenu.waitForExistence(timeout: 5))
-        capture("After - plus context actions with Import")
+        capture("Plus context actions with Import")
         importMenu.tap()
         let files = app.buttons.matching(NSPredicate(
             format: "identifier == %@ OR label == %@",
@@ -350,12 +268,10 @@ final class UIReleasePolishUITests: XCTestCase {
             format: "identifier == %@ OR label == %@",
             "notebook-menu-import-folder", "Import Folder…"
         )).firstMatch.exists)
-        capture("After - plus Import submenu")
+        capture("Plus Import submenu")
         // No Files-or-Folder dialog in between: the picker opens directly.
         files.tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(
-            format: "label IN %@", ["Cancel", "Abbrechen"]
-        )).firstMatch.waitForExistence(timeout: 10))
+        _ = filesPickerCancel()
         XCTAssertFalse(app.buttons["notebook-import-files"].exists)
     }
 
@@ -364,11 +280,10 @@ final class UIReleasePolishUITests: XCTestCase {
         let plus = app.buttons["notebook-new-item"].firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 20))
         plus.press(forDuration: 1)
-        capture("Before - plus context actions")
-        let folderID = app.buttons["notebook-menu-new-folder"]
-        let folderLabel = app.buttons["New Folder"]
-        let newFolder = folderID.exists ? folderID : folderLabel
-        if isBeforeCapture && !newFolder.waitForExistence(timeout: 2) { return }
+        let newFolder = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@",
+            "notebook-menu-new-folder", "New Folder"
+        )).firstMatch
         XCTAssertTrue(newFolder.waitForExistence(timeout: 5))
         newFolder.tap()
         let name = app.textFields["Name"]
@@ -379,7 +294,7 @@ final class UIReleasePolishUITests: XCTestCase {
             "notebook-sidebar-title-", "Fictional quick folder"
         )).firstMatch
         XCTAssertTrue(folder.waitForExistence(timeout: 10))
-        capture("After - plus context action creates a folder")
+        capture("Plus context action creates a folder")
     }
 
     func testRetryCountdownMatchesTheDisabledRetryWindow() throws {
@@ -393,11 +308,6 @@ final class UIReleasePolishUITests: XCTestCase {
         details.tap()
         let statusTitle = app.staticTexts["note-sync-status"]
         XCTAssertTrue(statusTitle.waitForExistence(timeout: 15))
-        if isBeforeCapture {
-            XCTAssertTrue(app.staticTexts["sync-failure-explanation"].exists)
-            capture("Before - retry status while cooldown is active")
-            return
-        }
 
         let failureTitle = statusTitle.label
         XCTAssertEqual(failureTitle, "Can't reach iCloud")
@@ -407,7 +317,7 @@ final class UIReleasePolishUITests: XCTestCase {
         let retry = app.buttons["sync-now"]
         XCTAssertFalse(retry.exists,
                        "The countdown replaces Try Again until retry is allowed")
-        capture("After - retry countdown")
+        capture("Retry countdown")
 
         XCTAssertTrue(retry.waitForExistence(timeout: 20))
         XCTAssertTrue(retry.isEnabled)
@@ -415,7 +325,7 @@ final class UIReleasePolishUITests: XCTestCase {
                        "The countdown should disappear as retry becomes available")
         XCTAssertEqual(statusTitle.label, failureTitle,
                        "The sync headline should remain stable after the cooldown")
-        capture("After - retry becomes available when countdown ends")
+        capture("Retry becomes available when countdown ends")
     }
 
     func testOfflineSyncStatusIsShortAndRetriesAutomatically() throws {
@@ -436,7 +346,7 @@ final class UIReleasePolishUITests: XCTestCase {
         XCTAssertTrue(countdown.waitForExistence(timeout: 10))
         XCTAssertTrue(countdown.label.contains("Trying again in"))
         XCTAssertFalse(app.buttons["sync-now"].exists)
-        capture("After - offline sync status")
+        capture("Offline sync status")
     }
 
     private func capture(_ name: String) {
@@ -446,8 +356,15 @@ final class UIReleasePolishUITests: XCTestCase {
         add(attachment)
     }
 
-    private var isBeforeCapture: Bool {
-        ProcessInfo.processInfo.environment["MEH_UI_POLISH_BASELINE"] == "1"
+    /// The system's Files picker runs in a process of its own, which a busy
+    /// runner can take half a minute to start.
+    private func filesPickerCancel() -> XCUIElement {
+        let cancel = app.buttons.matching(NSPredicate(
+            format: "label IN %@", ["Cancel", "Abbrechen"]
+        )).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 60),
+                      "The native Files picker should expose Cancel")
+        return cancel
     }
 }
 #endif

@@ -327,6 +327,7 @@ final class EditorKeyboardUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         capture(app, name: "Reordered formatting bar")
 
+        app.waitForNotebookIdle()
         app.terminate()
         app.launch()
         let reopenedEditor = try XCTUnwrap(app.openNotebookNote(withText: source))
