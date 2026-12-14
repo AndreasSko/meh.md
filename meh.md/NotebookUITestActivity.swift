@@ -16,15 +16,22 @@ struct NotebookUITestActivity: ViewModifier {
                     .accessibilityElement()
                     // The Mac reports no value for this element, so the
                     // state goes in the identifier.
-                    .accessibilityIdentifier(isBusy ? "notebook-test-busy" : "notebook-test-idle")
+                    .accessibilityIdentifier(busyReasons.isEmpty ? "notebook-test-idle" : "notebook-test-busy")
+                    // Names what keeps it busy, for a test that times out.
+                    .accessibilityLabel(busyReasons.joined(separator: ", "))
                     .allowsHitTesting(false)
             }
         }
     }
 
-    private var isBusy: Bool {
-        scene.busy || scene.recentActivityWrites > 0 || scene.session?.status == .saving
-            || scene.workspace?.isLoading == true || scene.workspace?.isSyncing == true
+    private var busyReasons: [String] {
+        [
+            scene.busy ? "scene" : nil,
+            scene.recentActivityWrites > 0 ? "recents" : nil,
+            scene.session?.status == .saving ? "saving" : nil,
+            scene.workspace?.isLoading == true ? "loading" : nil,
+            scene.workspace?.isSyncing == true ? "syncing" : nil,
+        ].compactMap { $0 }
     }
 }
 #endif
