@@ -501,6 +501,8 @@ final class MarkdownTextView: NSTextView {
     }
     private var managesHorizontalInset = false
     private var isApplyingHorizontalInset = false
+    private var isDragSelecting = false
+    private var heldWheels: [NSEvent] = []
 
     private var markdownTitleExtent: CGFloat {
         markdownTitleHost == nil ? 0 : markdownTitleHeight + 12
@@ -1024,7 +1026,88 @@ final class MarkdownTextView: NSTextView {
             open(url)
             return
         }
-        super.mouseDown(with: event)
+        scrollingSelectionWithWheel(clickCount: event.clickCount) {
+            super.mouseDown(with: event)
+        }
+    }
+
+    override func setSelectedRanges(
+        _ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool
+    ) {
+        if stillSelecting { isDragSelecting = true }
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+    }
+
+    // AppKit's selection drag reads only mouse events, so wheel input waits
+    // until the button is released. Each time that loop goes idle, scroll
+    // for the waiting wheel events and send a drag at the pointer, so the
+    // selection reaches the text that scrolled under it.
+    private func scrollingSelectionWithWheel(clickCount: Int, _ track: () -> Void) {
+        let observer = CFRunLoopObserverCreateWithHandler(
+            nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.scrollSelectionForWheel() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetCurrent(), observer, .commonModes)
+        // A single click reports its selection right away, but a held
+        // double or triple click waits for the pointer to move.
+        isDragSelecting = clickCount > 1
+        defer {
+            CFRunLoopObserverInvalidate(observer)
+            isDragSelecting = false
+            // Hand back the input this drag didn't use, in its order and
+            // ahead of anything newer.
+            for wheel in heldWheels.reversed() {
+                NSApp.postEvent(wheel, atStart: true)
+            }
+            heldWheels = []
+        }
+        track()
+    }
+
+    private func scrollSelectionForWheel() {
+        // A drag of already selected text starts a drag session instead.
+        guard isDragSelecting, let window,
+              let scrollView = enclosingScrollView else { return }
+        let clipView = scrollView.contentView
+        var pointer: NSPoint?
+        // Take only vertical input over this editor. Sideways or Shift
+        // input, which scrolls wide tables, and input over other views wait
+        // for the button's release.
+        while let wheel = NSApp.nextEvent(
+            matching: .scrollWheel, until: .distantPast,
+            inMode: .eventTracking, dequeue: true
+        ) {
+            let location = wheel.window === window ? wheel.locationInWindow
+                : wheel.window == nil
+                ? window.convertPoint(fromScreen: wheel.locationInWindow) : nil
+            guard let location,
+                  scrollView.bounds.contains(scrollView.convert(location, from: nil)),
+                  !wheel.modifierFlags.contains(.shift),
+                  wheel.scrollingDeltaY != 0
+                      ? abs(wheel.scrollingDeltaY) >= abs(wheel.scrollingDeltaX)
+                      : wheel.scrollingDeltaX == 0
+            else {
+                heldWheels.append(wheel)
+                continue
+            }
+            var bounds = clipView.bounds
+            bounds.origin.y -= wheel.hasPreciseScrollingDeltas
+                ? wheel.scrollingDeltaY
+                : wheel.scrollingDeltaY * scrollView.verticalLineScroll
+            clipView.scroll(to: clipView.constrainBoundsRect(bounds).origin)
+            pointer = location
+        }
+        guard let pointer else { return }
+        scrollView.reflectScrolledClipView(clipView)
+        guard let drag = NSEvent.mouseEvent(
+            with: .leftMouseDragged, location: pointer,
+            modifierFlags: NSEvent.modifierFlags,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        ) else { return }
+        window.postEvent(drag, atStart: true)
     }
 
     // Test the displayed glyph, not merely the nearest insertion position:
