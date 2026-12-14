@@ -71,12 +71,11 @@ final class NotebookBrowserScrollReference: NSObject {
             value?.addGestureRecognizer(clickRecorder)
         }
     }
-    /// The latest click on the list, in window coordinates. The list
-    /// reports its selection when the click ends, so an older one belongs
-    /// to a click that selected nothing, such as on a disclosure button.
-    private var click: (kind: NotebookBrowserSelection.Click, location: CGPoint,
-                        endedAt: ContinuousClock.Instant?)?
-    private var taken: (kind: NotebookBrowserSelection.Click, endedAt: ContinuousClock.Instant?)?
+    /// The latest click on the list, in window coordinates. It lasts until
+    /// the next touch or key press rather than for a set time, as a busy
+    /// iPad can report the selection well after the click ends.
+    private var click: (kind: NotebookBrowserSelection.Click, location: CGPoint)?
+    private var taken: NotebookBrowserSelection.Click?
     /// The row last clicked or tapped, which shows no focus ring.
     private var quietCell: (cell: UICollectionViewCell, effect: UIFocusEffect?)?
     private lazy var clickRecorder = NotebookBrowserClickRecorder(
@@ -93,20 +92,14 @@ final class NotebookBrowserScrollReference: NSObject {
             }
             let kind: NotebookBrowserSelection.Click = modifiers.contains(.shift) ? .shift
                 : modifiers.contains(.command) ? .command : .plain
-            self?.click = (kind, location, nil)
+            self?.click = (kind, location)
             self?.taken = nil
         },
         moved: { [weak self] in self?.releaseQuietCell() },
-        ended: { [weak self] cancelled in
-            guard let self else { return }
-            if cancelled {
-                releaseQuietCell()
-                click = nil
-                taken = nil
-                return
-            }
-            click?.endedAt = .now
-            if taken?.endedAt == nil { taken?.endedAt = .now }
+        cancelled: { [weak self] in
+            self?.releaseQuietCell()
+            self?.click = nil
+            self?.taken = nil
         }
     )
 
@@ -128,38 +121,25 @@ final class NotebookBrowserScrollReference: NSObject {
         self.quietCell = nil
     }
 
-    /// The current click, or one that ended within the last half second.
-    var pendingClick: (kind: NotebookBrowserSelection.Click, location: CGPoint)? {
-        guard let click else { return nil }
-        if let endedAt = click.endedAt, endedAt.duration(to: .now) > .milliseconds(500) {
-            return nil
-        }
-        return (click.kind, click.location)
-    }
+    var pendingClick: (kind: NotebookBrowserSelection.Click, location: CGPoint)? { click }
 
     func takeClick() -> (kind: NotebookBrowserSelection.Click, location: CGPoint)? {
         defer {
-            if let click { taken = (click.kind, click.endedAt) }
+            if let click { taken = click.kind }
             click = nil
         }
-        return pendingClick
+        return click
     }
 
     /// The kind of the latest click, even once its selection was applied.
     /// Opening a row must not depend on whether the List reports the
     /// selection or the open action first.
-    var recentClickKind: NotebookBrowserSelection.Click? {
-        if let pendingClick { return pendingClick.kind }
-        guard let taken else { return nil }
-        if let endedAt = taken.endedAt, endedAt.duration(to: .now) > .milliseconds(500) {
-            return nil
-        }
-        return taken.kind
-    }
+    var recentClickKind: NotebookBrowserSelection.Click? { click?.kind ?? taken }
 
     /// A key press, such as an arrow, changes the selection on its own.
     func discardClick() {
         click = nil
+        taken = nil
     }
 
     func creationPosition(relativeTo id: UUID) -> NotebookCreationPosition {
@@ -183,15 +163,15 @@ private final class NotebookBrowserClickRecorder: UIGestureRecognizer,
     UIGestureRecognizerDelegate {
     private let began: (UIKeyModifierFlags, CGPoint, UICollectionViewCell?) -> Void
     private let moved: () -> Void
-    private let ended: (_ cancelled: Bool) -> Void
+    private let cancelled: () -> Void
     private var start: CGPoint?
 
     init(began: @escaping (UIKeyModifierFlags, CGPoint, _ cell: UICollectionViewCell?) -> Void,
          moved: @escaping () -> Void,
-         ended: @escaping (_ cancelled: Bool) -> Void) {
+         cancelled: @escaping () -> Void) {
         self.began = began
         self.moved = moved
-        self.ended = ended
+        self.cancelled = cancelled
         super.init(target: nil, action: nil)
         cancelsTouchesInView = false
         delaysTouchesBegan = false
@@ -202,7 +182,7 @@ private final class NotebookBrowserClickRecorder: UIGestureRecognizer,
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         // Only a single touch is a click; a second finger makes it a gesture.
         guard event.allTouches?.count == 1, let touch = touches.first else {
-            ended(true)
+            cancelled()
             state = .failed
             return
         }
@@ -220,12 +200,11 @@ private final class NotebookBrowserClickRecorder: UIGestureRecognizer,
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        ended(false)
         state = .failed
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        ended(true)
+        cancelled()
         state = .failed
     }
 

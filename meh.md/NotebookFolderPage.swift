@@ -500,6 +500,11 @@ private struct NotebookFolderList<Header: View>: View {
         #if os(iOS)
         .onChange(of: folderID, initial: true) { drop.folderID = folderID }
         .onDisappear { drop.reader.detach() }
+        // A key press, such as Return, isn't the last click.
+        .onKeyPress { _ in
+            clicks.discardClick()
+            return .ignored
+        }
         #endif
         #if os(macOS)
         // As in Files, AppKit tracks the drag; the header is the first row.
@@ -828,6 +833,11 @@ private struct NotebookFolderCards<Header: View>: View {
         .notebookPageEdgeEffect()
         .notebookPageDragSession(scene)
         #if os(iOS)
+        // A key press, such as Space on a card, isn't the last click.
+        .onKeyPress { _ in
+            clicks.discardClick()
+            return .ignored
+        }
         // Beside the folder tiles, the page takes drops into its own folder.
         // A tile that turns a drop down must not pass it on to the page.
         .coordinateSpace(.named(NotebookCardFrames.space))
@@ -851,12 +861,16 @@ private struct NotebookFolderCards<Header: View>: View {
     /// Like a row: a tap opens, ⌘ and ⇧ pick in place.
     private func tap(_ placement: NotebookPlacement) {
         let id = placement.item.id
+        #if os(iOS)
+        // Taken, so a later keyboard activation isn't this click.
+        let click = clicks.takeClick()
+        #endif
         if isSelecting {
             selection.toggle(id)
             return
         }
         #if os(iOS)
-        let kind = clicks.pendingClick?.kind ?? .plain
+        let kind = click?.kind ?? .plain
         #else
         let kind = NotebookPointerClick.current
         #endif
