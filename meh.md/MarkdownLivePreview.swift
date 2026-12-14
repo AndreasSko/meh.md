@@ -41,10 +41,13 @@ struct MarkdownLivePreviewSnapshot: Equatable {
 }
 
 struct MarkdownLivePreviewRanges: Equatable {
-    let collapsed: [NSRange]
+    var collapsed: [NSRange]
     let transparent: [NSRange]
     /// Unclosed backtick runs on the line being edited, shown as code.
     var unclosedCode: [NSRange] = []
+    /// Empty `>` lines that end a quote. They only close its paragraph, so
+    /// they take no room until the caret moves onto them.
+    var collapsedLines: [NSRange] = []
 }
 
 private final class MarkdownLivePreviewViewState: NSObject {
@@ -194,10 +197,105 @@ enum MarkdownLivePreview {
                     && (activeRange.map { !intersects(candidate, $0) } ?? true)
             }
         }
+        let lines = concealed(trailingEmptyQuoteLines(in: source, result: result))
         return MarkdownLivePreviewRanges(
-            collapsed: mergedRanges(concealed(collapsed) + taskBullets),
-            transparent: mergedRanges(concealed(transparent) + taskMarkers)
+            collapsed: mergedRanges(concealed(collapsed) + taskBullets + lines),
+            transparent: mergedRanges(concealed(transparent) + taskMarkers),
+            collapsedLines: lines
         )
+    }
+
+    /// The empty `>` lines at the end of each quote, with their line
+    /// breaks. A quote of only empty lines keeps them, so it stays visible,
+    /// and so does an empty line that opens a deeper, empty quote.
+    static func trailingEmptyQuoteLines(
+        in source: NSString,
+        result: MarkdownSyntaxResult
+    ) -> [NSRange] {
+        let quotes = result.paragraphRuns.filter { $0.kind == .blockquote }
+        // A list marker before the first `>` starts a new item and its quote.
+        func startsQuote(_ index: Int) -> Bool {
+            let run = quotes[index]
+            guard index > 0, NSMaxRange(quotes[index - 1].range) == run.range.location else {
+                return true
+            }
+            for location in run.range.location..<NSMaxRange(run.range) {
+                switch source.character(at: location) {
+                case 62: return false
+                case 9, 32: continue
+                default: return !run.isLazyQuote
+                }
+            }
+            return false
+        }
+        var lines: [NSRange] = []
+        var trailing: [NSRange] = []
+        var textDepth = 0
+        for (index, run) in quotes.enumerated() {
+            if startsQuote(index) {
+                trailing = []
+                textDepth = 0
+            }
+            let line = quoteLine(run, in: source)
+            if line.isEmpty {
+                // Each line must be one native paragraph, or its height
+                // would only reach part of it.
+                if textDepth > 0, line.depth <= textDepth,
+                   source.paragraphRange(for: NSRange(location: run.range.location, length: 0))
+                    == run.range {
+                    trailing.append(run.range)
+                } else {
+                    trailing = []
+                }
+            } else {
+                trailing = []
+                if line.depth > 0 { textDepth = line.depth }
+            }
+            if index + 1 == quotes.count || startsQuote(index + 1) { lines += trailing }
+        }
+        return lines
+    }
+
+    /// How many `>` a quote line has, and whether it has nothing else.
+    private static func quoteLine(
+        _ run: MarkdownParagraphRun, in source: NSString
+    ) -> (depth: Int, isEmpty: Bool) {
+        let prefix = source.substring(with: run.contentPrefixRange)
+        let depth = prefix.utf16.filter { $0 == 62 }.count
+        let contentStart = max(NSMaxRange(run.contentPrefixRange), run.range.location)
+        let content = source.substring(with: NSRange(
+            location: contentStart, length: NSMaxRange(run.range) - contentStart
+        ))
+        let isEmpty = !run.isLazyQuote && depth > 0
+            && content.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n")).isEmpty
+        return (depth, isEmpty)
+    }
+
+    /// Backspace or forward Delete next to a hidden quote line would
+    /// delete a line break beside a `>` nobody can see, which can pull the
+    /// next line into the quote. The caret moves onto that line instead,
+    /// which shows it, and the next press deletes as usual.
+    static func caretRevealingCollapsedLine(
+        deletingBackward: Bool, selection: NSRange, in text: NSString,
+        collapsedLines: [NSRange]
+    ) -> Int? {
+        guard selection.length == 0 else { return nil }
+        func isLineBreak(_ location: Int) -> Bool {
+            [10, 13].contains(text.character(at: location))
+        }
+        for line in collapsedLines where NSMaxRange(line) <= text.length {
+            if deletingBackward, NSMaxRange(line) == selection.location {
+                var end = NSMaxRange(line)
+                while end > line.location, isLineBreak(end - 1) { end -= 1 }
+                return end
+            }
+            let gap = line.location - selection.location
+            if !deletingBackward, (1...2).contains(gap),
+               (selection.location..<line.location).allSatisfy(isLineBreak) {
+                return line.location
+            }
+        }
+        return nil
     }
 
     static func canRender(
@@ -466,5 +564,15 @@ enum MarkdownLivePreview {
             )
         }
         return merged
+    }
+}
+
+extension MarkdownTextView {
+    /// The hidden quote lines as the editor shows them now.
+    func collapsedQuoteLines(in storage: NSTextStorage) -> [NSRange] {
+        let snapshot = MarkdownLivePreview.snapshot(for: self)
+        guard snapshot.mode == .livePreview else { return [] }
+        return markdownSyntaxCache.presentation(in: storage, snapshot: snapshot)
+            .previewRanges.collapsedLines
     }
 }

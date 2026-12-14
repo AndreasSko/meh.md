@@ -56,10 +56,9 @@ enum MarkdownTextRulePresentation {
                 && MarkdownLivePreview.conceals($0, in: text, snapshot: snapshot)
         }
         guard !concealed.isEmpty else { return ranges }
-        return MarkdownLivePreviewRanges(
-            collapsed: MarkdownTextRuleBlocks.merged(ranges.collapsed + concealed),
-            transparent: ranges.transparent
-        )
+        var ranges = ranges
+        ranges.collapsed = MarkdownTextRuleBlocks.merged(ranges.collapsed + concealed)
+        return ranges
     }
 
     /// The inserts to show: a `replace` in the paragraph being edited

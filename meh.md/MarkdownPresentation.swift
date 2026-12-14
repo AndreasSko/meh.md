@@ -197,6 +197,7 @@ enum MarkdownPresentation {
             bodyFont: bodyFont,
             hiddenRanges: previewRanges.collapsed,
             transparentRanges: previewRanges.transparent,
+            collapsedLines: previewRanges.collapsedLines,
             livePreview: mode == .livePreview,
             undoManager: textView.undoManager,
             range: layoutRange,
@@ -374,6 +375,7 @@ enum MarkdownPresentation {
             bodyFont: bodyFont,
             hiddenRanges: previewRanges.collapsed,
             transparentRanges: previewRanges.transparent,
+            collapsedLines: previewRanges.collapsedLines,
             livePreview: mode == .livePreview,
             undoManager: textView.undoManager,
             range: layoutRange,
@@ -454,7 +456,10 @@ enum MarkdownPresentation {
                     }
                 }
             }
-            style.paragraphSpacingBefore = originalParagraphSpacing(
+            style.paragraphSpacingBefore = collapsedLineSpacings(
+                presentation.previewRanges.collapsedLines, source: source,
+                result: presentation.result, bodyFont: bodyFont
+            )[previous.location] ?? originalParagraphSpacing(
                 at: previous.location, source: source,
                 result: presentation.result, bodyFont: bodyFont,
                 taskParagraphs: taskParagraphs, tableLayout: cache.tableLayout
@@ -1117,6 +1122,7 @@ enum MarkdownPresentation {
         bodyFont: PlatformFont,
         hiddenRanges: [NSRange],
         transparentRanges: [NSRange],
+        collapsedLines: [NSRange] = [],
         livePreview: Bool,
         undoManager: UndoManager?,
         range: NSRange,
@@ -1197,6 +1203,27 @@ enum MarkdownPresentation {
                 range: localRange
             )
         }
+        let lineSpacings = collapsedLineSpacings(
+            collapsedLines, source: source, result: result, bodyFont: bodyFont
+        )
+        for (location, spacing) in lineSpacings {
+            let paragraph = source.paragraphRange(for: NSRange(location: location, length: 0))
+            guard let localRange = local(paragraph) else { continue }
+            let style: NSMutableParagraphStyle
+            if collapsedLines.contains(where: { $0.location == location }) {
+                style = NSMutableParagraphStyle()
+                style.minimumLineHeight = 0.1
+                style.maximumLineHeight = 0.1
+                style.lineSpacing = 0
+            } else {
+                style = (desired.attribute(
+                    .paragraphStyle, at: localRange.location, effectiveRange: nil
+                ) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+                    ?? NSMutableParagraphStyle()
+            }
+            style.paragraphSpacing = spacing
+            desired.addAttribute(.paragraphStyle, value: style, range: localRange)
+        }
         for span in result.spans where span.role == .strikethrough {
             guard let localRange = local(span.range) else { continue }
             desired.addAttributes(
@@ -1274,7 +1301,7 @@ enum MarkdownPresentation {
             to: desired, sourceRange: range, source: source,
             result: result, bodyFont: bodyFont,
             taskParagraphs: taskParagraphs, tableLayout: tableLayout,
-            embedBlocks: embedBlocks
+            embedBlocks: embedBlocks, lineSpacings: lineSpacings
         )
         #endif
         var changes: [AttributeChange] = []
@@ -2036,7 +2063,8 @@ enum MarkdownPresentation {
         bodyFont: PlatformFont,
         taskParagraphs: Set<Int>,
         tableLayout: MarkdownTableLayout?,
-        embedBlocks: [MarkdownEmbedBlock]
+        embedBlocks: [MarkdownEmbedBlock],
+        lineSpacings: [Int: CGFloat]
     ) {
         var previousSpacing: CGFloat = 0
         if sourceRange.location > 0 {
@@ -2045,7 +2073,7 @@ enum MarkdownPresentation {
             ))
             // Read the original syntax, not an already transformed neighbor.
             // Otherwise repeated incremental refreshes accumulate the gap.
-            previousSpacing = originalParagraphSpacing(
+            previousSpacing = lineSpacings[previous.location] ?? originalParagraphSpacing(
                 at: previous.location, source: source, result: result,
                 bodyFont: bodyFont, taskParagraphs: taskParagraphs,
                 tableLayout: tableLayout
@@ -2101,6 +2129,33 @@ enum MarkdownPresentation {
         }
     }
     #endif
+
+    /// The space below each line around the empty lines that end a quote.
+    /// The quote's last text line keeps none and the last empty line takes
+    /// it, so the quote panel ends at the text and the gap follows it.
+    private static func collapsedLineSpacings(
+        _ lines: [NSRange],
+        source: NSString,
+        result: MarkdownSyntaxResult,
+        bodyFont: PlatformFont
+    ) -> [Int: CGFloat] {
+        var spacings = Dictionary(uniqueKeysWithValues: lines.map { ($0.location, CGFloat(0)) })
+        for (index, line) in lines.enumerated() {
+            guard index == 0 || NSMaxRange(lines[index - 1]) != line.location,
+                  line.location > 0 else { continue }
+            let previous = source.paragraphRange(for: NSRange(location: line.location - 1, length: 0))
+            spacings[previous.location] = 0
+            var last = line
+            for next in lines[(index + 1)...] where NSMaxRange(last) == next.location { last = next }
+            spacings[last.location] = result.paragraphRuns.last(where: {
+                NSLocationInRange(previous.location, $0.range)
+            }).map {
+                paragraphStyle(for: $0, text: source, bodyFont: bodyFont, isTask: false)
+                    .paragraphSpacing
+            } ?? bodyParagraphStyle(for: bodyFont).paragraphSpacing
+        }
+        return spacings
+    }
 
     private static func bodyParagraphStyle(
         for bodyFont: PlatformFont
@@ -3106,6 +3161,15 @@ final class MarkdownSyntaxCache: NSObject {
                         : NSUnionRange(affected, changed)
                 }
             }
+            // The line above a collapsed quote line hands it its spacing.
+            for changed in Set(old.collapsedLines).symmetricDifference(
+                Set(presentation.previewRanges.collapsedLines)
+            ) where changed.location > 0 && NSMaxRange(changed) <= full.length {
+                let above = source.paragraphRange(
+                    for: NSRange(location: changed.location - 1, length: 0)
+                )
+                affected = affected.length == 0 ? above : NSUnionRange(affected, above)
+            }
             range = affected.length == 0 ? affected
                 : source.paragraphRange(for: NSIntersectionRange(affected, full))
         }
@@ -3153,7 +3217,8 @@ final class MarkdownSyntaxCache: NSObject {
             appliedPreviewRanges = MarkdownLivePreviewRanges(
                 collapsed: shifted(oldPreview.collapsed),
                 transparent: shifted(oldPreview.transparent),
-                unclosedCode: shifted(oldPreview.unclosedCode)
+                unclosedCode: shifted(oldPreview.unclosedCode),
+                collapsedLines: shifted(oldPreview.collapsedLines)
             )
             dirtyLayoutRange = update.invalidatedRange
             #if os(iOS)

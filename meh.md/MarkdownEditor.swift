@@ -1099,6 +1099,25 @@ final class MarkdownTextView: NSTextView {
         super.keyDown(with: event)
     }
 
+    override func deleteBackward(_ sender: Any?) {
+        if !revealCollapsedLine(deletingBackward: true) { super.deleteBackward(sender) }
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if !revealCollapsedLine(deletingBackward: false) { super.deleteForward(sender) }
+    }
+
+    private func revealCollapsedLine(deletingBackward: Bool) -> Bool {
+        guard let storage = textStorage,
+              let caret = MarkdownLivePreview.caretRevealingCollapsedLine(
+                  deletingBackward: deletingBackward, selection: selectedRange(),
+                  in: string as NSString,
+                  collapsedLines: collapsedQuoteLines(in: storage)
+              ) else { return false }
+        setSelectedRange(NSRange(location: caret, length: 0))
+        return true
+    }
+
     override func insertNewline(_ sender: Any?) {
         if hasCurrentLinkCompletion,
            markdownLinkNavigation?.completionCommand?("accept") == true { return }
@@ -3181,6 +3200,18 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         } else if let target = position(from: start, in: direction, offset: 1) {
             selectedTextRange = textRange(from: target, to: target)
         }
+    }
+
+    override func deleteBackward() {
+        guard markedTextRange == nil,
+              let caret = MarkdownLivePreview.caretRevealingCollapsedLine(
+                  deletingBackward: true, selection: selectedRange,
+                  in: (text ?? "") as NSString,
+                  collapsedLines: collapsedQuoteLines(in: textStorage)
+              ) else { return super.deleteBackward() }
+        selectedRange = NSRange(location: caret, length: 0)
+        // UIKit does not always report a selection set in code.
+        delegate?.textViewDidChangeSelection?(self)
     }
 
     override func insertText(_ text: String) {

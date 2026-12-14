@@ -895,6 +895,128 @@ final class MarkdownPresentationTests: XCTestCase {
         )
     }
 
+    func testEmptyLineEndingAQuoteTakesNoRoomUntilTheCaretIsOnIt() throws {
+        let source = "Before\n> Bla\n>\nAfter"
+        let text = source as NSString
+        let textView = MarkdownTextView(usingTextLayoutManager: true)
+        textView.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+        let window = NSWindow(
+            contentRect: textView.frame, styleMask: [.titled],
+            backing: .buffered, defer: true
+        )
+        window.contentView = textView
+        XCTAssertTrue(window.makeFirstResponder(textView))
+        textView.string = source
+        textView.setSelectedRange(NSRange(location: text.length, length: 0))
+        MarkdownPresentation.configure(textView, mode: .livePreview)
+        let layoutManager = try XCTUnwrap(textView.textLayoutManager)
+        func frames() throws -> (quote: CGRect, bla: CGRect, line: CGRect, after: CGRect) {
+            layoutManager.ensureLayout(
+                for: try XCTUnwrap(layoutManager.textContentManager).documentRange
+            )
+            let quote = try XCTUnwrap(MarkdownPresentation.blockDecorations(
+                text: source, layoutManager: layoutManager,
+                containerWidth: try XCTUnwrap(textView.textContainer).size.width
+            ).first { $0.kind == .blockquote })
+            return (
+                quote.rect,
+                try segmentFrame(for: text.range(of: "Bla"), in: layoutManager),
+                try segmentFrame(for: NSRange(location: 13, length: 1), in: layoutManager),
+                try segmentFrame(for: text.range(of: "After"), in: layoutManager)
+            )
+        }
+        let bodyHeight = MarkdownPresentation.editorBodyFont.pointSize
+
+        let collapsed = try frames()
+        XCTAssertLessThan(collapsed.line.height, 1)
+        XCTAssertEqual(collapsed.quote.maxY, collapsed.bla.maxY, accuracy: 1)
+        XCTAssertGreaterThan(collapsed.after.minY, collapsed.quote.maxY + bodyHeight * 0.2)
+        XCTAssertLessThan(collapsed.after.minY, collapsed.bla.maxY + bodyHeight)
+
+        textView.setSelectedRange(NSRange(location: 14, length: 0))
+        MarkdownPresentation.configure(textView, mode: .livePreview)
+        let shown = try frames()
+        XCTAssertGreaterThan(shown.line.height, bodyHeight * 0.8)
+        XCTAssertGreaterThan(shown.quote.maxY, shown.bla.maxY + bodyHeight * 0.8)
+    }
+
+    func testEditingHiddenQuoteEndsMatchesAFreshLayout() throws {
+        let view = NSTextView(usingTextLayoutManager: true)
+        view.string = "> Bla\n>\n>\n\nTail"
+        MarkdownPresentation.configure(view, mode: .livePreview)
+        let storage = try XCTUnwrap(view.textStorage)
+        let keys: [NSAttributedString.Key] = [.font, .paragraphStyle, .foregroundColor, .kern]
+        // Text on the last `>` turns the one above into a blank line inside
+        // the quote; removing it makes both trailing again.
+        for (location, length, replacement) in [(9, 0, " More"), (9, 5, ""), (6, 2, "")] {
+            storage.replaceCharacters(
+                in: NSRange(location: location, length: length), with: replacement
+            )
+            MarkdownPresentation.refresh(view, mode: .livePreview)
+            let reference = NSTextView(usingTextLayoutManager: true)
+            reference.string = view.string
+            MarkdownPresentation.configure(reference, mode: .livePreview)
+            let expected = try XCTUnwrap(reference.textStorage)
+            for position in 0..<storage.length {
+                for key in keys {
+                    XCTAssertEqual(
+                        storage.attribute(key, at: position, effectiveRange: nil) as? NSObject,
+                        expected.attribute(key, at: position, effectiveRange: nil) as? NSObject,
+                        "\(key) at \(position) in \(view.string.debugDescription)"
+                    )
+                }
+            }
+        }
+    }
+
+    func testEditingFarFromAHiddenQuoteLineKeepsItsLayout() throws {
+        let view = NSTextView(usingTextLayoutManager: true)
+        view.string = "> Bla\n>\nAfter\n" + String(repeating: "Plain line.\n", count: 40) + "End"
+        MarkdownPresentation.configure(view, mode: .livePreview)
+        let cache = MarkdownPresentation.syntaxCache(for: view)
+        let storage = try XCTUnwrap(view.textStorage)
+
+        storage.replaceCharacters(in: NSRange(location: storage.length, length: 0), with: "!")
+        MarkdownPresentation.refresh(view, mode: .livePreview)
+
+        XCTAssertGreaterThan(
+            cache.lastLayoutRange.location, 20, "Laid out \(cache.lastLayoutRange) again"
+        )
+    }
+
+    func testBackspaceAfterAHiddenQuoteLineShowsItInsteadOfDeleting() {
+        let source = "> Bla\n>\nAfter"
+        let (textView, window) = liveQuoteView(source, caret: 8)
+        defer { _ = window }
+
+        textView.deleteBackward(nil)
+
+        XCTAssertEqual(textView.string, source)
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 7, length: 0))
+        MarkdownPresentation.configure(textView, mode: .livePreview)
+        XCTAssertEqual(MarkdownLivePreview.ranges(
+            in: source, result: MarkdownSyntax.parse(source),
+            snapshot: MarkdownLivePreview.snapshot(for: textView)
+        ).collapsedLines, [], "The caret on the line shows it")
+        textView.deleteBackward(nil)
+        XCTAssertEqual(textView.string, "> Bla\n\nAfter")
+    }
+
+    private func liveQuoteView(_ source: String, caret: Int) -> (MarkdownTextView, NSWindow) {
+        let textView = MarkdownTextView(usingTextLayoutManager: true)
+        textView.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+        let window = NSWindow(
+            contentRect: textView.frame, styleMask: [.titled],
+            backing: .buffered, defer: true
+        )
+        window.contentView = textView
+        XCTAssertTrue(window.makeFirstResponder(textView))
+        textView.string = source
+        textView.setSelectedRange(NSRange(location: caret, length: 0))
+        MarkdownPresentation.configure(textView, mode: .livePreview)
+        return (textView, window)
+    }
+
     func testVisibleWrappedQuoteKeepsPanelWhenMarkerIsOutsideRange() throws {
         let source = "\t* > A quoted paragraph with enough text to wrap "
             + "across several visual lines in a narrow editor while its "
