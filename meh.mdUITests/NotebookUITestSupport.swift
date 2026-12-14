@@ -76,8 +76,12 @@ extension XCUIApplication {
     func waitForNotebookIdle(
         timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line
     ) {
-        XCTAssertTrue(descendants(matching: .any)["notebook-test-idle"].waitForExistence(timeout: timeout),
-                      "The notebook stayed busy", file: file, line: line)
+        guard !descendants(matching: .any)["notebook-test-idle"].waitForExistence(timeout: timeout)
+        else { return }
+        // One snapshot, as the marker can turn idle between two reads.
+        let busy = try? descendants(matching: .any)["notebook-test-busy"].firstMatch.snapshot()
+        XCTFail("The notebook stayed busy: \(busy?.label ?? "no state shown")",
+                file: file, line: line)
     }
 }
 
