@@ -870,8 +870,9 @@ private struct NotebookCodeEditor: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextView {
         let view = NotebookNumberedTextView()
-        view.font = .monospacedSystemFont(
-            ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
+        // Callout's size, and it follows the text size setting.
+        view.font = UIFontMetrics(forTextStyle: .callout)
+            .scaledFont(for: .monospacedSystemFont(ofSize: 16, weight: .regular))
         view.adjustsFontForContentSizeCategory = true
         view.autocapitalizationType = .none
         view.autocorrectionType = .no
@@ -901,7 +902,8 @@ private struct NotebookCodeEditor: UIViewRepresentable {
         if let replacement, replacement.id != context.coordinator.replaced {
             context.coordinator.replaced = replacement.id
             DispatchQueue.main.async {
-                Self.replaceAll(in: view, with: replacement.text, text: $text)
+                Self.replaceAll(
+                    in: view, with: replacement.text, selecting: NSRange(location: 0, length: 0), text: $text)
                 self.replacement = nil
             }
         }
@@ -910,10 +912,13 @@ private struct NotebookCodeEditor: UIViewRepresentable {
     /// Puts in the text exactly as given. `replace(_:withText:)` goes through
     /// typing, where iOS can still turn `--` into a dash on the first paste,
     /// even with smart dashes off. Registers its own Undo instead.
-    private static func replaceAll(in view: UITextView, with new: String, text: Binding<String>) {
+    private static func replaceAll(
+        in view: UITextView, with new: String, selecting selection: NSRange, text: Binding<String>
+    ) {
         let old = view.text ?? ""
+        let oldSelection = view.selectedRange
         view.undoManager?.registerUndo(withTarget: view) { view in
-            replaceAll(in: view, with: old, text: text)
+            replaceAll(in: view, with: old, selecting: oldSelection, text: text)
         }
         var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: view.textColor ?? .label]
         if let font = view.font { attributes[.font] = font }
@@ -921,7 +926,9 @@ private struct NotebookCodeEditor: UIViewRepresentable {
         storage.replaceCharacters(
             in: NSRange(location: 0, length: storage.length),
             with: NSAttributedString(string: new, attributes: attributes))
-        view.selectedRange = NSRange(location: 0, length: 0)
+        let length = storage.length
+        let location = min(selection.location, length)
+        view.selectedRange = NSRange(location: location, length: min(selection.length, length - location))
         text.wrappedValue = view.text
     }
 
@@ -974,7 +981,19 @@ private final class NotebookNumberedTextView: UITextView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    @objc private func textDidEdit() { setNeedsLayout() }
+    /// Counted once per edit, not on every scroll.
+    private var cachedLines: NotebookCodeEditor.LineStarts?
+    fileprivate var lines: NotebookCodeEditor.LineStarts {
+        if let cachedLines { return cachedLines }
+        let lines = NotebookCodeEditor.LineStarts(storage.string as NSString)
+        cachedLines = lines
+        return lines
+    }
+
+    @objc private func textDidEdit() {
+        cachedLines = nil
+        setNeedsLayout()
+    }
 
     override func becomeFirstResponder() -> Bool {
         defer { setNeedsLayout() }
@@ -1026,7 +1045,7 @@ private final class NotebookNumberedTextView: UITextView {
 
         var width: CGFloat {
             guard let textView else { return 0 }
-            let digits = max(2, String(NotebookCodeEditor.lineCount(in: textView.storage.string as NSString)).count)
+            let digits = max(2, String(textView.lines.count).count)
             let digit = ("0" as NSString).size(withAttributes: [.font: font]).width
             return 10 + ceil(digit * CGFloat(digits))
         }
@@ -1036,11 +1055,13 @@ private final class NotebookNumberedTextView: UITextView {
             let font = font
             let top = textView.textContainerInset.top
             let offset = textView.contentOffset.y
-            let visible = (offset - top)...(offset - top + bounds.height)
-            let caret = textView.isFirstResponder
-                ? NotebookCodeEditor.lineNumber(at: textView.selectedRange.location, in: textView.storage.string as NSString)
-                : nil
-            for row in NotebookCodeEditor.numberRows(layout: layout, in: visible, fallbackBaseline: textView.font?.ascender ?? font.ascender) {
+            let visible = CGRect(x: 0, y: offset - top, width: textView.textContainer.size.width, height: bounds.height)
+            let lines = textView.lines
+            let caret = textView.isFirstResponder ? lines.number(at: textView.selectedRange.location) : nil
+            for row in NotebookCodeEditor.numberRows(
+                layout: layout, container: textView.textContainer, lines: lines, in: visible,
+                fallbackBaseline: textView.font?.ascender ?? font.ascender
+            ) {
                 let number = "\(row.number)" as NSString
                 let attributes: [NSAttributedString.Key: Any] = [
                     .font: font,
@@ -1176,18 +1197,29 @@ private final class NotebookLineNumberRuler: NSRulerView {
 
     @objc private func redraw() { needsDisplay = true }
 
+    /// Counted once per edit, not on every scroll.
+    private var cachedLines: NotebookCodeEditor.LineStarts?
+    private var lines: NotebookCodeEditor.LineStarts {
+        if let cachedLines { return cachedLines }
+        let lines = NotebookCodeEditor.LineStarts((textView?.string ?? "") as NSString)
+        cachedLines = lines
+        return lines
+    }
+
     /// After the edit, as the ruler can't change while text lays out.
-    @objc private func textDidEdit() { DispatchQueue.main.async { [weak self] in self?.update() } }
+    @objc private func textDidEdit() {
+        cachedLines = nil
+        DispatchQueue.main.async { [weak self] in self?.update() }
+    }
 
     /// Fits the widest number, and hides the numbers while there's no script.
     func update() {
         guard let textView, let scrollView else { return }
-        let text = textView.string as NSString
-        let digits = max(2, String(NotebookCodeEditor.lineCount(in: text)).count)
+        let digits = max(2, String(lines.count).count)
         let digit = ("0" as NSString).size(withAttributes: [.font: font]).width
         let thickness = 12 + ceil(digit * CGFloat(digits))
         if ruleThickness != thickness { ruleThickness = thickness }
-        let visible = text.length > 0
+        let visible = !textView.string.isEmpty
         if scrollView.rulersVisible != visible { scrollView.rulersVisible = visible }
         needsDisplay = true
     }
@@ -1196,14 +1228,18 @@ private final class NotebookLineNumberRuler: NSRulerView {
     override func draw(_ dirtyRect: NSRect) { drawHashMarksAndLabels(in: dirtyRect) }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
-        guard let textView, let layout = textView.layoutManager else { return }
+        guard let textView, let layout = textView.layoutManager, let container = textView.textContainer
+        else { return }
         let font = font
         let origin = convert(NSPoint(x: 0, y: textView.textContainerOrigin.y), from: textView).y
-        let visible = (rect.minY - origin)...(rect.maxY - origin)
+        let visible = NSRect(x: 0, y: rect.minY - origin, width: container.size.width, height: rect.height)
+        let lines = lines
         let caret = textView.window?.firstResponder === textView
-            ? NotebookCodeEditor.lineNumber(at: textView.selectedRange().location, in: textView.string as NSString)
-            : nil
-        for row in NotebookCodeEditor.numberRows(layout: layout, in: visible, fallbackBaseline: textView.font?.ascender ?? font.ascender) {
+            ? lines.number(at: textView.selectedRange().location) : nil
+        for row in NotebookCodeEditor.numberRows(
+            layout: layout, container: container, lines: lines, in: visible,
+            fallbackBaseline: textView.font?.ascender ?? font.ascender
+        ) {
             let number = "\(row.number)" as NSString
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
@@ -1232,83 +1268,90 @@ extension NotebookCodeEditor {
     static let placeholderInsets = EdgeInsets(top: 10, leading: 13, bottom: 0, trailing: 16)
     #endif
 
-    /// How many lines a script has, as its errors count them.
-    static func lineCount(in text: NSString) -> Int {
-        lineNumber(at: text.length, in: text)
+    /// The range of a line, counted from 1, without its line break.
+    static func range(ofLine line: Int, in text: NSString) -> NSRange {
+        LineStarts(text).range(ofLine: line)
     }
 
-    /// The line, counted from 1, that a position is on.
-    static func lineNumber(at location: Int, in text: NSString) -> Int {
-        var number = 1
-        var start = 0
-        while start < text.length {
-            let line = text.lineRange(for: NSRange(location: start, length: 0))
-            // The last line ends in a break only if another, empty one follows.
-            if location < NSMaxRange(line) { return number }
-            if NSMaxRange(line) == text.length, !Self.endsInBreak(text) { return number }
-            start = NSMaxRange(line)
-            number += 1
+    /// Where each line of a script starts, split where JavaScript splits
+    /// lines, so the numbers match an error's line.
+    struct LineStarts {
+        /// UTF-16 offsets; a final line break starts one more, empty line.
+        private(set) var starts: [Int] = [0]
+        /// Where each line's text ends, before its break.
+        private(set) var ends: [Int] = []
+
+        init(_ text: NSString) {
+            let length = text.length
+            var characters = [unichar](repeating: 0, count: length)
+            text.getCharacters(&characters, range: NSRange(location: 0, length: length))
+            var index = 0
+            while index < length {
+                let end = index
+                switch characters[index] {
+                case 0x0D:
+                    if index + 1 < length, characters[index + 1] == 0x0A { index += 1 }
+                case 0x0A, 0x2028, 0x2029:
+                    break
+                default:
+                    index += 1
+                    continue
+                }
+                ends.append(end)
+                starts.append(index + 1)
+                index += 1
+            }
+            ends.append(length)
         }
-        return number
-    }
 
-    private static func endsInBreak(_ text: NSString) -> Bool {
-        guard text.length > 0 else { return false }
-        let last = text.lineRange(for: NSRange(location: text.length - 1, length: 0))
-        var end = 0
-        var contentsEnd = 0
-        text.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: last)
-        return contentsEnd < end
+        var count: Int { starts.count }
+
+        /// The line, counted from 1, that a position is on.
+        func number(at location: Int) -> Int {
+            var low = 0
+            var high = starts.count - 1
+            while low < high {
+                let middle = (low + high + 1) / 2
+                if starts[middle] <= location { low = middle } else { high = middle - 1 }
+            }
+            return low + 1
+        }
+
+        /// A line, counted from 1, without its break.
+        func range(ofLine line: Int) -> NSRange {
+            let index = min(max(line, 1), starts.count) - 1
+            return NSRange(location: starts[index], length: ends[index] - starts[index])
+        }
     }
 
     /// Where each line's number goes: the first row of each line between
     /// two heights, measured from the top of the text container.
     static func numberRows(
-        layout: NSLayoutManager, in visible: ClosedRange<CGFloat>, fallbackBaseline: CGFloat
+        layout: NSLayoutManager, container: NSTextContainer, lines: LineStarts,
+        in visible: CGRect, fallbackBaseline: CGFloat
     ) -> [(number: Int, baseline: CGFloat)] {
-        guard let text = layout.textStorage?.string as NSString?, text.length > 0 else { return [] }
+        guard let length = layout.textStorage?.length, length > 0 else { return [] }
+        let glyphs = layout.glyphRange(forBoundingRect: visible, in: container)
+        let first = layout.characterIndexForGlyph(at: min(glyphs.location, max(layout.numberOfGlyphs - 1, 0)))
         var rows: [(number: Int, baseline: CGFloat)] = []
-        var number = 1
-        var start = 0
         var baselineOffset = fallbackBaseline
-        while start < text.length {
-            let line = text.lineRange(for: NSRange(location: start, length: 0))
-            let glyph = layout.glyphIndexForCharacter(at: line.location)
-            let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            if fragment.minY > visible.upperBound { return rows }
-            // An empty line's break sits lower than text would.
-            var contentsEnd = 0
-            text.getLineStart(nil, end: nil, contentsEnd: &contentsEnd, for: line)
-            if contentsEnd > line.location { baselineOffset = layout.location(forGlyphAt: glyph).y }
-            if fragment.maxY >= visible.lowerBound {
-                rows.append((number, fragment.minY + baselineOffset))
+        for index in (lines.number(at: min(first, length)) - 1)..<lines.count {
+            let start = lines.starts[index]
+            let fragment: CGRect
+            if start >= length {
+                // The empty line after a final line break.
+                fragment = layout.extraLineFragmentRect
+                guard fragment.height > 0 else { break }
+            } else {
+                let glyph = layout.glyphIndexForCharacter(at: start)
+                fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                // An empty line's break sits lower than text would.
+                if lines.ends[index] > start { baselineOffset = layout.location(forGlyphAt: glyph).y }
             }
-            start = NSMaxRange(line)
-            number += 1
-        }
-        // The empty line after a final line break.
-        let extra = layout.extraLineFragmentRect
-        if extra.height > 0, extra.minY <= visible.upperBound, extra.maxY >= visible.lowerBound {
-            rows.append((number, extra.minY + baselineOffset))
+            if fragment.minY > visible.maxY { break }
+            if fragment.maxY >= visible.minY { rows.append((index + 1, fragment.minY + baselineOffset)) }
         }
         return rows
-    }
-
-    /// The range of a line, counted from 1, without its line break.
-    static func range(ofLine line: Int, in text: NSString) -> NSRange {
-        var start = 0
-        var current = 1
-        while current < line, start < text.length {
-            let next = text.lineRange(for: NSRange(location: start, length: 0))
-            start = NSMaxRange(next)
-            current += 1
-        }
-        var range = text.lineRange(for: NSRange(location: min(start, text.length), length: 0))
-        while range.length > 0,
-              [10, 13, 0x85, 0x2028, 0x2029].contains(text.character(at: NSMaxRange(range) - 1)) {
-            range.length -= 1
-        }
-        return range
     }
 }
 
