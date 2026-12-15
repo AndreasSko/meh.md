@@ -15,7 +15,7 @@ final class KeyboardCommandUITests: XCTestCase {
         continueAfterFailure = false
         let editor = try openWritingNote()
         // ⌘N used to work only on the Mac.
-        withoutIdleWait { editor.typeKey("n", modifierFlags: .command) }
+        withoutIdleWait { editor.typeShortcut("n", modifierFlags: .command, until: "") }
         let emptyNote = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
                 (editor.value as? String)?.isEmpty == true

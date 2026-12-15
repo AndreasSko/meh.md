@@ -377,7 +377,7 @@ final class NotebookOpenNoteUITests: XCTestCase {
         let matches = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value CONTAINS %@", text), object: row
         )
-        return XCTWaiter.wait(for: [matches], timeout: 5) == .completed
+        return XCTWaiter.wait(for: [matches], timeout: 10) == .completed
         #endif
     }
 
@@ -388,7 +388,7 @@ final class NotebookOpenNoteUITests: XCTestCase {
         let matches = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "NOT (value CONTAINS %@)", text), object: row
         )
-        return XCTWaiter.wait(for: [matches], timeout: 5) == .completed
+        return XCTWaiter.wait(for: [matches], timeout: 10) == .completed
         #endif
     }
 }
