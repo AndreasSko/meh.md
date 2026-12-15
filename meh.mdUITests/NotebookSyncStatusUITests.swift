@@ -1,3 +1,4 @@
+import notify
 import XCTest
 
 final class NotebookSyncStatusUITests: XCTestCase {
@@ -155,9 +156,8 @@ final class NotebookSyncStatusUITests: XCTestCase {
 
     func testToolbarOpensStatusAndShowsActiveFilesDuringSync() throws {
         let app = makeFixture()
-        // Each phase must outlast the checks and screenshots taken in it,
-        // which can take several seconds on a slow simulator.
-        app.launchEnvironment["MEH_NOTEBOOK_SYNC_PHASE_SECONDS"] = "12"
+        // Each phase lasts until the test has checked it.
+        app.launchEnvironment["MEH_NOTEBOOK_SYNC_STEPS"] = "1"
         app.launch()
         XCTAssertTrue(
             app.buttons["notebook-sync-details"].waitForExistence(timeout: 30),
@@ -201,19 +201,22 @@ final class NotebookSyncStatusUITests: XCTestCase {
             },
             object: waitingElapsed
         )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [timerAdvanced], timeout: 30), .completed,
+            "The waiting timer should advance while iCloud is waited for"
+        )
+        endPreviewSyncPhase(app)
         let checkingHistory = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS %@", "Checking iCloud history"),
             object: status
         )
         XCTAssertEqual(
-            XCTWaiter.wait(
-                for: [timerAdvanced, checkingHistory], timeout: 30,
-                enforceOrder: true
-            ), .completed,
-            "The waiting timer should advance before remote-history checking"
+            XCTWaiter.wait(for: [checkingHistory], timeout: 30), .completed,
+            "Remote-history checking should follow the wait"
         )
         XCTAssertEqual(progress.value as? String, "20 percent complete")
         capture(app, name: "After - checking iCloud history")
+        endPreviewSyncPhase(app)
         let sending = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS %@", "Sending 3 notes"),
             object: status
@@ -257,8 +260,10 @@ final class NotebookSyncStatusUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
         assertStatusClosed(status)
         capture(app, name: "After - progress without opening status")
+        // Still uploading, so reopening shows this sync instead of starting one.
         app.buttons["notebook-sync-details"].tap()
         XCTAssertTrue(status.waitForExistence(timeout: 5))
+        endPreviewSyncPhases(app)
         let synced = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label == %@", "Synced with iCloud"),
             object: status
@@ -436,6 +441,21 @@ final class NotebookSyncStatusUITests: XCTestCase {
         hierarchy.name = "\(name) - hierarchy"
         hierarchy.lifetime = .keepAlways
         add(hierarchy)
+    }
+
+    /// Names match NotebookSyncPreviewSteps in the app.
+    private func endPreviewSyncPhase(_ app: XCUIApplication) {
+        post("step", to: app)
+    }
+
+    private func endPreviewSyncPhases(_ app: XCUIApplication) {
+        post("release", to: app)
+    }
+
+    private func post(_ signal: String, to app: XCUIApplication) {
+        let run = app.launchEnvironment["MEH_NOTEBOOK_PREVIEW_RUN"] ?? ""
+        let name = "de.andreas-sk.meh-md.preview-sync.\(signal).\(run)"
+        XCTAssertEqual(notify_post(name), UInt32(NOTIFY_STATUS_OK), "Could not post \(name)")
     }
 
     private func assertStatusClosed(_ status: XCUIElement) {
