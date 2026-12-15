@@ -27,9 +27,9 @@ them on.
      open. The text can be plain text or a regular expression. You don't
      need to write code.
    - **New Script…** opens an empty editor for a script. Paste in an
-     example script, or tap **a template** to start from a small one. If
-     the script has a mistake, the error tells you the line. Tap the error
-     to jump there.
+     example script, or tap **a template** to start from a small one. The
+     lines are numbered on the left. If the script has a mistake, the error
+     tells you the line. Tap the error to jump there.
 3. Choose where the rule runs. A new rule runs in **All Notes**. To turn
    it off in one note, open the note and use **… › Editor Display**. If
    you set the rule to **Chosen Notes** instead, it is off everywhere
