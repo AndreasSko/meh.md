@@ -415,7 +415,16 @@ final class EditorMacFormattingScrollView: NSScrollView {
         guard !positionedInitialContent, documentView != nil,
               contentView.bounds.width > 0 else { return }
         positionedInitialContent = true
-        contentView.scroll(to: .zero)
+        var origin = NSPoint.zero
+#if DEBUG
+        // The isolated store fixture captures the menu at the far end of the row.
+        let environment = ProcessInfo.processInfo.environment
+        if environment["MEH_NOTEBOOK_PREVIEW"] == "1",
+           environment["MEH_STORE_DRAFT"] == "training", let documentView {
+            origin.x = max(0, documentView.frame.width - contentView.bounds.width)
+        }
+#endif
+        contentView.scroll(to: origin)
         reflectScrolledClipView(contentView)
     }
 

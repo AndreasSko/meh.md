@@ -49,24 +49,26 @@ app environment variables for `simctl launch` with `SIMCTL_CHILD_`.
 ```sh
 Tools/AppStore/capture.sh            # iPhone, iPad and Mac
 Tools/AppStore/capture.sh iphone     # just one device
+SCREENSHOT_TEST=testReadmeScreens Tools/AppStore/capture.sh  # README only
 SCREENSHOT_TEST=testSnippetScreens \
   Tools/AppStore/capture.sh          # just one test
 ```
 
-The script builds the `meh.md Local` scheme and runs the test on its own
-simulators, named "meh shots iPhone" and "meh shots iPad", so it never
-touches a simulator another session is using. It creates them on the
-latest iOS runtime if needed, sets them to English, and sets the status bar
-to 9:41 with a full battery that is not charging. Before each run it
-removes the app, which also removes the widgets an earlier run added. The
-iPhone runs twice, the second time in dark mode for the iPhone snippets
-image. The Mac run takes over the mouse for about a minute and sizes the
-window to 1440 × 900 points, the App Store's 2880 × 1800 pixels. Scroll
-tools such as Mos and LinearMouse drop the test's synthetic scroll
-events, so the script quits them for the Mac run and reopens them after. The Mac
-set has no widget screenshot yet.
+The README command uses the original notebook without the store flag.
+The script builds meh.md iCloud Dev. The store tests enable
+`MEH_STORE_DRAFT` to use the fictional notebook in `seedStoreDraft`.
+They use dedicated English iPhone 12 Pro Max and iPad Air 11-inch
+simulators. Each run removes the dev app first to clear old widgets.
+Snippets use dark mode on both mobile devices. The shopping list also
+needs a landscape iPad capture.
 
-The script exports the attachments into `Tools/AppStore/raw/`.
+The Mac run takes over the mouse for a few minutes. The window is
+1100 × 800 points, with an extra wider capture for the iPhone sync slide.
+Run all three platforms when refreshing shared notes.
+
+A full capture starts with an empty folder and replaces `Tools/AppStore/raw/`
+only after all required inputs are present. Selecting a device or test
+keeps the other captures from the previous set.
 Logs and result bundles stay in `build/app-store-shots/`.
 
 ## App Store framing
@@ -74,11 +76,11 @@ Logs and result bundles stay in `build/app-store-shots/`.
 `Tools/AppStore/render.sh` turns the raw screenshots into the
 App Store images in `out/`. Each one gets a headline and a device frame,
 with zoomed details where a feature is small on screen. Headlines and
-layouts live in `shots.js`. Crop positions are in raw screenshot pixels,
+layouts live in `shots.js` and `wide.js`. Crops use raw screenshot pixels,
 so check them after a UI change moves things around. The script needs
 Google Chrome, which renders `template.html` headless at the exact App
-Store sizes. It skips a slide whose raw screenshots are missing and says
-which ones, so one failed capture doesn't hold up the rest.
+Store sizes. It replaces the whole output folder only after
+all three platforms render successfully.
 
 The raw screenshots in `raw/` and the images in `out/` are both
 committed. That way a headline can be changed and the set re-rendered
