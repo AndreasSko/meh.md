@@ -1,93 +1,103 @@
-// Copy and layout for every App Store screenshot.
-// *word* gets the highlighter, `code` a monospace font. Element positions are in canvas pixels,
-// relative to the area below the headline.
-
 const copy = {
-  note: {
-    h1: "Just *Markdown.*",
-    sub: "The same `**bold**` and `- lists` you already know.",
-  },
-  recents: {
-    h1: "Recent notes *and* folders.",
-    sub: "What you worked on lately, right at the top. Everything else stays sorted in your folders.",
-  },
-  sync: {
-    theme: "yellow",
-    h1: "Edit anywhere, *even offline.*",
-    sub: "Change the same note on multiple devices. Synced through iCloud, without conflicts.",
-  },
-  history: {
-    h1: "Rewrite *without worry.*",
-    sub: "Scrub back through older versions and restore any of them.",
-  },
-  snippets: {
-    h1: "*Snippets* and templates.",
-    sub: "Add things you need again and again in one tap.",
-  },
-  widgets: {
-    h1: "*Widgets.*",
-    sub: "Open pinned and recent notes right from your Home Screen.",
-  },
+  note: {h1: "Just *Markdown.*", sub: "A simple editor that feels native."},
+  sync: {theme: "yellow", h1: "Pretty *nice sync.*",
+    sub: "Your notes sync through iCloud within seconds.<br>Without yet another subscription."},
+  merge: {h1: "The *cool part:*",
+    sub: "Edit the same note on multiple devices, even offline. Your changes are merged automatically."},
+  recents: {h1: "The best of *both worlds.*",
+    sub: "I like organizing my notes in folders.<br>I also like getting to them quickly."},
+  history: {h1: "Wait… I think the<br>*first version* was better.",
+    sub: "You can always go back to an earlier state."},
+  snippets: {theme: "dark", h1: "Tired of typing<br>the same things?", sub: "That's what *snippets* are for."},
+  widgets: {h1: "*Widgets.*", sub: "Open your most important notes right from the Home Screen."},
 };
-
-// The iPhone shows the snippets screen in dark mode, for some contrast.
-const themes = { iphone: { snippets: "dark" } };
-
-const center = "left:50%;top:50%;transform:translate(-50%,-50%)";
-
-const layouts = {
-  iphone: {
-    note: [{ img: "iphone/iphone-note", frame: "phone", w: 980, css: center }],
-    recents: [{ img: "iphone/iphone-library", frame: "phone", w: 980, css: center }],
-    // The same note on the Mac and the iPhone
-    sync: [
-      { img: "mac/mac-library", frame: "mac", w: 1500, css: "left:-240px;top:110px" },
-      { img: "iphone/iphone-review", frame: "phone", w: 680, css: "right:80px;bottom:80px" },
-    ],
-    history: [{ img: "iphone/iphone-history", frame: "phone", w: 980, css: center }],
-    snippets: [{ img: "dark/iphone-snippets", frame: "phone", w: 980, css: center }],
-    // Close-up: the phone runs off the bottom edge so the widgets read large
-    widgets: [{ img: "iphone/iphone-widgets", frame: "phone", w: 1180, css: "left:50%;top:40px;transform:translateX(-50%)" }],
-  },
-  ipad: {
-    // Close-up: the iPad runs off the right and bottom edge so the text reads large
-    note: [{ img: "ipad/ipad-note", frame: "ipad", w: 2050, css: "left:200px;top:110px" }],
-    // The sidebar on its own
-    recents: [{ img: "ipad/ipad-library", crop: [0, 290, 560, 1390], scale: 1.45, plain: true, css: "left:50%;top:70px;transform:translateX(-50%)" }],
-    // Same note on two devices
-    sync: [
-      { img: "ipad/ipad-library", frame: "ipad", w: 1500, css: "left:110px;top:70px" },
-      { img: "iphone/iphone-review", frame: "phone", w: 640, css: "right:90px;bottom:90px" },
-    ],
-    // Magnified version scrubber over the device
-    history: [
-      { img: "ipad/ipad-history", frame: "ipad", w: 1500, css: center },
-      { img: "ipad/ipad-history", crop: [1060, 2515, 540, 215], scale: 2.1, css: "left:50%;bottom:150px;transform:translateX(-50%)" },
-    ],
-    // Close-up of the note and the menu, without the keyboard
-    snippets: [{ img: "ipad/ipad-snippets", crop: [545, 170, 1300, 1760], scale: 1.1, plain: true, css: "left:50%;top:60px;transform:translateX(-50%)" }],
-    widgets: [{ img: "ipad/ipad-widgets", frame: "ipad", w: 2010, css: "left:50%;top:70px;transform:translateX(-50%)" }],
-  },
-  mac: {
-    // Close-up of just the editor
-    note: [{ img: "mac/mac-note", crop: [900, 90, 1460, 1360], scale: 0.97, plain: true, css: "left:50%;top:70px;transform:translateX(-50%)" }],
-    // Magnified sidebar next to the window
-    recents: [
-      { img: "mac/mac-note", frame: "mac", w: 1900, css: "left:150px;top:60px" },
-      { img: "mac/mac-note", crop: [0, 90, 560, 1010], scale: 1.3, css: "right:200px;top:20px" },
-    ],
-    sync: [
-      { img: "mac/mac-library", frame: "mac", w: 1960, css: "left:230px;top:60px" },
-      { img: "iphone/iphone-review", frame: "phone", w: 560, css: "right:250px;bottom:70px" },
-    ],
-    history: [
-      { img: "mac/mac-history", frame: "mac", w: 2080, css: center },
-      { img: "mac/mac-history", crop: [1470, 1480, 580, 315], scale: 1.75, css: "right:330px;bottom:90px" },
-    ],
-    // Magnified snippet menu over its spot in the toolbar
-    snippets: [
-      { img: "mac/mac-snippets", frame: "mac", w: 2080, css: center },
-      { img: "mac/mac-snippets", crop: [1930, 95, 560, 265], scale: 2, css: "right:180px;top:20px" },
-    ],
-  },
-};
+const themes = {};
+const slide = new URLSearchParams(location.search).get("name");
+const phone = (img, w, top) => ({img, frame: "phone", w, css: `left:50%;top:${top}px;transform:translateX(-50%)`});
+const detail = (img, crop, scale, left, top, plain=false) =>
+  ({img, crop, scale, plain, css: `left:${left}px;top:${top}px`});
+const layouts = {iphone: {
+  note: [phone("iphone-intro", 1090, 100)],
+  sync: [
+    {img: "mac-contact", frame:"mac", w: 1580, css:"left:75px;top:90px"},
+    {img: "iphone-contact", frame:"phone", w:704, css:"left:150px;bottom:82px"},
+  ],
+  merge: [
+    {img: "ipad-milk", frame: "ipad", w: 1100, css: "left:65px;top:125px"},
+    {img: "iphone-oats", frame: "phone", w: 535, css: "right:68px;top:255px"},
+    detail("iphone-milk", [41,740.4,380,133], 1.212, 168, 568),
+    detail("iphone-oats", [41,740.4,380,133], 1.212, 750, 744),
+    detail("iphone-merged", [0,409,730,607], 1.04, 105, 1295),
+  ],
+  recents: [phone("iphone-files", 950, 75)],
+  history: [phone("iphone-versions", 970, 88),
+    detail("iphone-versions", [10,2454,1264,324], 0.925, 75, 1862, true)],
+  snippets: [phone("iphone-inserted", 1070, 114),
+    detail("iphone-snippets", [477,1277,744,434], 1.04, 445, 1510, true)],
+  widgets: [phone("iphone-widgets", 1250, 133)],
+}};
+document.head.insertAdjacentHTML("beforeend", `<style>
+  .iphone {--h1:${({recents:105,snippets:116,history:106,sync:125})[slide] || 128}px}
+  .iphone header {padding: 142px 64px 0}
+  .iphone .sub {font-size:52px;color:#494946;letter-spacing:-.012em}
+  .iphone.yellow .sub {color:#42350c}
+  .iphone .callout.plain {box-shadow:0 0 0 2px #0001,0 26px 65px #0003}
+  .iphone .phone, .iphone .ipad-frame {
+    box-shadow:0 0 0 4px #393939,0 42px 85px #0002,0 12px 28px #0002;
+  }
+  ${slide === "snippets" ? "main .callout.plain {border-radius:106px;box-shadow:0 40px 84px #000b,0 0 0 3px #ffffff30}" : ""}
+  ${slide === "merge" ? `
+    .ipad-frame {--radius:34px!important}
+    main .callout {box-shadow:0 0 0 6px var(--yellow),0 25px 65px #0002}
+  ` : ""}
+  .phone::before, .phone::after {
+    content:"";position:absolute;left:50%;transform:translateX(-50%);background:#111;
+  }
+  .phone::before {
+    top:calc(var(--bezel) - 1px);width:38%;height:2.9%;border-radius:0 0 12% 12% / 0 0 75% 75%;
+  }
+  .phone::after {
+    bottom:calc(var(--bezel) * 1.6);width:34%;height:.54%;border-radius:99px;
+  }
+  .dark .phone::after {background:white}
+  .iphone.dark header {padding-top:112px}
+  .iphone.dark .phone {box-shadow:0 0 0 4px #48484a,0 22px 65px #0006}
+  .iphone.dark .sub {opacity:1;color:#d4d4d9}
+  .dark .sub mark {color:white}
+  .dark .sub mark::after {bottom:-.12em;height:.14em}
+  .sub:empty {display:none}
+  .caption {text-align:center; font-size:54px; font-weight:650;letter-spacing:-.02em}
+  .aside {font-size:46px;font-weight:500;line-height:1.28}
+  .dark .aside {font-size:44px}
+  .stripe {background:#ffda3aaa;mix-blend-mode:multiply;transform:rotate(-1deg);border-radius:8px}
+</style>`);
+function label(html, top, left=0, width=1320, cls="") {
+  document.querySelector("main").insertAdjacentHTML("beforeend",
+    `<div class="caption ${cls}" style="top:${top}px;left:${left}px;width:${width}px">${html}</div>`);
+}
+window.addEventListener("load", () => {
+  if (device !== "iphone") return;
+  if (slide === "recents") {
+    label("With Recents, you can quickly access your latest notes<br>while everything stays organized in folders.", 2185, 0, 1320, "aside");
+  }
+  if (slide === "merge") {
+    label("After syncing", 1160, 134, 490);
+    const stage = document.querySelector("main");
+    stage.insertAdjacentHTML("beforeend", `<svg width="1320" height="1200" fill="none">
+      <path d="M398 765 V1105
+               M980 938 Q980 995 855 995 H490 Q398 995 398 1105
+               M370 1078 L398 1108 426 1078"
+        stroke="#787872" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
+    for (const [x,y,w,h] of [[274,1718,111,26],[274,1816,206,26]]) {
+      stage.insertAdjacentHTML("beforeend",
+        `<div class="stripe" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"></div>`);
+    }
+    label("🤓 For the nerds out there: It's CRDTs under the hood<br>(pretty cool, I think..)", 2010, 0, 1320, "aside");
+  }
+  if (slide === "snippets") {
+    label("Even today's date can<br>be added automatically.", 681, 626, 536, "aside");
+    document.querySelector("main").insertAdjacentHTML("beforeend", `<svg width="1320" height="850" fill="none">
+      <path d="M653 742 Q560 650 340 725 L320 740 M332 705 L316 742 357 751 M195 801 L323 798"
+        stroke="#ffd83a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
+  }
+});

@@ -282,7 +282,11 @@ enum NotebookUITestFixture: String, CaseIterable {
         // history API these fixtures need.
         case .readme:
             #if !NOTEBOOK_PERFORMANCE_HOST
-            try await seedReadme(replica)
+            if let variant = ProcessInfo.processInfo.environment["MEH_STORE_DRAFT"] {
+                try await seedStoreDraft(replica, variant: variant)
+            } else {
+                try await seedReadme(replica)
+            }
             #endif
         case .trees:
             for name in ["Alder", "Birch", "Cedar", "Dogwood", "Elm", "Fir"] {
@@ -682,6 +686,158 @@ enum NotebookUITestFixture: String, CaseIterable {
                 .move(rome, to: oldTrips),
             ],
         ])
+    }
+
+    private func seedStoreDraft(_ replica: NotebookReplica, variant: String) async throws {
+        let inbox = try await replica.createFolder(name: "Inbox")
+        try await replica.setDefaultNewNoteParentID(inbox)
+        let projects = try await replica.createFolder(name: "1 - Projects")
+        let areas = try await replica.createFolder(name: "2 - Areas")
+        let resources = try await replica.createFolder(name: "3 - Resources")
+        _ = try await replica.createFolder(name: "4 - Archive")
+        let project = try await replica.createFolder(name: "meh.md", parentID: projects)
+        for title in ["Ideas", "Bugs"] {
+            _ = try await replica.createNote(name: title + ".md", text: "", parentID: project)
+        }
+        let intro = try await replica.createNote(name: "meh.md.md", text: """
+            The notes app I've always wanted.
+
+            ## Must have
+            - [x] Markdown
+            - [x] Native iPhone, iPad and Mac apps
+            - [x] Really good iCloud sync
+            - [x] Works offline
+            - [x] Folders AND recent notes
+            - [x] No extra account or subscription
+
+            ## Nice to have
+            - [x] Version history
+            - [x] Snippets and templates
+            - [x] Widgets
+
+            ## Open
+            - [ ] Finish the App Store screenshots
+
+            [[Ideas]] · [[Bugs]]
+            """, parentID: project)
+        // A talkative first draft followed by the working notes kept below it.
+        let first = """
+            ## Make time
+
+            When I say we should catch up, I want to suggest a day. If I have half an hour for coffee, that’s enough.
+
+            Leave a few evenings free. I’d like to be able to say yes when someone calls on short notice.
+
+            ## Keep learning
+
+            I like working things out on my own. I also remember how much easier my first week was because someone pulled up a chair next to me.
+
+            I want to keep enough time and energy for other people, too.
+
+            When I figure something out, I want to pass it on.
+
+            ## Notes
+
+            - Help others grow
+              - Notice what they’re good at
+              - Teach them what I know
+              - Be happy when they get better at it than me
+            - Stay in touch
+              - See [[Project Staying in Touch]]
+
+            ### If I had no limits
+
+            - Coffee with someone different every day
+            - Invite friends over more often
+            - Learn every calisthenics skill
+              - Finally hold a full planche
+            - Visit friends around the world
+
+            ### My roles
+            - Friend
+            - Developer
+            - Mentor
+            """
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: .now)
+        func revision(_ daysAgo: Int, _ hour: Int, _ minute: Int, _ text: String) -> NotebookReplica.FixtureEdit {
+            let date = calendar.date(byAdding: .day, value: -daysAgo, to: day)!
+            return .init(date: calendar.date(bySettingHour: hour, minute: minute, second: 0, of: date)!, text: text)
+        }
+        let sections = first.components(separatedBy: "\n\n")
+        var edits = sections.indices.dropLast().map { index in
+            revision(4 + (sections.count - index) * 2, 9, 10,
+                     sections.prefix(index + 1).joined(separator: "\n\n"))
+        }
+        let planche = "Finally hold a full planche"
+        let second = first.replacingOccurrences(of: planche, with: "Train twice a week")
+        edits += [
+            revision(3, 17, 15, first.replacingOccurrences(of: planche, with: "Work on holds")),
+            revision(1, 8, 50, first),
+            revision(1, 11, 12, second),
+            revision(1, 19, 35, second.components(separatedBy: "## Notes")[0]),
+        ]
+        let history = try await replica.createNote(name: "Mission Statement.md", history: edits, parentID: areas)
+        let items = variant == "milk" ? ["Milk"] : variant == "oats" ? ["Oatmeal"] : ["Milk", "Oatmeal"]
+        let shopping = try await replica.createNote(name: "Shopping.md",
+            text: (["Bananas", "Greek yoghurt"] + items).map { "- [ ] " + $0 }.joined(separator: "\n"),
+            parentID: inbox)
+        let snippets = try await replica.createFolder(name: "Snippets", parentID: resources)
+        for (name, exercises) in [
+            ("Push", ["Straight Bar Dips", "Iron Cross", "Elevated Pike PushUps", "Ring Dips",
+                      "Ring Flys", "Ring PushUps", "Hanging Max Out", "Bodyweight Squats"]),
+            ("Pull", ["One Arm PullUps", "PullUps", "Ring Rows", "Ring Chin-ups", "Hanging Max Out"]),
+            ("Leg Day", ["Bulgarian Split Squats", "Nordic Hamstring Curls", "Box Jumps"]),
+        ] {
+            let text = "{{date:short}} - " + name + ":\n" + exercises.map { "- " + $0 + ": " }.joined(separator: "\n")
+            _ = try await replica.createNote(name: name + ".md", text: text, parentID: snippets)
+        }
+        try await replica.setSnippetSource(snippets, enabled: true)
+        let training = try await replica.createNote(name: "Training Log 2026.md", text: """
+            06.12 - Leg Day:
+            - Bulgarian Split Squats: 14l(32kg), 14r(32kg)
+            - Nordic Hamstring Curls: 8, 7
+            - Box Jumps: 8, 8, 7
+
+            08.12 - Pull:
+            - One Arm PullUps: 5l, 5r, 3l, 3r
+            - PullUps (+40kg): 8, 7
+            - Ring Rows: 20
+            - Ring Chin-ups (+32kg): 8, 8
+            - Hanging Max Out: 40s, 30s
+
+
+            """, parentID: areas)
+        let diary = try await replica.createNote(name: "Diary.md", text: "Sunday. First snow this year.", parentID: areas)
+        let goals = try await replica.createNote(name: "Today's Goals.md",
+            text: "- [x] Call grandma\n- [x] Pick up parcel\n- [ ] Ring workout\n- [ ] Finish the screenshots", parentID: areas)
+        let pad = try await replica.createNote(name: "Scratchpad.md", text: "Desk 142 × 68 cm\nSpare key?", parentID: areas)
+        let contact = try await replica.createNote(name: "Project Staying in Touch.md", text: """
+            ## This week
+            - [x] Coffee break with Jude
+            - [ ] Who to go for lunch with?
+            - [ ] Ask Ben about Saturday
+
+            ## Overdue
+            - Simon & Laura
+            - Daniel
+            - Sarah
+            - Chris
+
+            ## Ideas
+            - Bouldering!
+            - Brunch
+            - Go for a walk
+            - Broadcasting on Monday?
+            """, parentID: areas)
+        if variant == "contact" {
+            for id in [shopping, goals, diary, training, contact] {
+                try await replica.recordRecentActivity(for: id)
+            }
+            return
+        }
+        let recent = variant == "library" ? [shopping, goals, diary, training, pad] : [history, shopping, intro, training]
+        for id in recent { try await replica.recordRecentActivity(for: id) }
     }
 
     private func seedReadme(_ replica: NotebookReplica) async throws {
