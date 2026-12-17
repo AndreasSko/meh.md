@@ -226,7 +226,7 @@ struct EditorWritingControls: View {
     }
 
     private func commandButton(
-        _ title: String,
+        _ title: LocalizedStringKey,
         systemImage: String,
         command: MarkdownEditingCommand
     ) -> some View {

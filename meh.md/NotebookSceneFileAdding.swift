@@ -73,7 +73,7 @@ extension NotebookSceneState {
     /// As with Trash, VoiceOver users keep the notice until they move on.
     private func offerUndo(for notice: NotebookFileAddedNotice) {
         fileAddedNotice = notice
-        AccessibilityNotification.Announcement("\(notice.message). Undo available.").post()
+        AccessibilityNotification.Announcement(String(localized: "\(notice.message). Undo available.")).post()
         #if os(iOS)
         let isVoiceOverRunning = UIAccessibility.isVoiceOverRunning
         #else

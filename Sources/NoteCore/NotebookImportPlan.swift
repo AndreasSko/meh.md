@@ -69,9 +69,9 @@ public enum NotebookImportScannerError: Error, Equatable, Sendable,
     public var errorDescription: String? {
         switch self {
         case .invalidName(let path):
-            "\(path) has a name that cannot be imported. Rename it and try again."
+            String(localized: "\(path) has a name that cannot be imported. Rename it and try again.")
         case .invalidUTF8(let path):
-            "\(path) is not valid UTF-8 Markdown. Save it as UTF-8 and try again."
+            String(localized: "\(path) is not valid UTF-8 Markdown. Save it as UTF-8 and try again.")
         }
     }
 }

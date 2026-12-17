@@ -155,7 +155,7 @@ final class NotebookSearchState {
                 preparationKey = nil
             }
             guard request == generation else { return }
-            self.error = "Search couldn’t read this notebook. Try again."
+            self.error = String(localized: "Search couldn’t read this notebook. Try again.")
         }
     }
 

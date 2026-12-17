@@ -17,13 +17,13 @@ public enum NotebookMarkdownBackupError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidRetentionCount:
-            "Keep at least one backup."
+            String(localized: "Keep at least one backup.")
         case .invalidCatalog:
-            "The saved notebook catalog changed while preparing the backup."
+            String(localized: "The saved notebook catalog changed while preparing the backup.")
         case .reservedName:
-            "A notebook item uses a name reserved for backup metadata."
+            String(localized: "A notebook item uses a name reserved for backup metadata.")
         case .verificationFailed:
-            "The backup files did not match the saved notes."
+            String(localized: "The backup files did not match the saved notes.")
         }
     }
 }

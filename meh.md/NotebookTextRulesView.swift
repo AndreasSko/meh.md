@@ -536,7 +536,7 @@ struct NotebookTextLinkRuleEditor: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle(link.name.isEmpty ? "Link Rule" : link.name)
+            .navigationTitle(link.name.isEmpty ? String(localized: "Link Rule") : link.name)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {

@@ -190,29 +190,29 @@ struct NotebookNoticeDetails: View {
             switch notice.kind {
             case .names:
                 if let selection, case .name(let name) = selection.value {
-                    primary("Keep \u{201C}\(selection.label)\u{201D}") {
+                    primary(String(localized: "Keep \u{201C}\(selection.label)\u{201D}")) {
                         scene.keepName(name, for: placement.item.id)
                     }
                 }
             case .folders:
                 if let selection, case .parent(let parentID) = selection.value {
-                    primary(parentID == nil ? "Keep at Top Level" : "Keep in \(selection.label)") {
+                    primary(parentID == nil ? String(localized: "Keep at Top Level") : String(localized: "Keep in \(selection.label)")) {
                         scene.keepParent(parentID, for: placement.item.id)
                     }
                 }
                 // Also the way out when every folder it was moved to is gone.
-                secondary("Move To\u{2026}") {
+                secondary(String(localized: "Move To\u{2026}")) {
                     scene.beginMoving([placement.item.id])
                 }
             case .folderLoop, .folderGone:
-                primary("Keep Here") {
+                primary(String(localized: "Keep Here")) {
                     scene.keepParent(placement.parentID, for: placement.item.id)
                 }
-                secondary("Move To\u{2026}") {
+                secondary(String(localized: "Move To\u{2026}")) {
                     scene.beginMoving([placement.item.id])
                 }
             case .sameName:
-                primary("Rename\u{2026}") {
+                primary(String(localized: "Rename\u{2026}")) {
                     scene.beginRenaming(placement)
                 }
             }

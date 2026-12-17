@@ -19,21 +19,21 @@ public enum NotebookReplicaError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .notJoined:
-            "This notebook is not ready yet."
+            String(localized: "This notebook is not ready yet.")
         case .busy:
-            "The notebook is updating. Try again in a moment."
+            String(localized: "The notebook is updating. Try again in a moment.")
         case .catalogNeedsRecovery:
-            "The notebook catalog needs recovery."
+            String(localized: "The notebook catalog needs recovery.")
         case .catalogUnavailable:
-            "The notebook catalog is unavailable."
+            String(localized: "The notebook catalog is unavailable.")
         case .noteUnavailable:
-            "This note is unavailable."
+            String(localized: "This note is unavailable.")
         case .permanentlyDeleted:
-            "This note was permanently deleted."
+            String(localized: "This note was permanently deleted.")
         case .pinLimitReached:
-            "Unpin a note before pinning another."
+            String(localized: "Unpin a note before pinning another.")
         case .resetPending:
-            "Restart meh.md to finish resetting local storage."
+            String(localized: "Restart meh.md to finish resetting local storage.")
         }
     }
 }
@@ -56,11 +56,11 @@ public enum NotebookDeletionError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidSelection:
-            "The permanent deletion selection is invalid."
+            String(localized: "The permanent deletion selection is invalid.")
         case .notebookIdentityMismatch:
-            "The deletion selection belongs to another notebook."
+            String(localized: "The deletion selection belongs to another notebook.")
         case .itemNoLongerInTrash:
-            "An item in the selection is no longer in Trash. Review the selection again."
+            String(localized: "An item in the selection is no longer in Trash. Review the selection again.")
         }
     }
 }

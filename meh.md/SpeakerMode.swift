@@ -1137,7 +1137,7 @@ private enum SpeakerScreenAwake {
         #else
         if keepsAwake, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(
-                options: .idleDisplaySleepDisabled, reason: "Speaker Mode timer is running"
+                options: .idleDisplaySleepDisabled, reason: String(localized: "Speaker Mode timer is running")
             )
         } else if !keepsAwake, let current = activity {
             ProcessInfo.processInfo.endActivity(current)

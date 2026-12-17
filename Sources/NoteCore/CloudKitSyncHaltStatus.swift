@@ -48,7 +48,7 @@ struct CloudKitStateWriteFailure: Error, LocalizedError {
     let underlyingError: any Error
 
     var errorDescription: String? {
-        "Could not save iCloud sync progress: \(underlyingError.localizedDescription)"
+        String(localized: "Could not save iCloud sync progress: \(underlyingError.localizedDescription)")
     }
 
     var isRecoverable: Bool {
@@ -83,7 +83,7 @@ struct CloudKitSavedRecordsFailedVerification: Error, LocalizedError {
     let underlyingError: any Error
 
     var errorDescription: String? {
-        "Saved iCloud sync data failed a check and will be fetched again."
+        String(localized: "Saved iCloud sync data failed a check and will be fetched again.")
     }
 }
 
@@ -101,7 +101,7 @@ final class CloudKitSavedRecordsCheck: Sendable {
 
 struct CloudKitRetiredTransportError: Error, LocalizedError {
     var errorDescription: String? {
-        "This iCloud sync connection has been replaced."
+        String(localized: "This iCloud sync connection has been replaced.")
     }
 }
 

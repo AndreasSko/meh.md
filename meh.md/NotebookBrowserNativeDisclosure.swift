@@ -83,7 +83,7 @@ struct NotebookNativeDisclosureButton: NSViewRepresentable {
         private var isExpanded: Bool?
 
         override func accessibilityValue() -> Any? {
-            isExpanded == true ? "Expanded" : "Collapsed"
+            isExpanded == true ? String(localized: "Expanded") : String(localized: "Collapsed")
         }
 
         func updateExpansion(_ expanded: Bool, notifying: Bool) {

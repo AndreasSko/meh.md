@@ -15,15 +15,15 @@ enum NotebookSyncStorage: String, CaseIterable, Identifiable, Codable, Sendable 
         switch self {
         case .iCloud: "iCloud"
         case .s3: "S3"
-        case .off: "this device"
+        case .off: String(localized: "this device")
         }
     }
 
     var title: String {
         switch self {
         case .iCloud: "iCloud"
-        case .s3: "S3 Storage"
-        case .off: "Off"
+        case .s3: String(localized: "S3 Storage")
+        case .off: String(localized: "Off")
         }
     }
 }
@@ -122,7 +122,7 @@ struct NotebookSyncStorageStore {
     struct KeychainError: Error, LocalizedError {
         let status: OSStatus
         var errorDescription: String? {
-            "The S3 access key could not be read from the keychain (\(status))."
+            String(localized: "The S3 access key could not be read from the keychain (\(status)).")
         }
     }
 

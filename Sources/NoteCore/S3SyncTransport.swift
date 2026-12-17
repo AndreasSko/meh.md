@@ -117,7 +117,7 @@ public actor S3SyncTransport: SyncTransport {
         }
         try await writeFormatIfMissing()
         guard let seed = try await loadSeed() else {
-            throw SyncError.unavailable("The S3 storage did not keep the notebook.")
+            throw SyncError.unavailable(String(localized: "The S3 storage did not keep the notebook."))
         }
         return seed
     }
@@ -656,7 +656,7 @@ public actor S3SyncTransport: SyncTransport {
                 await diagnostics?("s3_device_id_renewed", [:])
             }
         }
-        throw SyncError.unavailable("The S3 storage did not accept a new sync log entry.")
+        throw SyncError.unavailable(String(localized: "The S3 storage did not accept a new sync log entry."))
     }
 
     /// The stored catalog snapshots merged, for counting what a folder holds.
@@ -734,7 +734,7 @@ public actor S3SyncTransport: SyncTransport {
             data = try await client.get(seedKey)
         }
         guard let data else {
-            throw SyncError.unavailable("The S3 storage did not keep the notebook.")
+            throw SyncError.unavailable(String(localized: "The S3 storage did not keep the notebook."))
         }
         guard try Self.decodeSeed(data).notebookID == seed.notebookID else {
             // Another notebook was set up here. Nothing more is written; the
