@@ -42,11 +42,11 @@ public enum NotebookTemplateError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .sourceUnavailable: "This template is no longer available."
+        case .sourceUnavailable: String(localized: "This template is no longer available.")
         case .destinationUnavailable:
-            "The template's destination folder is unavailable. Choose another folder."
+            String(localized: "The template's destination folder is unavailable. Choose another folder.")
         case .unsupportedVariable(let variable):
-            "Unknown filename variable \(variable). Use {{date}}, {{time}}, or {{template}}."
+            String(localized: "Unknown filename variable \(variable). Use {{date}}, {{time}}, or {{template}}.")
         }
     }
 }

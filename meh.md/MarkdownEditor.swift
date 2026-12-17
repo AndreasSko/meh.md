@@ -3358,16 +3358,16 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         // Titles list the styles while ⌘ is held; the Mac shows the same
         // shortcuts in its Format menu.
         let commands: [(String, String, UIKeyModifierFlags, Selector)] = [
-            ("Indent", "\t", [], #selector(indentMarkdown)),
-            ("Outdent", "\t", .shift, #selector(outdentMarkdown)),
-            ("Bold", "b", .command, #selector(boldMarkdown)),
-            ("Italic", "i", .command, #selector(italicMarkdown)),
-            ("Strikethrough", "x", [.command, .shift], #selector(strikethroughMarkdown)),
-            ("Highlight", "e", [.command, .shift], #selector(highlightMarkdown)),
-            ("Inline Code", "c", [.command, .shift], #selector(codeMarkdown)),
-            ("Link", "k", .command, #selector(linkMarkdown)),
-            ("Heading", "h", [.command, .shift], #selector(headingMarkdown)),
-            ("Check or Uncheck Task", "t", [.command, .shift], #selector(toggleTaskMarkdown)),
+            (String(localized: "Indent"), "\t", [], #selector(indentMarkdown)),
+            (String(localized: "Outdent"), "\t", .shift, #selector(outdentMarkdown)),
+            (String(localized: "Bold"), "b", .command, #selector(boldMarkdown)),
+            (String(localized: "Italic"), "i", .command, #selector(italicMarkdown)),
+            (String(localized: "Strikethrough"), "x", [.command, .shift], #selector(strikethroughMarkdown)),
+            (String(localized: "Highlight"), "e", [.command, .shift], #selector(highlightMarkdown)),
+            (String(localized: "Inline Code"), "c", [.command, .shift], #selector(codeMarkdown)),
+            (String(localized: "Link"), "k", .command, #selector(linkMarkdown)),
+            (String(localized: "Heading"), "h", [.command, .shift], #selector(headingMarkdown)),
+            (String(localized: "Check or Uncheck Task"), "t", [.command, .shift], #selector(toggleTaskMarkdown)),
         ]
         return linkCompletionKeyCommands + (super.keyCommands ?? []) + commands.map {
             title, input, flags, action in

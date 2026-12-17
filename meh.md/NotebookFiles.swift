@@ -16,8 +16,9 @@ enum NotebookFiles {
     /// "2 notes, 1 file and 1 folder", for a deletion's confirmation.
     static func deletionCounts(_ kinds: [NotebookItemKind]) -> String {
         let parts: [(NotebookItemKind, String, String)] = [
-            (.note, "note", "notes"), (.attachment, "file", "files"),
-            (.folder, "folder", "folders"),
+            (.note, String(localized: "note"), String(localized: "notes")),
+            (.attachment, String(localized: "file"), String(localized: "files")),
+            (.folder, String(localized: "folder"), String(localized: "folders")),
         ]
         let counts = parts.compactMap { kind, one, many -> String? in
             let count = kinds.count { $0 == kind }
@@ -25,7 +26,7 @@ enum NotebookFiles {
         }
         guard let last = counts.last else { return "" }
         return counts.count == 1 ? last
-            : counts.dropLast().joined(separator: ", ") + " and " + last
+            : counts.dropLast().joined(separator: ", ") + String(localized: " and ") + last
     }
 
     /// What a rename selects: the name without its extension, as Finder
@@ -214,12 +215,12 @@ struct NotebookFileSyncStatusView: View {
                         Text("\(waiting - 1) more files waiting to upload")
                     }
                 } else if waiting > 0 {
-                    Text(waiting == 1 ? "1 file waiting to upload"
-                         : "\(waiting) files waiting to upload")
+                    Text(waiting == 1 ? String(localized: "1 file waiting to upload")
+                         : String(localized: "\(waiting) files waiting to upload"))
                 }
                 if !failed.isEmpty {
-                    Label(failed.count == 1 ? "1 file couldn’t upload"
-                          : "\(failed.count) files couldn’t upload",
+                    Label(failed.count == 1 ? String(localized: "1 file couldn’t upload")
+                          : String(localized: "\(failed.count) files couldn’t upload"),
                           systemImage: "exclamationmark.triangle")
                     ForEach(failed, id: \.key) { id, reason in
                         Text(verbatim: "\(name(id)) · \(reason)")

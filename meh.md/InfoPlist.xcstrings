@@ -1,0 +1,45 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSLocalNetworkUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn du unter „Einstellungen“ › „Sync & Backups“ einen S3-Speicher in deinem lokalen Netzwerk einrichtest, synchronisiert meh.md deine Notizen damit, zum Beispiel mit einem MinIO-Server."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "meh.md syncs your notes with S3 storage on your local network, such as a MinIO server, when you set it up in Settings › Sync."
+          }
+        }
+      }
+    },
+    "New Note" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Notiz"
+          }
+        }
+      }
+    },
+    "New from Template" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu aus Vorlage"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

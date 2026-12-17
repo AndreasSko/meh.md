@@ -22,15 +22,15 @@ public enum NotebookBrowserChangeError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidSelection:
-            "The selected notebook items can no longer be changed."
+            String(localized: "The selected notebook items can no longer be changed.")
         case .invalidDestination:
-            "The destination folder can no longer accept these items."
+            String(localized: "The destination folder can no longer accept these items.")
         case .notebookIdentityMismatch:
-            "This undo operation belongs to another notebook."
+            String(localized: "This undo operation belongs to another notebook.")
         case .staleUndo:
-            "These items changed elsewhere. Review them before trying again."
+            String(localized: "These items changed elsewhere. Review them before trying again.")
         case .undoUnavailable:
-            "This change cannot be undone safely."
+            String(localized: "This change cannot be undone safely.")
         }
     }
 }

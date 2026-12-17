@@ -407,9 +407,7 @@ struct NotebookTrashView: View {
         let counts = NotebookFiles.deletionCounts(selection.items.map(\.kind))
         let names = selection.items.prefix(5).map(\.name).joined(separator: ", ")
         let remainder = selection.items.count > 5 ? ", …" : ""
-        return "Delete \(counts): \(names)\(remainder)? "
-            + "This cannot be undone. Other devices remove these items when they sync. "
-            + "Original files you imported are kept."
+        return String(localized: "Delete \(counts): \(names)\(remainder)? This cannot be undone. Other devices remove these items when they sync. Original files you imported are kept.")
     }
 
     private func perform(_ operation: @escaping @MainActor () async throws -> Void) {

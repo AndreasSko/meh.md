@@ -40,13 +40,13 @@ struct NotebookStorageMismatchView: View {
             Text(message)
                 .foregroundStyle(.secondary)
             option(
-                .combine, title: "Combine Notebooks",
-                detail: "Keep both. This device’s notes go into a folder named “\(workspace.combineFolderName)”. Notes that are in both are merged."
+                .combine, title: String(localized: "Combine Notebooks"),
+                detail: String(localized: "Keep both. This device’s notes go into a folder named “\(workspace.combineFolderName)”. Notes that are in both are merged.")
             )
             .accessibilityIdentifier("sync-mismatch-combine")
             option(
-                .useStored, title: "Use the Notes in \(storageTitle)",
-                detail: "Show only the stored notebook. This device’s notes are kept in a backup."
+                .useStored, title: String(localized: "Use the Notes in \(storageTitle)"),
+                detail: String(localized: "Show only the stored notebook. This device’s notes are kept in a backup.")
             )
             .accessibilityIdentifier("sync-mismatch-use-stored")
             if let errorMessage {
@@ -85,11 +85,11 @@ struct NotebookStorageMismatchView: View {
     private var storageTitle: String { workspace.syncStorage.title }
 
     private var message: String {
-        let ask = "Choose what happens to the notes on this device."
+        let ask = String(localized: "Choose what happens to the notes on this device.")
         switch mismatch.noteCount {
         case nil: return ask
-        case 1: return "It holds 1 note. " + ask
-        case let count?: return "It holds \(count) notes. " + ask
+        case 1: return String(localized: "It holds 1 note. ") + ask
+        case let count?: return String(localized: "It holds \(count) notes. ") + ask
         }
     }
 
@@ -344,13 +344,13 @@ struct NotebookS3SettingsView: View {
 
     private func reviewFootnote(_ report: S3ConnectionReport) -> String {
         if workspace.storedNotebook(report.existingNotebookID) == .different {
-            return "Nothing changes until you choose."
+            return String(localized: "Nothing changes until you choose.")
         }
-        if isActive { return "This device then uploads what the new location is missing." }
+        if isActive { return String(localized: "This device then uploads what the new location is missing.") }
         let current = workspace.syncStorage
         return current == .off
-            ? "A backup is made first."
-            : "A backup is made first. Your \(current.name) copy stays as it is."
+            ? String(localized: "A backup is made first.")
+            : String(localized: "A backup is made first. Your \(current.name) copy stays as it is.")
     }
 
     private func location(of configuration: S3SyncConfiguration) -> String {
@@ -360,40 +360,40 @@ struct NotebookS3SettingsView: View {
 
     private func findings(for report: S3ConnectionReport, location: String) -> [Finding] {
         var result = [Finding(
-            text: "Connected to \(location)", symbol: "checkmark.circle.fill", color: .green
+            text: String(localized: "Connected to \(location)"), symbol: "checkmark.circle.fill", color: .green
         )]
-        let notes = report.existingNoteCount == 1 ? "1 note" : "\(report.existingNoteCount) notes"
+        let notes = report.existingNoteCount == 1 ? String(localized: "1 note") : String(localized: "\(report.existingNoteCount) notes")
         switch workspace.storedNotebook(report.existingNotebookID) {
         case .none:
             result.append(Finding(
-                text: "The folder is empty. This device’s notes will be uploaded.",
+                text: String(localized: "The folder is empty. This device’s notes will be uploaded."),
                 symbol: "arrow.up.circle.fill", color: .accentColor
             ))
         case .same:
             result.append(Finding(
-                text: "Your notebook is already stored here.",
+                text: String(localized: "Your notebook is already stored here."),
                 symbol: "checkmark.circle.fill", color: .green
             ))
         case .joins:
             result.append(Finding(
-                text: "It holds a notebook with \(notes). This device joins it and keeps its own notes.",
+                text: String(localized: "It holds a notebook with \(notes). This device joins it and keeps its own notes."),
                 symbol: "arrow.triangle.merge", color: .accentColor
             ))
         case .different:
             result.append(Finding(
-                text: "It holds another notebook with \(notes). Next, you choose whether to combine them.",
+                text: String(localized: "It holds another notebook with \(notes). Next, you choose whether to combine them."),
                 symbol: "rectangle.stack.badge.plus", color: .accentColor
             ))
         }
         if !report.supportsConditionalWrites {
             result.append(Finding(
-                text: "This storage can’t stop two devices from setting up at once. Set up one device first.",
+                text: String(localized: "This storage can’t stop two devices from setting up at once. Set up one device first."),
                 symbol: "exclamationmark.triangle.fill", color: .orange
             ))
         }
         if configuration.usesUnencryptedConnection {
             result.append(Finding(
-                text: "Not encrypted (http). Use it only on a network you trust.",
+                text: String(localized: "Not encrypted (http). Use it only on a network you trust."),
                 symbol: "exclamationmark.triangle.fill", color: .orange
             ))
         }
@@ -478,7 +478,7 @@ struct NotebookS3SettingsView: View {
 
     private static func message(for error: any Error) -> String {
         if error is URLError || (error as NSError).domain == NSURLErrorDomain {
-            return "The server can’t be reached. Check the address and your connection."
+            return String(localized: "The server can’t be reached. Check the address and your connection.")
         }
         if case .requestFailed = error as? S3SyncTransportError {
             let presentation = SyncFailurePresentation(
@@ -486,8 +486,8 @@ struct NotebookS3SettingsView: View {
             )
             // Errors without a specific explanation keep the code the
             // service answered with, which helps more than a generic text.
-            let title = String(localized: presentation.title)
-            if title != "Sync failed", title != "Can't reach S3" {
+            let title = presentation.title.key
+            if title != "Sync failed", title != "Can't reach %@" {
                 return String(localized: presentation.message)
             }
         }

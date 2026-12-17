@@ -75,8 +75,8 @@ final class NotebookPictureViewer: UIViewController, UIScrollViewDelegate,
         scrollView.addSubview(imageView)
         shareButton.isEnabled = false
 
-        configure(closeButton, symbol: "xmark", label: "Close", action: #selector(close))
-        configure(shareButton, symbol: "square.and.arrow.up", label: "Share",
+        configure(closeButton, symbol: "xmark", label: String(localized: "Close"), action: #selector(close))
+        configure(shareButton, symbol: "square.and.arrow.up", label: String(localized: "Share"),
                   action: #selector(share))
         let guide = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([

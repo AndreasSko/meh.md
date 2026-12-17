@@ -227,10 +227,10 @@ private struct NotebookStorageNoteLink: View {
             NotebookStorageValueRow(
                 title: nil, name: NotebookNoteName.title(from: document.name),
                 value: storageBytes(document.totalBytes),
-                subtitle: document.isInTrash ? "Trash"
+                subtitle: document.isInTrash ? String(localized: "Trash")
                     // A top-level note's path is just its own name.
                     : (document.path.isEmpty || document.path == document.name
-                        ? "Top Level" : document.path),
+                        ? String(localized: "Top Level") : document.path),
                 color: nil
             )
         }

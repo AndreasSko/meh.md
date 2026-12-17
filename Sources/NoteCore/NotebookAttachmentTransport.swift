@@ -34,11 +34,11 @@ public enum NotebookAttachmentTransferError: Error, Equatable, Sendable, Localiz
     public var errorDescription: String? {
         switch self {
         case .notUploaded:
-            "This file hasn’t been uploaded from the device that added it yet."
+            String(localized: "This file hasn’t been uploaded from the device that added it yet.")
         case .tooLarge:
-            "Too large for the sync storage."
+            String(localized: "Too large for the sync storage.")
         case .unexpectedResponse:
-            "The sync storage sent an unexpected reply for this file."
+            String(localized: "The sync storage sent an unexpected reply for this file.")
         }
     }
 }

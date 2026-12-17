@@ -72,7 +72,20 @@ enum NotebookNoteName {
         for title: String,
         existingNames: some Sequence<String>
     ) -> String {
-        uniqueFilename(stem: "\(title) (Restored)", existingNames: existingNames)
+        let reserved = Set(existingNames.map(collisionKey))
+        var prefix = title
+        var attempt = 1
+        while true {
+            let ending = attempt == 1 ? ".md" : " \(attempt).md"
+            let candidate = String(localized: "\(prefix) (Restored)") + ending
+            // Keep the localized marker and collision number intact.
+            if candidate.utf8.count > 255 && !prefix.isEmpty {
+                prefix.removeLast()
+                continue
+            }
+            if !reserved.contains(collisionKey(candidate)) { return candidate }
+            attempt += 1
+        }
     }
 
     nonisolated private static func uniqueFilename(

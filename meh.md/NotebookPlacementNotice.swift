@@ -50,11 +50,11 @@ struct NotebookPlacementNotice: Equatable {
     /// The few words on the mark beside the item.
     var mark: String {
         switch kind {
-        case .names(let names): "\(names.count) names"
-        case .folders(let folders): "\(folders.count) places"
-        case .folderLoop: "Moved out"
-        case .folderGone: "Folder gone"
-        case .sameName: "Same name"
+        case .names(let names): String(localized: "\(names.count) names")
+        case .folders(let folders): String(localized: "\(folders.count) places")
+        case .folderLoop: String(localized: "Moved out")
+        case .folderGone: String(localized: "Folder gone")
+        case .sameName: String(localized: "Same name")
         }
     }
 
@@ -69,36 +69,34 @@ struct NotebookPlacementNotice: Equatable {
 
     var title: String {
         switch kind {
-        case .names: "Two names for one \(noun)"
-        case .folders: "Moved to two folders"
-        case .folderLoop: "Folders moved into each other"
-        case .folderGone: "Its folder is gone"
-        case .sameName: "Two items with one name"
+        case .names: String(localized: "Two names for one \(noun)")
+        case .folders: String(localized: "Moved to two folders")
+        case .folderLoop: String(localized: "Folders moved into each other")
+        case .folderGone: String(localized: "Its folder is gone")
+        case .sameName: String(localized: "Two items with one name")
         }
     }
 
     var message: String {
         switch kind {
         case .names:
-            "This \(noun) was renamed on two devices at the same time. Which name should it keep?"
+            String(localized: "This \(noun) was renamed on two devices at the same time. Which name should it keep?")
         case .folders:
-            "This \(noun) was moved on two devices at the same time. Where should it live?"
+            String(localized: "This \(noun) was moved on two devices at the same time. Where should it live?")
         case .folderLoop:
-            "Two folders were moved into each other on two devices at the same time, "
-                + "so this one was moved to the top level."
+            String(localized: "Two folders were moved into each other on two devices at the same time, so this one was moved to the top level.")
         case .folderGone:
-            "The folder it was in was deleted on another device, so it shows at the top level for now."
+            String(localized: "The folder it was in was deleted on another device, so it shows at the top level for now.")
         case .sameName:
-            "Another item in this folder is called \u{201C}\(NotebookNoteName.title(from: shownName))\u{201D}. "
-                + "Give this \(noun) a new name to tell them apart."
+            String(localized: "Another item in this folder is called \u{201C}\(NotebookNoteName.title(from: shownName))\u{201D}. Give this \(noun) a new name to tell them apart.")
         }
     }
 
     private var noun: String {
         switch itemKind {
-        case .folder: "folder"
-        case .attachment: "file"
-        case .note: "note"
+        case .folder: String(localized: "folder")
+        case .attachment: String(localized: "file")
+        case .note: String(localized: "note")
         }
     }
 
@@ -130,14 +128,14 @@ struct NotebookPlacementNotice: Equatable {
                 let isShown = parentID == shownParentID
                 guard let parentID else {
                     return Choice(
-                        value: .parent(nil), label: "Top level", isShown: isShown,
+                        value: .parent(nil), label: String(localized: "Top level"), isShown: isShown,
                         isAvailable: true)
                 }
                 let folder = placements.first {
                     $0.item.id == parentID && $0.item.kind == .folder && !$0.isInTrash
                 }
                 return Choice(
-                    value: .parent(parentID), label: folder?.displayName ?? "Deleted folder",
+                    value: .parent(parentID), label: folder?.displayName ?? String(localized: "Deleted folder"),
                     isShown: isShown, isAvailable: folder != nil)
             }
         case .folderLoop, .folderGone, .sameName:

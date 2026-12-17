@@ -47,9 +47,9 @@ public enum NoteHistoryError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .currentChanged:
-            "This note changed while you were browsing its history. Review the current text before restoring."
+            String(localized: "This note changed while you were browsing its history. Review the current text before restoring.")
         case .versionUnavailable:
-            "That version is no longer available in this note."
+            String(localized: "That version is no longer available in this note.")
         }
     }
 }

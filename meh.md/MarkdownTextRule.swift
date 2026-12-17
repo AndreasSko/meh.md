@@ -260,37 +260,37 @@ nonisolated extension MarkdownTextRuleManifest {
             .failure(MarkdownTextRuleError(message: message))
         }
         if let api = object["api"] {
-            guard let api = api as? Int else { return failure("api must be a number, like api: 1.") }
+            guard let api = api as? Int else { return failure(String(localized: "api must be a number, like api: 1.")) }
             guard api <= MarkdownTextRules.apiVersion else {
                 return failure(String(localized: "This rule needs a newer version of meh.md."))
             }
         }
         let name = (object["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let name, !name.isEmpty else { return failure("The rule needs a name.") }
+        guard let name, !name.isEmpty else { return failure(String(localized: "The rule needs a name.")) }
         var manifest = MarkdownTextRuleManifest(
             name: name, description: object["description"] as? String ?? "",
             linksTo: [], input: .plain, blocks: Set(BlockKind.allCases),
             trigger: nil, uses: [], options: [], start: object["start"] as? String)
         if let example = object["example"] {
             guard let example = example as? String else {
-                return failure("example must be text, like example: \"See #42\".")
+                return failure(String(localized: "example must be text, like example: \"See #42\"."))
             }
             manifest.example = example
         }
         if let links = object["linksTo"] {
             guard let links = links as? [String] else {
-                return failure("linksTo must be a list of addresses.")
+                return failure(String(localized: "linksTo must be a list of addresses."))
             }
             for link in links {
                 guard let prefix = MarkdownTextRuleLinkPrefix(link) else {
-                    return failure("“\(link)” can’t be used in linksTo.")
+                    return failure(String(localized: "“\(link)” can’t be used in linksTo."))
                 }
                 manifest.linksTo.append(prefix)
             }
         }
         if let input = object["input"] {
             guard let input = (input as? String).flatMap(Input.init(rawValue:)) else {
-                return failure("input must be \"plain\" or \"markdown\".")
+                return failure(String(localized: "input must be \"plain\" or \"markdown\"."))
             }
             manifest.input = input
         }
@@ -298,17 +298,17 @@ nonisolated extension MarkdownTextRuleManifest {
             guard let names = blocks as? [String],
                   let kinds = Optional(names.compactMap(BlockKind.init(rawValue:))),
                   kinds.count == names.count, !kinds.isEmpty else {
-                return failure("blocks must list paragraph, heading, listItem or quote.")
+                return failure(String(localized: "blocks must list paragraph, heading, listItem or quote."))
             }
             manifest.blocks = Set(kinds)
         }
         if let trigger = object["trigger"] {
             guard let trigger = trigger as? String,
                   (try? NSRegularExpression(pattern: trigger)) != nil else {
-                return failure("trigger must be a regular expression.")
+                return failure(String(localized: "trigger must be a regular expression."))
             }
             guard !manifest.isStateful else {
-                return failure("A rule with a start state can’t have a trigger: it has to see every block.")
+                return failure(String(localized: "A rule with a start state can’t have a trigger: it has to see every block."))
             }
             manifest.trigger = trigger
         }
@@ -316,7 +316,7 @@ nonisolated extension MarkdownTextRuleManifest {
             guard let names = uses as? [String],
                   let values = Optional(names.compactMap(Use.init(rawValue:))),
                   values.count == names.count else {
-                return failure("uses can list today, locale and title.")
+                return failure(String(localized: "uses can list today, locale and title."))
             }
             manifest.uses = Set(values)
         }
@@ -336,34 +336,34 @@ nonisolated extension MarkdownTextRuleManifest.Option {
     static func read(_ object: [String: Any]) -> Result<Self, MarkdownTextRuleError> {
         let key = object["key"] as? String ?? ""
         func failure(_ message: String) -> Result<Self, MarkdownTextRuleError> {
-            .failure(MarkdownTextRuleError(message: "Option “\(key)”: \(message)"))
+            .failure(MarkdownTextRuleError(message: String(localized: "Option “\(key)”: \(message)")))
         }
         guard let title = object["title"] as? String, !title.isEmpty else {
-            return failure("needs a title.")
+            return failure(String(localized: "needs a title."))
         }
         switch object["type"] as? String {
         case "choice":
             // The compiler passes choices as [value, title] pairs, in order.
             guard let pairs = object["choices"] as? [[String]], !pairs.isEmpty,
                   pairs.allSatisfy({ $0.count == 2 }) else {
-                return failure("needs choices, like { app: \"JW Library\" }.")
+                return failure(String(localized: "needs choices, like { app: \"JW Library\" }."))
             }
             let list = pairs.map { Choice(value: $0[0], title: $0[1]) }
             guard let value = object["default"] as? String,
                   list.contains(where: { $0.value == value }) else {
-                return failure("its default must be one of its choices.")
+                return failure(String(localized: "its default must be one of its choices."))
             }
             return .success(Self(key: key, title: title, kind: .choice(list), defaultValue: .text(value)))
         case "toggle":
             guard let value = object["default"] as? Bool else {
-                return failure("its default must be true or false.")
+                return failure(String(localized: "its default must be true or false."))
             }
             return .success(Self(key: key, title: title, kind: .toggle, defaultValue: .toggle(value)))
         case "text":
             return .success(Self(key: key, title: title, kind: .text,
                                  defaultValue: .text(object["default"] as? String ?? "")))
         default:
-            return failure("type must be \"choice\", \"toggle\" or \"text\".")
+            return failure(String(localized: "type must be \"choice\", \"toggle\" or \"text\"."))
         }
     }
 }

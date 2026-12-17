@@ -29,7 +29,7 @@ struct NotebookSidebar: View {
     }
 
     private var sidebarTitle: String {
-        if showsTrash { return "Trash" }
+        if showsTrash { return String(localized: "Trash") }
         #if os(iOS)
         // The app name repeats the window identity and crowds a split sidebar.
         if !isCompact { return "" }
@@ -1369,7 +1369,7 @@ struct NotebookFileRow: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(placement.displayName)
-                    .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+                    .accessibilityValue(isExpanded ? String(localized: "Expanded") : String(localized: "Collapsed"))
                     .accessibilityIdentifier("notebook-disclosure-" + row.id.uuidString)
                     #endif
                 } else {

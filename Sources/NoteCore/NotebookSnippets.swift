@@ -28,7 +28,7 @@ public enum NotebookSnippetError: Error, Equatable, LocalizedError {
     case sourceUnavailable
 
     public var errorDescription: String? {
-        "This snippet source is no longer available."
+        String(localized: "This snippet source is no longer available.")
     }
 }
 

@@ -402,10 +402,10 @@ private struct NotebookLabsView: View {
 private struct NotebookTimeCalculatorSample: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: "Flight 2h 55m")
+            Text("Flight 2h 55m")
             Text(verbatim: "Taxi 25m")
             HStack(spacing: 0) {
-                Text(verbatim: "Travel day = ")
+                Text("Travel day = ")
                 Text(verbatim: "3h 20m").foregroundStyle(.secondary)
             }
         }
@@ -611,7 +611,7 @@ private struct NotebookTextSizeSettings: View {
                     }
                 }
                 .accessibilityIdentifier("editor-font-family")
-                LabeledContent("Text Size") {
+                LabeledContent(String(localized: "Text Size")) {
                     Text("\(size) pt").monospacedDigit()
                 }
                 Slider(
@@ -624,7 +624,7 @@ private struct NotebookTextSizeSettings: View {
                 } maximumValueLabel: {
                     Image(systemName: "textformat.size.larger")
                 }
-                .accessibilityValue("\(size) points")
+                .accessibilityValue(String(localized: "\(size) points"))
                 .accessibilityIdentifier("editor-font-size")
             }
             // The sheet covers the note, so show the choice here.
