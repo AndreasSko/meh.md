@@ -230,11 +230,10 @@ private struct NotebookSettingsCard: View {
         replica.placements.count { $0.item.kind == .note && !$0.isInTrash }
     }
 
-    /// "today at 9:41", or "yesterday" and "3 days ago" for older backups.
+    /// "9:41 AM", or "yesterday" and "3 days ago" for older backups.
     private func backupDate(_ date: Date, now: Date) -> String {
         if Calendar.current.isDate(date, inSameDayAs: now) {
-            let time = date.formatted(date: .omitted, time: .shortened)
-            return String(localized: "today at \(time)")
+            return date.formatted(date: .omitted, time: .shortened)
         }
         return date.formatted(.relative(presentation: .named))
     }
@@ -247,7 +246,7 @@ private struct NotebookSettingsCard: View {
             if workspace.backupError != nil {
                 Text("\(notes) · Backup failed").foregroundStyle(.orange)
             } else if let lastBackup = workspace.lastBackup {
-                Text("\(notes) · Backed up \(backupDate(lastBackup.createdAt, now: now))")
+                Text("\(notes) · Backup \(backupDate(lastBackup.createdAt, now: now))")
             } else if workspace.backupFrequency == .off {
                 Text("\(notes) · Automatic backups off")
             } else {
@@ -389,7 +388,7 @@ private struct NotebookLabsView: View {
                 }
                 .accessibilityIdentifier("notebook-labs-speaker-mode")
             } footer: {
-                Text("A small talk timer in the note’s toolbar: a stopwatch, or a countdown from 5 to 60 minutes. Drag it anywhere in the window. Turn it on in … › Speaker Mode. The screen stays on until you reset it.")
+                Text("Turn on … › Speaker Mode for a stopwatch or a countdown of 5 to 60 minutes. Drag the timer to move it. The screen stays on until you reset it.")
             }
             NotebookTextRulesLabsSection(replica: replica)
         }
@@ -489,9 +488,9 @@ private struct NotebookAppearanceSection: View {
             Text("Appearance")
         } footer: {
             #if os(iOS)
-            Text("Ink colors checkboxes, links and buttons. The highlighter marks highlights, folders and the New Note button. Recent Notes is how many notes Recents shows; pinned notes always show. Previews in Files shows a note's first words under its name. Hide Controls While Scrolling tucks a note's buttons away as you scroll down, and scrolling up brings them back.")
+            Text("Ink applies to checkboxes, links and buttons. Folders and the New Note button use the highlighter color. Pinned notes always appear in Recents. Previews show each note’s first words. Scroll up to bring back hidden controls.")
             #else
-            Text("Ink colors checkboxes, links and buttons. The highlighter marks highlights, folders and the New Note button. Recent Notes is how many notes Recents shows; pinned notes always show. Previews in Files shows a note's first words under its name.")
+            Text("Ink applies to checkboxes, links and buttons. Folders and the New Note button use the highlighter color. Pinned notes always appear in Recents. Previews show each note’s first words.")
             #endif
         }
     }

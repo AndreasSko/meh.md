@@ -1246,13 +1246,6 @@ extension NotebookSceneState {
         }
     }
 
-    func deletionMessage(_ selection: NotebookDeletionSelection) -> String {
-        let counts = NotebookFiles.deletionCounts(selection.items.map(\.kind))
-        let names = selection.items.prefix(5).map(\.name).joined(separator: ", ")
-        let remainder = selection.items.count > 5 ? ", …" : ""
-        return String(localized: "Delete \(counts): \(names)\(remainder)? This cannot be undone. Other devices remove these items when they sync. Original files you imported are kept.")
-    }
-
     func deletePermanently(_ selection: NotebookDeletionSelection) {
         deletionSelection = nil
         perform { [self] in

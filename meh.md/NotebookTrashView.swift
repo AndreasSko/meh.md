@@ -142,7 +142,7 @@ struct NotebookTrashView: View {
             }
             Button("Cancel", role: .cancel) { deletionSelection = nil }
         } message: { selection in
-            Text(deletionMessage(selection))
+            Text(NotebookFiles.deletionMessage(selection))
         }
     }
 
@@ -403,13 +403,6 @@ struct NotebookTrashView: View {
         }
     }
 
-    private func deletionMessage(_ selection: NotebookDeletionSelection) -> String {
-        let counts = NotebookFiles.deletionCounts(selection.items.map(\.kind))
-        let names = selection.items.prefix(5).map(\.name).joined(separator: ", ")
-        let remainder = selection.items.count > 5 ? ", …" : ""
-        return String(localized: "Delete \(counts): \(names)\(remainder)? This cannot be undone. Other devices remove these items when they sync. Original files you imported are kept.")
-    }
-
     private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         busy = true
@@ -573,7 +566,7 @@ private struct NotebookTrashEmptyState: View {
             MehFace(mood: .pleased)
             Text("Trash is empty")
                 .font(.headline)
-            Text("Items you move to Trash appear here until you restore or delete them.")
+            Text("Items stay here until you restore or permanently delete them.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }

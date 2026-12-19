@@ -681,7 +681,7 @@ private struct NotebookScenePresentation: ViewModifier {
             }
             Button("Cancel", role: .cancel) { scene.deletionSelection = nil }
         } message: { selection in
-            Text(scene.deletionMessage(selection))
+            Text(NotebookFiles.deletionMessage(selection))
         }
         .task { await scene.restoreNavigation() }
         .task(id: scene.navigationState.recentSessionsRequest) {

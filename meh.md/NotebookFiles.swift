@@ -13,6 +13,13 @@ enum NotebookFiles {
         return "\(kind.prefix(1).uppercased() + kind.dropFirst()) · \(size)"
     }
 
+    static func deletionMessage(_ selection: NotebookDeletionSelection) -> String {
+        let counts = deletionCounts(selection.items.map(\.kind))
+        let names = selection.items.prefix(5).map(\.name).joined(separator: ", ")
+        let remainder = selection.items.count > 5 ? ", …" : ""
+        return String(localized: "This permanently deletes \(counts) (\(names)\(remainder)) from all synced devices.")
+    }
+
     /// "2 notes, 1 file and 1 folder", for a deletion's confirmation.
     static func deletionCounts(_ kinds: [NotebookItemKind]) -> String {
         let parts: [(NotebookItemKind, String, String)] = [
