@@ -101,9 +101,9 @@ struct NotebookLibraryFooter: View {
 
     /// "4 notes", or "1 note · 3 files" once a notebook holds files.
     static func counts(notes: Int, files: Int) -> String {
-        let noteText = notes == 1 ? "1 note" : "\(notes) notes"
+        let noteText = notes == 1 ? String(localized: "1 note") : String(localized: "\(notes) notes")
         guard files > 0 else { return noteText }
-        return noteText + " · " + (files == 1 ? "1 file" : "\(files) files")
+        return noteText + " · " + (files == 1 ? String(localized: "1 file") : String(localized: "\(files) files"))
     }
 }
 
@@ -189,7 +189,7 @@ struct NotebookRecentRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue(
-            [isPinned ? "Pinned" : nil, isCurrent ? "Current note" : nil]
+            [isPinned ? String(localized: "Pinned") : nil, isCurrent ? String(localized: "Current note") : nil]
                 .compactMap { $0 }.joined(separator: ", ")
         )
     }

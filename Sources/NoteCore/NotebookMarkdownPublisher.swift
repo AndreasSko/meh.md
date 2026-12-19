@@ -12,22 +12,17 @@ public enum NotebookMarkdownPublisherError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .destinationNotOwned:
-            "The Markdown copy folder contains files that are not owned by "
-                + "this notebook."
+            String(localized: "The Markdown copy folder contains files that are not owned by this notebook.")
         case .notebookIdentityMismatch:
-            "The Markdown copy folder belongs to a different notebook."
+            String(localized: "The Markdown copy folder belongs to a different notebook.")
         case .invalidCatalog:
-            "The notebook catalog is invalid, so Markdown copies were not "
-                + "updated."
+            String(localized: "The notebook catalog is invalid, so Markdown copies were not updated.")
         case let .missingNote(noteID):
-            "Note \(noteID.uuidString) is unavailable, so Markdown copies "
-                + "were not updated."
+            String(localized: "Note \(noteID.uuidString) is unavailable, so Markdown copies were not updated.")
         case let .invalidNote(noteID):
-            "Note \(noteID.uuidString) is invalid, so Markdown copies were "
-                + "not updated."
+            String(localized: "Note \(noteID.uuidString) is invalid, so Markdown copies were not updated.")
         case .unsafeManagedContent:
-            "The managed Markdown hierarchy was changed outside the app. "
-                + "Review it before trying again."
+            String(localized: "The managed Markdown hierarchy was changed outside the app. Review it before trying again.")
         }
     }
 }

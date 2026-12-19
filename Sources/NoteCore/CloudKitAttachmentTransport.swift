@@ -107,7 +107,7 @@ struct CloudKitAttachmentTransport: NotebookAttachmentTransport {
 extension CloudKitSyncTransport: NotebookAttachmentSyncTransport {
     public func attachmentTransport() async throws -> any NotebookAttachmentTransport {
         guard isNotebookMode else {
-            throw SyncError.unavailable("Files sync only with notebook sync.")
+            throw SyncError.unavailable(String(localized: "Files sync only with notebook sync."))
         }
         var zoneName = CloudKitAttachmentTransport.zoneName
         #if DEBUG

@@ -33,7 +33,7 @@ public struct S3SyncConfiguration: Codable, Equatable, Sendable {
               url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
         else {
             throw S3SyncTransportError.invalidConfiguration(
-                "Enter the server address, for example https://s3.eu-central-1.amazonaws.com."
+                String(localized: "Enter the server address, for example https://s3.eu-central-1.amazonaws.com.")
             )
         }
         switch url.scheme {
@@ -41,19 +41,19 @@ public struct S3SyncConfiguration: Codable, Equatable, Sendable {
         case "http" where Self.isLocalNetwork(host): break
         default:
             throw S3SyncTransportError.invalidConfiguration(
-                "Use an https address. Plain http only works on your local network."
+                String(localized: "Use an https address. Plain http only works on your local network.")
             )
         }
         guard region.range(of: "^[a-z0-9-]{1,32}$", options: .regularExpression) != nil else {
             throw S3SyncTransportError.invalidConfiguration(
-                "Enter a region such as us-east-1."
+                String(localized: "Enter a region such as us-east-1.")
             )
         }
         guard bucket.range(
             of: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", options: .regularExpression
         ) != nil else {
             throw S3SyncTransportError.invalidConfiguration(
-                "Bucket names use 3 to 63 lowercase letters, numbers, dots, and hyphens."
+                String(localized: "Bucket names use 3 to 63 lowercase letters, numbers, dots, and hyphens.")
             )
         }
         let segments = normalizedPrefix.split(separator: "/", omittingEmptySubsequences: false)
@@ -63,7 +63,7 @@ public struct S3SyncConfiguration: Codable, Equatable, Sendable {
                       && $0.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
               }) else {
             throw S3SyncTransportError.invalidConfiguration(
-                "The folder may use letters, numbers, dots, hyphens, underscores, and slashes."
+                String(localized: "The folder may use letters, numbers, dots, hyphens, underscores, and slashes.")
             )
         }
     }
@@ -148,10 +148,10 @@ public enum S3SyncTransportError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidConfiguration(let message): message
-        case .missingCredentials: "Enter the access key for your S3 storage."
+        case .missingCredentials: String(localized: "Enter the access key for your S3 storage.")
         case .requestFailed(let status, let code):
-            "The S3 storage answered with \(code) (HTTP \(status))."
-        case .invalidResponse: "The S3 storage sent a response that could not be read."
+            String(localized: "The S3 storage answered with \(code) (HTTP \(status)).")
+        case .invalidResponse: String(localized: "The S3 storage sent a response that could not be read.")
         }
     }
 }

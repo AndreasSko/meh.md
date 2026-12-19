@@ -6,11 +6,11 @@ enum NotebookOfflineJoinError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidReceipt:
-            "The saved sync connection record is damaged. Your local notes were left untouched."
+            String(localized: "The saved sync connection record is damaged. Your local notes were left untouched.")
         case .catalogChanged:
-            "The notebook changed while connecting to sync. Your local notes were left untouched."
+            String(localized: "The notebook changed while connecting to sync. Your local notes were left untouched.")
         case .needsRestart:
-            "Restart meh.md to finish connecting this notebook to sync. Saved notes stay on this device."
+            String(localized: "Restart meh.md to finish connecting this notebook to sync. Saved notes stay on this device.")
         }
     }
 }

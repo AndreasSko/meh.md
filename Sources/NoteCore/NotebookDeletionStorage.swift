@@ -8,11 +8,11 @@ enum NotebookDeletionStorageError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidLedger:
-            "The permanent deletion record is damaged."
+            String(localized: "The permanent deletion record is damaged.")
         case .notebookIdentityMismatch:
-            "The permanent deletion record belongs to another notebook."
+            String(localized: "The permanent deletion record belongs to another notebook.")
         case .invalidImportJournal:
-            "A retained import record could not be cleaned safely."
+            String(localized: "A retained import record could not be cleaned safely.")
         }
     }
 }

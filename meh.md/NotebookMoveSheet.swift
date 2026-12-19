@@ -114,7 +114,7 @@ struct NotebookMoveSheet: View {
     private var sourceSummary: String {
         guard sourceIDs.count == 1, let sourceID = sourceIDs.first,
               let placement = placements.first(where: { $0.item.id == sourceID })
-        else { return "\(sourceIDs.count) items" }
+        else { return String(localized: "\(sourceIDs.count) items") }
         return placement.item.kind == .note
             ? NotebookNoteName.title(from: placement.displayName) : placement.displayName
     }
@@ -154,7 +154,7 @@ struct NotebookMoveSheet: View {
             names.append(placement.displayName)
             nextID = placement.parentID
         }
-        return (["Top Level"] + Array(names.reversed())).joined(separator: " / ")
+        return ([String(localized: "Top Level")] + Array(names.reversed())).joined(separator: " / ")
     }
 
     private func submit() {
@@ -337,7 +337,7 @@ private struct NotebookFolderShortcutButton: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(folder.name)
                             .foregroundStyle(.primary)
-                        Text((["Top Level"] + folder.ancestors).joined(separator: " / "))
+                        Text(([String(localized: "Top Level")] + folder.ancestors).joined(separator: " / "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

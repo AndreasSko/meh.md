@@ -109,6 +109,14 @@ final class NotebookNoteNameTests: XCTestCase {
         XCTAssertEqual(filename(".md", existing: ["2026-09-14.md"]), "2026-09-14 2.md")
     }
 
+    func testRestoredFilenameFitsEvenAfterNumbering() {
+        let title = String(repeating: "🌻", count: 63)
+        let first = NotebookNoteName.restoredFilename(for: title, existingNames: [])
+        let second = NotebookNoteName.restoredFilename(for: title, existingNames: [first])
+        XCTAssertEqual(first, String(repeating: "🌻", count: 60) + " (Restored).md")
+        XCTAssertEqual(second, String(repeating: "🌻", count: 59) + " (Restored) 2.md")
+    }
+
     func testRestoredFilenameUsesCatalogCollisionRules() {
         XCTAssertEqual(
             NotebookNoteName.restoredFilename(

@@ -18,9 +18,9 @@ enum EditorLineWidth: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .standard: "Standard"
-        case .wide: "Wide"
-        case .full: "Full"
+        case .standard: String(localized: "Standard")
+        case .wide: String(localized: "Wide")
+        case .full: String(localized: "Full")
         }
     }
 

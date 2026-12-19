@@ -25,12 +25,12 @@ enum NotebookLinkUIError: LocalizedError {
     case changed, unsupported, missingFile, missingFragment, missingFolder, noApp
     var errorDescription: String? {
         switch self {
-        case .changed: "This link changed. Open it again to use its current destination."
-        case .unsupported: "This link points to content that meh.md does not support yet."
-        case .missingFile: "This file isn’t in this notebook."
-        case .missingFragment: "The note opened, but its linked heading or block could not be found."
-        case .missingFolder: "Create the destination folder in Files before creating this linked note."
-        case .noApp: "No app on this device opens this link. You can change where it opens in Settings › Labs › Text Rules."
+        case .changed: String(localized: "This link changed. Open it again to use its current destination.")
+        case .unsupported: String(localized: "This link points to content that meh.md does not support yet.")
+        case .missingFile: String(localized: "This file isn’t in this notebook.")
+        case .missingFragment: String(localized: "The note opened, but its linked heading or block could not be found.")
+        case .missingFolder: String(localized: "Create the destination folder in Files before creating this linked note.")
+        case .noApp: String(localized: "No app on this device opens this link. You can change where it opens in Settings › Labs › Text Rules.")
         }
     }
 }

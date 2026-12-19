@@ -71,7 +71,7 @@ struct NotebookRecentUIKitList<RowContent: View>: UIViewRepresentable {
         table.estimatedRowHeight = 72
         table.showsVerticalScrollIndicator = false
         table.showsHorizontalScrollIndicator = false
-        table.register(UITableViewCell.self, forCellReuseIdentifier: "Recent")
+        table.register(UITableViewCell.self, forCellReuseIdentifier: String(localized: "Recent"))
         table.delegate = context.coordinator
         // As in Files, a note dragged to the screen's edge opens in a new
         // window.
@@ -84,7 +84,7 @@ struct NotebookRecentUIKitList<RowContent: View>: UIViewRepresentable {
         let source = UITableViewDiffableDataSource<Int, UUID>(tableView: table) {
             [weak coordinator] table, indexPath, id in
             let cell = table.dequeueReusableCell(
-                withIdentifier: "Recent", for: indexPath
+                withIdentifier: String(localized: "Recent"), for: indexPath
             )
             coordinator?.configure(cell, for: id)
             return cell

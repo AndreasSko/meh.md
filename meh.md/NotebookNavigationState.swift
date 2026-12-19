@@ -180,7 +180,7 @@ final class NotebookNavigationState {
         guard let id = lastNoteID else { return }
         guard recentEligibleNoteIDs.contains(id) else {
             lastNoteID = nil
-            restorationMessage = "Last note unavailable. Choose another note."
+            restorationMessage = String(localized: "Last note unavailable. Choose another note.")
             savePreferences()
             return
         }
@@ -190,7 +190,7 @@ final class NotebookNavigationState {
         else {
             guard generation == selectionLoadGeneration, lastNoteID == id else { return }
             lastNoteID = nil
-            restorationMessage = "Last note unavailable. Choose another note."
+            restorationMessage = String(localized: "Last note unavailable. Choose another note.")
             savePreferences()
             return
         }

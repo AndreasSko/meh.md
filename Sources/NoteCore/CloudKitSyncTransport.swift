@@ -24,22 +24,21 @@ public enum CloudKitSyncTransportError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .signedOut: "No iCloud account is signed in."
-        case .accountUnavailable: "An iCloud account is required for sync."
-        case .corruptState: "The saved CloudKit sync state is corrupt."
+        case .signedOut: String(localized: "No iCloud account is signed in.")
+        case .accountUnavailable: String(localized: "An iCloud account is required for sync.")
+        case .corruptState: String(localized: "The saved CloudKit sync state is corrupt.")
         case .unrecoverableRetryDelay:
-            "The saved CloudKit retry delay cannot be recovered safely. "
-                + "Sync is paused to avoid bypassing server throttling."
-        case .invalidRemoteRecord: "CloudKit returned an invalid snapshot."
-        case .assetUnavailable: "A downloaded snapshot could not be read."
+            String(localized: "The saved CloudKit retry delay cannot be recovered safely. Sync is paused to avoid bypassing server throttling.")
+        case .invalidRemoteRecord: String(localized: "CloudKit returned an invalid snapshot.")
+        case .assetUnavailable: String(localized: "A downloaded snapshot could not be read.")
         case .unexpectedDeletion:
-            "A remote snapshot was deleted. Sync is paused to preserve history."
+            String(localized: "A remote snapshot was deleted. Sync is paused to preserve history.")
         case let .uploadFailed(code):
-            "CloudKit upload failed (CKError code \(code))."
+            String(localized: "CloudKit upload failed (CKError code \(code)).")
         case .uploadNotAcknowledged:
-            "CloudKit did not acknowledge the requested snapshot."
+            String(localized: "CloudKit did not acknowledge the requested snapshot.")
         case let .snapshotTooLarge(documentID, _, displayName):
-            "The snapshot for \(displayName ?? documentID.uuidString) exceeds the app's 64 MiB iCloud sync limit."
+            String(localized: "The snapshot for \(displayName ?? documentID.uuidString) exceeds the app's 64 MiB iCloud sync limit.")
         }
     }
 }
@@ -367,7 +366,7 @@ struct CloudKitTransportState: Codable, Equatable {
     ) throws -> Set<String> {
         guard protocolVersion == 2 else {
             throw SyncError.unavailable(
-                "Permanent body cleanup requires notebook sync."
+                String(localized: "Permanent body cleanup requires notebook sync.")
             )
         }
         guard inbox.contains(where: {
@@ -1649,7 +1648,7 @@ struct CloudKitAssetStaging {
             let url = directory.appendingPathComponent(id)
             guard users[url] == nil else {
                 throw SyncError.unavailable(
-                    "A snapshot is still being staged for upload."
+                    String(localized: "A snapshot is still being staged for upload.")
                 )
             }
             guard FileManager.default.fileExists(atPath: url.path) else {
@@ -2656,7 +2655,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                 throw CloudKitSyncTransportError.unexpectedDeletion
             }
         }
-        throw SyncError.unavailable("Cloud snapshots changed during recovery. Try again later.")
+        throw SyncError.unavailable(String(localized: "Cloud snapshots changed during recovery. Try again later."))
     }
 
     private func initialize() async throws {
@@ -3415,7 +3414,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         try assertWritable()
         guard mode == .notebook else {
             throw SyncError.unavailable(
-                "Permanent body cleanup requires notebook sync."
+                String(localized: "Permanent body cleanup requires notebook sync.")
             )
         }
         await acquirePublishLease()
@@ -4025,7 +4024,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
 
     private func assertWritable() throws {
         guard !readOnlyRecovery else {
-            throw SyncError.unavailable("Recovery cannot publish or delete cloud data.")
+            throw SyncError.unavailable(String(localized: "Recovery cannot publish or delete cloud data."))
         }
     }
 

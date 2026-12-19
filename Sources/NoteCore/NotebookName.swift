@@ -11,11 +11,11 @@ enum NotebookName {
 
         var errorDescription: String? {
             switch self {
-            case .empty, .whitespaceOnly: "Enter a name for this item."
-            case .reserved: "Choose a name other than . or .."
-            case .pathSeparator: "Names cannot contain / or \\."
-            case .controlCharacter: "Names cannot contain control characters."
-            case .componentTooLong: "This name is too long. Choose a shorter name."
+            case .empty, .whitespaceOnly: String(localized: "Enter a name for this item.")
+            case .reserved: String(localized: "Choose a name other than . or ..")
+            case .pathSeparator: String(localized: "Names cannot contain / or \\.")
+            case .controlCharacter: String(localized: "Names cannot contain control characters.")
+            case .componentTooLong: String(localized: "This name is too long. Choose a shorter name.")
             }
         }
     }
