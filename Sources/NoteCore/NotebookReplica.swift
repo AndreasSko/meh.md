@@ -510,39 +510,39 @@ public final class NotebookReplica {
 
     /// Fresh notebooks start with the shared welcome note. Call it once,
     /// right after creating the notebook and before any other edit.
-    public func addWelcomeNote() async throws {
-        _ = try await addWelcomeNote(unlessSeen: false)
+    public func addWelcomeNote(_ note: NotebookWelcomeNote = .english) async throws {
+        _ = try await addWelcomeNote(note, unlessSeen: false)
     }
 
     /// Development builds add the welcome note to notebooks created before
     /// it existed. A deleted welcome note stays deleted.
-    public func addMissingWelcomeNote() async throws -> Bool {
-        try await addWelcomeNote(unlessSeen: true)
+    public func addMissingWelcomeNote(_ note: NotebookWelcomeNote = .english) async throws -> Bool {
+        try await addWelcomeNote(note, unlessSeen: true)
     }
 
-    private func addWelcomeNote(unlessSeen: Bool) async throws -> Bool {
+    private func addWelcomeNote(_ note: NotebookWelcomeNote, unlessSeen: Bool) async throws -> Bool {
         try await withCatalogWrite {
             guard let catalog = self.catalog else { throw NotebookReplicaError.notJoined }
             if unlessSeen {
-                let id = NotebookWelcomeNote.id
-                guard !self.rememberedDeletions.contains(id),
-                      try !catalog.items().contains(where: { $0.id == id }) else { return false }
+                let ids = Set(NotebookWelcomeNote.versions.map(\.id))
+                guard self.rememberedDeletions.isDisjoint(with: ids),
+                      try !catalog.items().contains(where: { ids.contains($0.id) }) else { return false }
             }
             let next = try catalog.fork()
-            try next.add(id: NotebookWelcomeNote.id, kind: .note,
-                         name: NotebookWelcomeNote.name)
-            try await self.noteStorage(NotebookWelcomeNote.id)
-                .save(NotebookWelcomeNote.snapshot())
+            try next.add(id: note.id, kind: .note,
+                         name: note.name)
+            try await self.noteStorage(note.id)
+                .save(note.snapshot())
             try await self.persistCatalog(next)
             return true
         }
     }
 
-    private func isUntouchedWelcomeNote() async throws -> Bool {
-        if let session = sessions[NotebookWelcomeNote.id] { try await session.flush() }
-        guard case .current(let snapshot) = await noteStorage(NotebookWelcomeNote.id)
+    private func isUntouchedWelcomeNote(_ note: NotebookWelcomeNote) async throws -> Bool {
+        if let session = sessions[note.id] { try await session.flush() }
+        guard case .current(let snapshot) = await noteStorage(note.id)
             .load(reusing: nil).result else { return false }
-        return snapshot.heads == NotebookWelcomeNote.heads
+        return snapshot.heads == note.heads
     }
 
     /// Whether this catalog may take on another notebook's identity in the
@@ -655,15 +655,17 @@ public final class NotebookReplica {
             guard !self.hasPendingImport else { throw NotebookImportError.pendingImportExists }
             let canonical = try NotebookCatalogDocument(
                 snapshot: receipt.choice == nil ? incoming : latestSnapshot)
-            let welcome = NotebookWelcomeNote.id
-            let localWelcome = try local.items().contains { $0.id == welcome }
-            // Another device's welcome note is this one, so the cloud state
-            // wins. Older cloud notebooks never get an untouched copy.
+            // Match only copies with the same history. Keep edits to a
+            // different language as a separate note, never merge translations.
+            let localIDs = Set(try local.items().map(\.id))
+            let remoteIDs = Set(try canonical.items().map(\.id))
             var omitted = Set<UUID>()
-            if localWelcome, try canonical.items().contains(where: { $0.id == welcome }) {
-                omitted.insert(welcome)
-            } else if localWelcome, try await self.isUntouchedWelcomeNote() {
-                omitted.insert(welcome)
+            for note in NotebookWelcomeNote.versions where localIDs.contains(note.id) {
+                if remoteIDs.contains(note.id) {
+                    omitted.insert(note.id)
+                } else if try await self.isUntouchedWelcomeNote(note) {
+                    omitted.insert(note.id)
+                }
             }
             let joined: NotebookCatalogDocument
             var deleted = try self.deletedIDs

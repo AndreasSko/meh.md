@@ -156,7 +156,7 @@ final class S3MigrationTests: XCTestCase {
         try await synchronize(other, otherSync)
         _ = try await other.addMissingWelcomeNote()
         try await synchronize(other, otherSync)
-        let welcome = NotebookWelcomeNote.id
+        let welcome = NotebookWelcomeNote.english.id
 
         let phone = NotebookReplica(directory: root.appending(path: "phone"))
         let phoneICloud = iCloudCoordinator(phone)

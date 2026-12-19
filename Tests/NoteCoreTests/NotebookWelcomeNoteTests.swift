@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class NotebookWelcomeNoteTests: XCTestCase {
     nonisolated(unsafe) private var roots: [URL] = []
-    private let welcome = NotebookWelcomeNote.id
+    private let welcome = NotebookWelcomeNote.english.id
 
     override func tearDown() {
         for root in roots { try? FileManager.default.removeItem(at: root) }
@@ -16,24 +16,74 @@ final class NotebookWelcomeNoteTests: XCTestCase {
     }
 
     func testBundledNoteDecodesWithItsFixedHistory() throws {
-        let snapshot = try NotebookWelcomeNote.snapshot()
+        let snapshot = try NotebookWelcomeNote.english.snapshot()
         let note = try NoteDocument(snapshot: snapshot)
         XCTAssertEqual(note.noteID, welcome)
-        XCTAssertEqual(try note.text, NotebookWelcomeNote.text)
+        XCTAssertEqual(try note.text, NotebookWelcomeNote.english.text)
         // A failure here after editing the text shows the new heads.
-        XCTAssertEqual(note.heads, NotebookWelcomeNote.heads)
+        XCTAssertEqual(note.heads, NotebookWelcomeNote.english.heads)
         // Each device must edit with its own actor, never the bundled one.
         let first = try Document(snapshot.data)
         let second = try Document(snapshot.data)
         XCTAssertNotEqual(first.actor, second.actor)
     }
 
+    func testGermanWelcomeHistory() throws {
+        let welcome = NotebookWelcomeNote.german
+        let note = try NoteDocument(snapshot: welcome.snapshot())
+        XCTAssertEqual(try note.text, welcome.text)
+        XCTAssertEqual(note.heads, welcome.heads)
+    }
+
+    func testGermanWelcomeYieldsToExistingEnglishNotebook() async throws {
+        let transport = InMemorySyncTransport(scope: "welcome-languages")
+        let first = try await freshDevice()
+        let firstSync = NotebookSyncCoordinator(replica: first, transport: transport)
+        await firstSync.synchronize()
+        assertSuccess(firstSync)
+
+        let second = try await freshDevice(.german)
+        let secondSync = NotebookSyncCoordinator(replica: second, transport: transport)
+        await secondSync.synchronize()
+        assertSuccess(secondSync)
+        XCTAssertEqual(second.placements.map(\.item.id), [welcome])
+        let added = try await second.addMissingWelcomeNote(.german)
+        XCTAssertFalse(added)
+    }
+
+    func testEditedTranslationsStaySeparateAfterOfflineJoin() async throws {
+        let transport = InMemorySyncTransport(scope: "welcome-edited-languages")
+        let first = try await freshDevice()
+        try await edit(first, append: " English edit")
+        let second = try await freshDevice(.german)
+        let german = NotebookWelcomeNote.german
+        let session = try await second.openNote(german.id)
+        try session.replaceAll(with: session.text + " Meine Änderung")
+        try await session.flush()
+
+        let firstSync = NotebookSyncCoordinator(replica: first, transport: transport)
+        let secondSync = NotebookSyncCoordinator(replica: second, transport: transport)
+        for sync in [firstSync, secondSync, firstSync] {
+            await sync.synchronize()
+            assertSuccess(sync)
+        }
+        for replica in [first, second] {
+            // Both translations start as “Hi”. Files must distinguish the two edits.
+            let notes = replica.placements.filter { $0.item.id == welcome || $0.item.id == german.id }
+            XCTAssertEqual(Set(notes.map(\.displayName)).count, 2)
+            let en = try await replica.openNote(welcome)
+            let de = try await replica.openNote(german.id)
+            XCTAssertEqual(en.text, NotebookWelcomeNote.english.text + " English edit")
+            XCTAssertEqual(de.text, german.text + " Meine Änderung")
+        }
+    }
+
     func testFreshNotebookOpensWithTheWelcomeNote() async throws {
         let replica = try await freshDevice()
         let notes = visibleWelcomeNotes(replica)
-        XCTAssertEqual(notes.map(\.item.name), [NotebookWelcomeNote.name])
+        XCTAssertEqual(notes.map(\.item.name), [NotebookWelcomeNote.english.name])
         let session = try await replica.openNote(welcome)
-        XCTAssertEqual(session.currentSnapshot?.heads, NotebookWelcomeNote.heads)
+        XCTAssertEqual(session.currentSnapshot?.heads, NotebookWelcomeNote.english.heads)
     }
 
     func testFreshDevicesShareOneWelcomeNoteAndMergeOfflineEdits() async throws {
@@ -167,7 +217,7 @@ final class NotebookWelcomeNoteTests: XCTestCase {
         XCTAssertFalse(addedAgain)
         XCTAssertEqual(visibleWelcomeNotes(replica).count, 1)
         let session = try await replica.openNote(welcome)
-        XCTAssertEqual(session.currentSnapshot?.heads, NotebookWelcomeNote.heads)
+        XCTAssertEqual(session.currentSnapshot?.heads, NotebookWelcomeNote.english.heads)
     }
 
     func testTrashedOrDeletedWelcomeNoteIsNotAddedAgain() async throws {
@@ -184,10 +234,10 @@ final class NotebookWelcomeNoteTests: XCTestCase {
         }
     }
 
-    private func freshDevice() async throws -> NotebookReplica {
+    private func freshDevice(_ note: NotebookWelcomeNote = .english) async throws -> NotebookReplica {
         let replica = NotebookReplica(directory: directory())
         try await replica.createNotebookForSync()
-        try await replica.addWelcomeNote()
+        try await replica.addWelcomeNote(note)
         return replica
     }
 

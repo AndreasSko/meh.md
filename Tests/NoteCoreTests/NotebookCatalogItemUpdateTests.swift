@@ -78,40 +78,40 @@ final class NotebookCatalogItemUpdateTests: XCTestCase {
         let devices = [try base.fork(), try base.fork(), try base.fork()]
         for device in devices {
             _ = try device.add(
-                id: NotebookWelcomeNote.id, kind: .note, name: NotebookWelcomeNote.name)
+                id: NotebookWelcomeNote.english.id, kind: .note, name: NotebookWelcomeNote.english.name)
         }
         let catalog = devices[0]
         try catalog.merge(devices[1])
         try catalog.merge(devices[2])
         _ = try catalog.items()
 
-        try catalog.rename(NotebookWelcomeNote.id, to: "Renamed.md")
+        try catalog.rename(NotebookWelcomeNote.english.id, to: "Renamed.md")
 
         try catalog.validate()
         try assertMatchesFullRead(catalog, "renamed copies")
         let reloaded = try NotebookCatalogDocument(snapshot: catalog.snapshot())
         XCTAssertEqual(
-            try reloaded.items().first { $0.id == NotebookWelcomeNote.id }?.name,
+            try reloaded.items().first { $0.id == NotebookWelcomeNote.english.id }?.name,
             "Renamed.md")
         // A device that already holds every copy accepts the rename.
         try devices[1].merge(devices[2])
         try devices[1].merge(devices[0])
         XCTAssertEqual(
-            try devices[1].items().first { $0.id == NotebookWelcomeNote.id }?.name,
+            try devices[1].items().first { $0.id == NotebookWelcomeNote.english.id }?.name,
             "Renamed.md")
     }
 
     /// Every new notebook adds the welcome note under one ID, so devices
     /// that started their own notebooks each hold a copy of it.
     func testRandomEditsOnCopiesConvergeAndMatchAFullRead() throws {
-        let id = NotebookWelcomeNote.id
+        let id = NotebookWelcomeNote.english.id
         for seed in 1...8 {
             var random = SeededRandom(seed: UInt64(seed))
             let base = try NotebookCatalogDocument()
             let folder = try base.add(kind: .folder, name: "Folder")
             var devices = [try base.fork(), try base.fork(), try base.fork()]
             for device in devices {
-                try device.add(id: id, kind: .note, name: NotebookWelcomeNote.name)
+                try device.add(id: id, kind: .note, name: NotebookWelcomeNote.english.name)
             }
             for step in 0..<40 {
                 let index = Int(random.next() % UInt64(devices.count))

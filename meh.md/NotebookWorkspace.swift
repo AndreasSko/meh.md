@@ -973,18 +973,20 @@ final class NotebookWorkspace {
                 #endif
                 let loaded = NotebookReplica(directory: directory)
                 try await loaded.load()
+                let welcome: NotebookWelcomeNote = Bundle.main.preferredLocalizations.first == "de"
+                    ? .german : .english
                 if loaded.catalogSnapshot == nil {
                     if usesSync && !isPreview { try await loaded.createNotebookForSync() }
                     else { try await loaded.createLocalNotebook() }
                     if offersWelcomeNote {
-                        try await loaded.addWelcomeNote()
-                        welcomeNoteID = NotebookWelcomeNote.id
+                        try await loaded.addWelcomeNote(welcome)
+                        welcomeNoteID = welcome.id
                     }
                 } else {
                     #if DEBUG
                     if case .cloud = mode, offersWelcomeNote,
-                       try await loaded.addMissingWelcomeNote() {
-                        welcomeNoteID = NotebookWelcomeNote.id
+                       try await loaded.addMissingWelcomeNote(welcome) {
+                        welcomeNoteID = welcome.id
                     }
                     #endif
                 }
