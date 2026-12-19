@@ -177,9 +177,13 @@ final class CloudKitStateDiskStorage {
     /// Deletes payload files that neither `state`, already saved, nor the
     /// manifest now at `manifestURL` uses: those of dropped and purged
     /// records, and any left by an interrupted save. Returns the bytes
-    /// removed.
-    func removeUnusedPayloads(of state: CloudKitTransportState, manifestURL: URL) -> Int {
-        (try? locked { () throws -> Int in
+    /// removed, or nil when the sweep could not complete.
+    func removeUnusedPayloads(of state: CloudKitTransportState, manifestURL: URL) -> Int? {
+        try? locked { () throws -> Int? in
+            // The stored URL can cache resource values from a previous sweep.
+            let manager = FileManager.default
+            let attributes = try manager.attributesOfItem(atPath: directory.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
             var used = Set(try (state.inbox + Array(state.outbox.values)).map {
                 try reference(for: $0).digest + ".json"
             })
@@ -193,19 +197,26 @@ final class CloudKitStateDiskStorage {
                     used.insert(digest + ".json")
                 }
             }
-            guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey])
-                .isSymbolicLink) != true else { return 0 }
-            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            let names = try manager.contentsOfDirectory(atPath: directory.path)
             var removed = 0
+            var complete = true
             for name in names where !used.contains(name) && name.hasSuffix(".json")
                 && Self.isDigest(String(name.dropLast(".json".count))) {
                 let url = directory.appendingPathComponent(name)
                 let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                guard values?.isRegularFile == true else { continue }
-                if unlink(url.path) == 0 { removed += values?.fileSize ?? 0 }
+                guard let regular = values?.isRegularFile else {
+                    complete = false
+                    continue
+                }
+                guard regular else { continue }
+                guard let size = values?.fileSize, unlink(url.path) == 0 else {
+                    complete = false
+                    continue
+                }
+                removed += size
             }
-            return removed
-        }) ?? 0
+            return complete ? removed : nil
+        }
     }
 
     private func payloadURL(_ reference: Reference) throws -> URL {

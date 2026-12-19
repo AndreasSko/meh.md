@@ -1,7 +1,40 @@
 import Foundation
 
 public enum NotebookStorageCategory: String, CaseIterable, Sendable {
-    case notesAndHistory, files, recoveryCopies, markdownCopies, backups, other
+    case notesAndHistory, files, recoveryCopies, markdownCopies, backups, sync, other
+}
+
+public enum NotebookStorageDetail: CaseIterable, Sendable {
+    case syncCopies, transfers, syncLog, syncState
+    case catalog, metadata, noteFiles, attachmentFiles, remaining
+
+    public var category: NotebookStorageCategory {
+        switch self {
+        case .syncCopies, .transfers, .syncLog, .syncState: .sync
+        case .catalog, .metadata, .noteFiles, .attachmentFiles, .remaining: .other
+        }
+    }
+
+    fileprivate static func classify(_ path: String) -> Self {
+        if path.hasPrefix("CloudKit/cloudkit-sync-payloads/") { return .syncCopies }
+        if path.hasPrefix("CloudKit/assets/") { return .transfers }
+        if path.hasPrefix("CloudKit/") || path.hasPrefix("S3/")
+            || NotebookSyncState.fileNames.contains(path)
+            || (path.hasPrefix("attachment-sync-") && path.hasSuffix(".json")
+                && !path.contains("/")) { return .syncState }
+        switch path {
+        case "notebook-sync-events.json": return .syncLog
+        case "last-successful-sync.json", "first-sync-binding.json",
+             "notebook-proposal.json", "notebook-proposal-s3.json": return .syncState
+        case "catalog.automerge": return .catalog
+        case "offline-notebook.json", "permanent-deletions.json", "link-updates.json":
+            return .metadata
+        default:
+            if path.hasPrefix("notes/") { return .noteFiles }
+            if path.hasPrefix("attachments/") { return .attachmentFiles }
+            return .remaining
+        }
+    }
 }
 
 public enum NotebookStorageReportError: Error, Sendable {
@@ -44,6 +77,7 @@ public struct NotebookStorageDocumentUsage: Sendable, Equatable, Identifiable {
 public struct NotebookStorageReport: Sendable {
     public let totalBytes: Int64
     public let categories: [NotebookStorageCategoryTotal]
+    public let detailBytes: [NotebookStorageDetail: Int64]
     public let documents: [NotebookStorageDocumentUsage]
     public let activeNoteCount: Int
     public let trashNoteCount: Int
@@ -109,6 +143,7 @@ public struct NotebookStorageReport: Sendable {
         }
         var totals = Dictionary(uniqueKeysWithValues:
             NotebookStorageCategory.allCases.map { ($0, Int64(0)) })
+        var details: [NotebookStorageDetail: Int64] = [:]
         var current: [UUID: Int64] = [:]
         var recovery: [UUID: Int64] = [:]
         var visited = Set<String>()
@@ -186,6 +221,11 @@ public struct NotebookStorageReport: Sendable {
                         recovery[id, default: 0] += bytes
                     }
                 }
+                if category == .other {
+                    let detail = NotebookStorageDetail.classify(relative)
+                    details[detail, default: 0] += bytes
+                    category = detail.category
+                }
             }
             totals[category, default: 0] += bytes
         }
@@ -208,12 +248,13 @@ public struct NotebookStorageReport: Sendable {
         }
         return NotebookStorageReport(
             totalBytes: totals.values.reduce(0, +),
-            // Files show only in notebooks that have some.
+            // Omit optional categories when empty.
             categories: NotebookStorageCategory.allCases.filter {
-                $0 != .files || totals[.files, default: 0] > 0
+                ($0 != .files && $0 != .sync) || totals[$0, default: 0] > 0
             }.map {
                 NotebookStorageCategoryTotal(category: $0, byteCount: totals[$0, default: 0])
             },
+            detailBytes: details,
             documents: usages,
             activeNoteCount: documents.filter { !$0.isInTrash }.count,
             trashNoteCount: documents.filter(\.isInTrash).count,

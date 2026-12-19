@@ -26,7 +26,13 @@ errors fail the measurement instead of presenting incomplete totals.
 | Recovery Copies | Previous files and retained note/catalog quarantines |
 | Markdown Copies | All regular files under Notebook Copies |
 | Backups | All regular files under Backups |
-| Other Notebook Files | Catalog, sync state, orphan files, and other data |
+| Sync Data | Saved sync copies, transfers, sync state and event log |
+| Other Notebook Files | Catalog, metadata and otherwise unmatched files |
+
+Open either of the last two categories to see how its bytes are divided.
+Percentages there are relative to the selected category. Unmatched note
+and attachment files are shown separately when present. Their presence
+alone does not mean they can safely be deleted.
 
 Per-note sizes include their current file and retained recovery files. Shared
 Markdown copies, backups, catalog data, and sync data are counted separately.
@@ -54,9 +60,15 @@ is still active before opening it.
 Cloud notebooks also show Clean Up iCloud Copies and Last Cleanup under
 Settings › Sync & Backups › Troubleshooting. Cleanup removes only redundant
 remote sync snapshots after proving a survivor retains their complete history.
-It does not clear note history or local replay data. It receives and publishes
-pending changes first, then runs separately from the sync indicator. New edits
-or sync requests interrupt maintenance.
+It receives and publishes pending changes first, then runs separately from
+the sync indicator. New edits or sync requests interrupt maintenance.
+
+After remote cleanup, iCloud sync drops eligible local copies covered by a
+retained snapshot and removes unreferenced payload files. Troubleshooting
+shows the logical size of files removed during the latest successful pass
+in this session. A completed sweep can remove zero bytes. If it cannot
+finish, the app omits the byte count. Other files can grow during the
+pass, so the change in total storage may differ. Note history is preserved.
 
 Automatic cleanup is opportunistic after a successful exchange: ten eligible
 copies for a document, 16 MiB of estimated redundant payloads, or a 24-hour

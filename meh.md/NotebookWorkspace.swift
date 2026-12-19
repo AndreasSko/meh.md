@@ -163,6 +163,7 @@ final class NotebookWorkspace {
     private(set) var lastBackup: NotebookMarkdownBackup?
     private(set) var isBackingUp = false
     private(set) var snapshotMaintenanceStatus: SyncSnapshotMaintenanceStatus?
+    private(set) var lastLocalCleanup: SyncSnapshotCleanupReport.LocalCleanup?
     private(set) var isCleaningCloudCopies = false
     private(set) var cloudCleanupError: String?
     @ObservationIgnored private var snapshotMaintenanceTask: Task<Void, Never>?
@@ -308,14 +309,23 @@ final class NotebookWorkspace {
                       self.canCleanCloudCopies,
                       case .exchanged = coordinator.status else { return }
                 self.isCleaningCloudCopies = true
-                _ = try await coordinator.cleanupSnapshots()
+                let cleanup = try await coordinator.cleanupSnapshots()
+                // An edit can cancel maintenance during the final log flush.
+                // The cleanup already finished, so don't retry it and lose its result.
+                guard self.transportGeneration == generation, !self.isResetPending else { return }
+                self.lastLocalCleanup = cleanup.localCleanup
+                if let local = cleanup.localCleanup {
+                    // Keep the displayed date and bytes together even if no
+                    // further sync is scheduled. Don't revive invalidated status.
+                    self.snapshotMaintenanceStatus?.lastSuccessfulCleanup = local.date
+                }
+                self.manualSnapshotCleanupRequested = false
+                self.cloudCleanupError = nil
                 try Task.checkCancellation()
                 let completedStatus = try await coordinator.snapshotMaintenanceStatus()
                 try Task.checkCancellation()
                 guard self.transportGeneration == generation else { return }
                 self.snapshotMaintenanceStatus = completedStatus
-                self.manualSnapshotCleanupRequested = false
-                self.cloudCleanupError = nil
             } catch is CancellationError {
                 // Sync and edits preempt maintenance without presenting a failure.
             } catch {
@@ -384,7 +394,9 @@ final class NotebookWorkspace {
 #if DEBUG
     @ObservationIgnored private var didSeedPreviewRetryFixture = false
 #endif
-    @ObservationIgnored private(set) var transportGeneration = UUID()
+    @ObservationIgnored private(set) var transportGeneration = UUID() {
+        didSet { lastLocalCleanup = nil }
+    }
     private var publisher: NotebookMarkdownPublisher?
     private var backupStore: NotebookMarkdownBackupStore?
     @ObservationIgnored private var backupTimer: Task<Void, Never>?

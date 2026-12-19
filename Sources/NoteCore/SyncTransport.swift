@@ -270,6 +270,20 @@ public struct SyncSnapshotCleanupReport: Sendable, Equatable {
     public var deletedSnapshotCount: Int
     public var deletedCompressedPayloadBytes: Int
 
+    /// Pair local bytes with the saved cleanup date even if the caller is
+    /// cancelled before it can read the next maintenance status.
+    public struct LocalCleanup: Sendable, Equatable {
+        public let date: Date
+        public let bytes: Int
+
+        public init(date: Date, bytes: Int) {
+            self.date = date
+            self.bytes = bytes
+        }
+    }
+
+    public var localCleanup: LocalCleanup?
+
     public init(
         deletedSnapshotCount: Int = 0,
         deletedCompressedPayloadBytes: Int = 0
@@ -282,7 +296,7 @@ public struct SyncSnapshotCleanupReport: Sendable, Equatable {
 /// Cheap local maintenance information, scoped to the transport's account.
 /// Bytes estimate redundant compressed copies, not provider quota usage.
 public struct SyncSnapshotMaintenanceStatus: Sendable, Equatable {
-    public let lastSuccessfulCleanup: Date?
+    public var lastSuccessfulCleanup: Date?
     public let maximumSnapshotsPerDocument: Int
     public let retainedSnapshotBytes: Int
     public let hasPendingCleanup: Bool

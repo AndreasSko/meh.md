@@ -13,9 +13,7 @@ struct NotebookStorageView: View {
         Form {
             if let report {
                 NotebookStorageSummary(report: report)
-                NotebookStorageCategories(
-                    categories: report.categories, totalBytes: report.totalBytes
-                )
+                NotebookStorageCategories(report: report)
                 NotebookLargestNotesSection(
                     documents: report.documents, onOpenNote: onOpenNote
                 )
@@ -42,7 +40,7 @@ struct NotebookStorageView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Storage")
-        .task {
+        .task(id: workspace.lastLocalCleanup?.date) {
             loading = true
             errorMessage = nil
             defer { loading = false }
@@ -118,22 +116,78 @@ struct NotebookStorageOverview: View {
 }
 
 private struct NotebookStorageCategories: View {
-    let categories: [NotebookStorageCategoryTotal]
-    let totalBytes: Int64
+    let report: NotebookStorageReport
 
     var body: some View {
         Section("Storage Breakdown") {
-            ForEach(categories, id: \.category) { entry in
-                NotebookStorageValueRow(
+            ForEach(report.categories, id: \.category) { entry in
+                let row = NotebookStorageValueRow(
                     title: entry.category.storageTitle,
                     value: storageBytes(entry.byteCount),
-                    subtitle: storagePercent(entry.byteCount, of: totalBytes),
+                    subtitle: storagePercent(entry.byteCount, of: report.totalBytes),
                     color: entry.category.storageColor
                 )
+                Group {
+                    if entry.byteCount > 0 && (entry.category == .sync || entry.category == .other) {
+                        NavigationLink {
+                            NotebookStorageDetails(entry: entry, report: report)
+                        } label: { row }
+                    } else {
+                        row
+                    }
+                }
                 .accessibilityIdentifier(
                     "notebook-storage-category-\(entry.category.storageIdentifier)"
                 )
             }
+        }
+    }
+}
+
+private struct NotebookStorageDetails: View {
+    let entry: NotebookStorageCategoryTotal
+    let report: NotebookStorageReport
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Total on This Device", value: storageBytes(entry.byteCount))
+            }
+            Section {
+                ForEach(NotebookStorageDetail.allCases, id: \.self) { detail in
+                    if detail.category == entry.category,
+                       let bytes = report.detailBytes[detail], bytes > 0 {
+                        NotebookStorageValueRow(
+                            title: detail.title, value: storageBytes(bytes),
+                            subtitle: storagePercent(bytes, of: entry.byteCount)
+                        )
+                    }
+                }
+            } footer: {
+                if entry.category == .sync {
+                    Text("This device keeps copies of changes so it can sync your notes. Cleanup removes older iCloud copies once their history is preserved.")
+                } else {
+                    Text("The catalog keeps track of note names and folders. Metadata tracks offline changes, link updates and permanent deletions.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(Text(entry.category.storageTitle))
+    }
+}
+
+private extension NotebookStorageDetail {
+    var title: LocalizedStringResource {
+        switch self {
+        case .syncCopies: "Saved Sync Copies"
+        case .transfers: "Transfer Files"
+        case .syncLog: "Sync Event Log"
+        case .syncState: "Sync State"
+        case .catalog: "Notebook Catalog"
+        case .metadata: "Notebook Metadata"
+        case .noteFiles: "Additional Note Files"
+        case .attachmentFiles: "Additional Attachment Files"
+        case .remaining: "Unrecognized Files"
         }
     }
 }
@@ -338,6 +392,7 @@ private extension NotebookStorageCategory {
         case .recoveryCopies: "Recovery Copies"
         case .markdownCopies: "Markdown Copies"
         case .backups: "Backups"
+        case .sync: "Sync Data"
         case .other: "Other Notebook Files"
         }
     }
@@ -349,6 +404,7 @@ private extension NotebookStorageCategory {
         case .recoveryCopies: .teal
         case .markdownCopies: .orange
         case .backups: .purple
+        case .sync: .green
         case .other: .gray
         }
     }
@@ -360,6 +416,7 @@ private extension NotebookStorageCategory {
         case .recoveryCopies: "recovery"
         case .markdownCopies: "markdown"
         case .backups: "backups"
+        case .sync: "sync"
         case .other: "other"
         }
     }
