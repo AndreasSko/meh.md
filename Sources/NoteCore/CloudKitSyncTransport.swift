@@ -970,7 +970,7 @@ actor CloudKitTransportStateStore {
     /// Drops local copies that `compactableRecordIDs` selects, then deletes
     /// payload files no saved record uses. Returns the records dropped and
     /// the payload bytes removed.
-    func compactInbox() async throws -> (records: Int, bytes: Int) {
+    func compactInbox() async throws -> (records: Int, bytes: Int?, date: Date?) {
         try await verifyRecords()
         try Task.checkCancellation()
         var cache = historyCache
@@ -983,7 +983,8 @@ actor CloudKitTransportStateStore {
             return ids.count
         }
         cache.retain(recordIDs: Set(state.inbox.map(\.id)))
-        return (dropped, diskStorage.removeUnusedPayloads(of: state, manifestURL: fileURL))
+        let bytes = diskStorage.removeUnusedPayloads(of: state, manifestURL: fileURL)
+        return (dropped, bytes, state.lastSuccessfulSnapshotCleanupAt)
     }
 
     func update<Result: Sendable>(
@@ -3511,14 +3512,17 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
     public func cleanupRedundantSnapshots(
         notebookID: UUID
     ) async throws -> SyncSnapshotCleanupReport {
-        let report = try await cleanupRemoteSnapshots(notebookID: notebookID)
+        var report = try await cleanupRemoteSnapshots(notebookID: notebookID)
         try Task.checkCancellation()
         try assertWritable()
         try await assertHealthy()
         let compacted = try await store.compactInbox()
-        await diagnose("inbox_compaction", counts: [
-            "records": compacted.records, "payloadBytes": compacted.bytes,
-        ])
+        if let date = compacted.date, let bytes = compacted.bytes {
+            report.localCleanup = .init(date: date, bytes: bytes)
+        }
+        var counts = ["records": compacted.records]
+        counts["payloadBytes"] = compacted.bytes
+        await diagnose("inbox_compaction", counts: counts)
         return report
     }
 

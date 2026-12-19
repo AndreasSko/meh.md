@@ -183,6 +183,28 @@ final class CloudKitInboxCompactionTests: XCTestCase {
         XCTAssertNoThrow(try state.validate(expectedProtocolVersion: 2))
     }
 
+    func testUnavailableSweepIsDistinctFromZeroBytesRemoved() throws {
+        let root = FileManager.default.temporaryDirectory.appending(
+            path: "InboxSweep-\(UUID())")
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: root) }
+        let payloads = root.appending(path: "cloudkit-sync-payloads")
+        try manager.createDirectory(at: payloads, withIntermediateDirectories: true)
+        let manifest = root.appending(path: "cloudkit-sync-state.json")
+        let storage = CloudKitStateDiskStorage(directory: root)
+        let empty = try state([])
+        XCTAssertNil(storage.removeUnusedPayloads(of: empty, manifestURL: manifest))
+        try Data(#"{"inbox":[],"outbox":{}}"#.utf8).write(to: manifest)
+        XCTAssertEqual(storage.removeUnusedPayloads(of: empty, manifestURL: manifest), 0)
+        let target = root.appending(path: "target")
+        try manager.moveItem(at: payloads, to: target)
+        let protected = target.appending(path: String(repeating: "a", count: 64) + ".json")
+        try Data("kept".utf8).write(to: protected)
+        try manager.createSymbolicLink(at: payloads, withDestinationURL: target)
+        XCTAssertNil(storage.removeUnusedPayloads(of: empty, manifestURL: manifest))
+        XCTAssertTrue(manager.fileExists(atPath: protected.path))
+    }
+
     func testStoreDeletesPayloadFilesNoSavedRecordUses() async throws {
         let root = FileManager.default.temporaryDirectory.appending(
             path: "InboxCompaction-\(UUID())")
@@ -207,7 +229,7 @@ final class CloudKitInboxCompactionTests: XCTestCase {
 
         let result = try await store.compactInbox()
         XCTAssertEqual(result.records, 2)
-        XCTAssertGreaterThan(result.bytes, 0)
+        XCTAssertGreaterThan(try XCTUnwrap(result.bytes), 0)
         let remaining = try names()
         XCTAssertEqual(remaining.count, 2)
         XCTAssertTrue(remaining.contains("readme.txt"))

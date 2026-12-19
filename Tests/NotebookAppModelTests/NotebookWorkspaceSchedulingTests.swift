@@ -554,6 +554,31 @@ final class NotebookWorkspaceSchedulingTests: XCTestCase {
         workspace.localStorageResetWasScheduled()
     }
 
+    func testCompletedCleanupSurvivesCancellationBeforeStatusRefresh() async throws {
+        let transport = RecordingTransport(scope: "late-cancellation")
+        await transport.enableMaintenance()
+        let workspace = makeWorkspace(transport: transport, automaticSync: false)
+        workspace.sceneActivityChanged(id: UUID(), isActive: true)
+        await workspace.start()
+        try await waitUntil { await MainActor.run {
+            workspace.snapshotMaintenanceStatus != nil
+        } }
+        await transport.allowNextCleanupToComplete(cancelOnReturn: true)
+        await workspace.requestCloudCopyCleanup()
+        try await waitUntil { await transport.cleanupCompletionCount == 1 }
+        try await waitUntil { await MainActor.run { !workspace.isCleaningCloudCopies } }
+        XCTAssertEqual(workspace.lastLocalCleanup?.bytes, 1234)
+        XCTAssertEqual(workspace.lastLocalCleanup?.date, transport.cleanupDate)
+        XCTAssertEqual(workspace.snapshotMaintenanceStatus?.lastSuccessfulCleanup,
+                       transport.cleanupDate)
+        let reads = await transport.statusReads
+        await workspace.refresh(manual: true)
+        try await waitUntil { await transport.statusReads > reads }
+        let starts = await transport.cleanupStartCount
+        XCTAssertEqual(starts, 1)
+        workspace.localStorageResetWasScheduled()
+    }
+
     func testManualCleanupSurvivesSyncPreemptionUntilCompleted() async throws {
         let transport = RecordingTransport(scope: "resumed-maintenance")
         await transport.enableMaintenance()
@@ -574,6 +599,7 @@ final class NotebookWorkspaceSchedulingTests: XCTestCase {
         } }
         let starts = await transport.cleanupStartCount
         XCTAssertEqual(starts, 2)
+        XCTAssertEqual(workspace.lastLocalCleanup?.bytes, 1234)
         await workspace.refresh(manual: true)
         let finalStarts = await transport.cleanupStartCount
         XCTAssertEqual(finalStarts, 2, "A completed manual request is consumed")
@@ -695,20 +721,28 @@ private actor RecordingTransport: HaltableSyncTransport {
         base = InMemorySyncTransport(scope: scope)
     }
 
+    private(set) var statusReads = 0
     private var maintenanceEnabled = false
     private(set) var cleanupStarted = false
     private(set) var cleanupStartCount = 0
     private(set) var cleanupCompletionCount = 0
     private var nextCleanupCompletes = false
-    func allowNextCleanupToComplete() { nextCleanupCompletes = true }
+    let cleanupDate = Date()
+    private var cancelOnReturn = false
+    func allowNextCleanupToComplete(cancelOnReturn: Bool = false) {
+        nextCleanupCompletes = true
+        self.cancelOnReturn = cancelOnReturn
+    }
     private(set) var maintenanceEvents: [String] = []
     func enableMaintenance() { maintenanceEnabled = true }
 
     func snapshotMaintenanceStatus(notebookID: UUID) async throws
         -> SyncSnapshotMaintenanceStatus? {
         guard maintenanceEnabled else { return nil }
+        statusReads += 1
         return SyncSnapshotMaintenanceStatus(
-            lastSuccessfulCleanup: Date(), maximumSnapshotsPerDocument: 2,
+            lastSuccessfulCleanup: cleanupCompletionCount > 0 ? cleanupDate : cleanupDate.addingTimeInterval(-60),
+            maximumSnapshotsPerDocument: 2,
             retainedSnapshotBytes: 1, hasPendingCleanup: true
         )
     }
@@ -721,7 +755,10 @@ private actor RecordingTransport: HaltableSyncTransport {
         if nextCleanupCompletes {
             nextCleanupCompletes = false
             cleanupCompletionCount += 1
-            return SyncSnapshotCleanupReport()
+            var report = SyncSnapshotCleanupReport()
+            report.localCleanup = .init(date: cleanupDate, bytes: 1234)
+            if cancelOnReturn { withUnsafeCurrentTask { $0?.cancel() } }
+            return report
         }
         do { try await Task.sleep(for: .seconds(30)) }
         catch {

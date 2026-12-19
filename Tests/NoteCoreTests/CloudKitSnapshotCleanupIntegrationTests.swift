@@ -90,6 +90,37 @@ final class CloudKitSnapshotCleanupIntegrationTests: XCTestCase {
         await writer.setDiagnosticsHandler(nil)
     }
 
+    func testRepeatedCleanupReportsOnlyRemovedLocalPayloads() async throws {
+        let fixture = try fixture(edits: 24)
+        let writer = try await open("Notebook/CloudKit")
+        _ = try await writer.bootstrap(proposing: fixture.catalog)
+        func measure() async throws -> NotebookStorageReport {
+            try await NotebookStorageReport.scan(
+                trustedBoundary: root, notebookDirectory: root.appending(path: "Notebook"),
+                markdownCopiesDirectory: root.appending(path: "Copies"),
+                backupDirectory: root.appending(path: "Backups"), documents: [])
+        }
+        for start in stride(from: 0, to: fixture.notes.count, by: 9) {
+            let batch = Array(fixture.notes.dropFirst(start).prefix(9))
+            try await publish(writer, batch)
+            _ = try await drain(writer)
+            let before = try await measure()
+            let cleanup = try await writer.cleanupRedundantSnapshots(notebookID: notebookID)
+            let after = try await measure()
+            let old = try XCTUnwrap(before.detailBytes[.syncCopies])
+            let new = try XCTUnwrap(after.detailBytes[.syncCopies])
+            XCTAssertLessThan(new, old)
+            XCTAssertEqual(cleanup.localCleanup?.bytes, Int(old - new))
+            let status = try await writer.snapshotMaintenanceStatus(notebookID: notebookID)
+            XCTAssertEqual(cleanup.localCleanup?.date, status?.lastSuccessfulCleanup)
+            print("Local sync copies: \(old) -> \(new) bytes, total \(after.totalBytes)")
+            let repeated = try await writer.cleanupRedundantSnapshots(notebookID: notebookID)
+            XCTAssertEqual(repeated.localCleanup?.bytes, 0)
+            let retained = try await drain(writer)
+            XCTAssertTrue(retained.contains { $0.id == batch.last?.id })
+        }
+    }
+
     func testLongEditHistoryReducesFreshJoinTransferAndKeepsHistory() async throws {
         let fixture = try fixture(edits: 32)
         let writer = try await seed(fixture)

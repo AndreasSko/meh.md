@@ -4,6 +4,31 @@ import XCTest
 
 @MainActor
 final class NotebookStorageReportTests: XCTestCase {
+    func testSyncAndOtherDetailsAccountForEveryByteOnce() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = [
+            "CloudKit/cloudkit-sync-payloads/record.json", "CloudKit/assets/a/upload",
+            "notebook-sync-events.json", "notebook-sync-state.json",
+            "S3/s3-device.json", "attachment-sync-abc.json", "catalog.automerge",
+            "notes/unknown/note.automerge", "attachments/.stage", "nested/CloudKit/file"
+        ]
+        for (index, file) in files.enumerated() {
+            try write(root, "notebook/\(file)", bytes: index + 1)
+        }
+        let report = try await scan(root, documents: [])
+        XCTAssertEqual(report.totalBytes, 55)
+        XCTAssertEqual(report.detailBytes, [
+            .syncCopies: 1, .transfers: 2, .syncLog: 3, .syncState: 15,
+            .catalog: 7, .noteFiles: 8, .attachmentFiles: 9, .remaining: 10
+        ])
+        for category in [NotebookStorageCategory.sync, .other] {
+            let bytes = report.detailBytes.filter { $0.key.category == category }.values
+            XCTAssertEqual(report.categories.first { $0.category == category }?.byteCount,
+                           bytes.reduce(0, +))
+        }
+    }
+
     func testQuarantinesCountAsRecoveryOnlyForManagedDocuments() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -499,10 +499,11 @@ struct NotebookSyncBackupsView: View {
         report?.categories.first { $0.category == .backups }?.byteCount
     }
 
-    /// Measures again after a backup or a new retention count. The short wait
+    /// Measures again after cleanup, a backup or a new retention count. The short wait
     /// skips measuring for every step while someone holds the stepper.
     private var reportTrigger: [Int] {
         [workspace.backupRetentionCount,
+         workspace.lastLocalCleanup.map { Int($0.date.timeIntervalSince1970 * 1000) } ?? 0,
          workspace.lastBackup.map { Int($0.createdAt.timeIntervalSince1970) } ?? 0]
     }
 
@@ -580,6 +581,11 @@ private struct NotebookCloudCleanupRows: View {
             }
         }
         .accessibilityIdentifier("notebook-storage-last-cleanup")
+        if let cleanup = workspace.lastLocalCleanup,
+           cleanup.date == workspace.snapshotMaintenanceStatus?.lastSuccessfulCleanup {
+            LabeledContent("Sync Data Removed on This Device",
+                           value: storageBytes(Int64(cleanup.bytes)))
+        }
         if let skipped = workspace.snapshotMaintenanceStatus?.skippedRecordCount, skipped > 0 {
             VStack(alignment: .leading, spacing: 4) {
                 Text("^[\(skipped) synced copy](inflect: true) couldn’t be read")
