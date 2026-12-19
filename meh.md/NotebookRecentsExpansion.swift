@@ -33,13 +33,13 @@ struct NotebookRecentsExpansionHost<Browser: View, Row: View>: View {
     @ViewBuilder let browser: (Bool) -> Browser
 
     @State private var isPulling = false
+    @State private var pullProgress: CGFloat?
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 browser(isExpanded || isPulling)
-                    // Rows and their selection would show beside the card.
-                    .opacity(isExpanded && !isPulling ? 0 : 1)
+                    .opacity(1 - (pullProgress ?? (isExpanded ? 1 : 0)))
                     .scrollDisabled(isExpanded || isPulling)
                     .allowsHitTesting(!isExpanded && !isPulling)
                     .accessibilityHidden(isExpanded || isPulling)
@@ -51,6 +51,7 @@ struct NotebookRecentsExpansionHost<Browser: View, Row: View>: View {
                         compactFrame: geometry[anchor],
                         availableSize: geometry.size,
                         isExpanded: $isExpanded, isPulling: $isPulling,
+                        pullProgress: $pullProgress,
                         rowContent: rowContent, onTogglePin: onTogglePin,
                         onTrash: onTrash,
                         onHide: onHide,
@@ -71,6 +72,7 @@ struct NotebookRecentsExpansionHost<Browser: View, Row: View>: View {
         .onChange(of: compactCount) { _, count in
             if count == 0 {
                 isExpanded = false
+                pullProgress = nil
                 isPulling = false
             }
         }
@@ -84,6 +86,7 @@ private struct NotebookRecentsSurface<Row: View>: View {
     let availableSize: CGSize
     @Binding var isExpanded: Bool
     @Binding var isPulling: Bool
+    @Binding var pullProgress: CGFloat?
     let rowContent: (UUID, Int, Int) -> Row
     let onTogglePin: (UUID) -> Void
     let onTrash: (UUID, @escaping (Bool) -> Void) -> Void
@@ -210,6 +213,15 @@ private struct NotebookRecentsSurface<Row: View>: View {
         .background(showingHistory ? NotebookSidebarPalette.recents : .clear)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .shadow(color: .black.opacity(showingHistory ? 0.06 : 0), radius: 12, y: 4)
+        // Cover the full width so selection highlights and section labels
+        // can't peek around the rounded edges as the card passes over them.
+        .background {
+            if showingHistory {
+                NotebookSidebarPalette.background
+                    .frame(width: availableSize.width)
+                    .allowsHitTesting(false)
+            }
+        }
         .offset(x: frame.minX, y: frame.minY)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.45),
@@ -271,6 +283,11 @@ private struct NotebookRecentsSurface<Row: View>: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
+            // The top edge only moves on release. Follow the grabber, even
+            // when a short history leaves little room for it to travel.
+            let travel = max(commitDistance * 2, expandedFrame.maxY - compactFrame.maxY)
+            let fraction = min(1, max(0, extent / travel))
+            pullProgress = kind == .opening ? fraction : 1 - fraction
             dragFrame = CGRect(x: start.minX, y: start.minY, width: start.width,
                                height: min(maximumHeight,
                                            max(compactFrame.height, height)))
@@ -303,6 +320,7 @@ private struct NotebookRecentsSurface<Row: View>: View {
         withAnimation(animation) {
             isExpanded = true
             dragFrame = nil
+            pullProgress = nil
         } completion: {
             guard transitionGeneration == generation else { return }
             if isExpanded { isPulling = false }
@@ -320,6 +338,7 @@ private struct NotebookRecentsSurface<Row: View>: View {
         withAnimation(animation) {
             isExpanded = false
             dragFrame = nil
+            pullProgress = nil
         } completion: {
             guard transitionGeneration == generation else { return }
             if !isExpanded {
@@ -334,7 +353,10 @@ private struct NotebookRecentsSurface<Row: View>: View {
         let generation = transitionGeneration
         dragKind = nil
         isArmed = false
-        withAnimation(animation) { dragFrame = nil } completion: {
+        withAnimation(animation) {
+            dragFrame = nil
+            pullProgress = nil
+        } completion: {
             guard transitionGeneration == generation else { return }
             if dragKind == nil {
                 isPulling = false
