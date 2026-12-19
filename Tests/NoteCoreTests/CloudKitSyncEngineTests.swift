@@ -602,6 +602,169 @@ final class CloudKitSyncEngineTests: XCTestCase {
         }
     }
 
+    func testFirstJoinClearsOldEmptyZoneHalt() async throws {
+        let first = try await open("device")
+        await first.retire()
+        let url = root.appending(path: "device/cloudkit-sync-state.json")
+        var state = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: Data(contentsOf: url)) as? [String: Any])
+        state["hasUnexpectedDeletion"] = true
+        state["remoteDeletionHaltReason"] = "zoneDeleted"
+        try JSONSerialization.data(withJSONObject: state).write(to: url)
+        let reopened = try await open("device")
+        let seed = try await reopened.bootstrap(proposing: makeCatalog())
+        XCTAssertEqual(seed.notebookID, notebookID)
+    }
+
+    func testFirstJoinIgnoresHistoricalPurgeAndCreatesZone() async throws {
+        let transport = try await open("device")
+        let engine = try XCTUnwrap(server.latestEngine)
+        await engine.deliver(.fetchedDatabaseChanges(
+            deletedZoneIDs: [server.zoneID], purged: [server.zoneID]
+        ))
+        server.inject(.failNextZoneResult(.userDeletedZone, retryAfter: 0))
+        let seed = try await transport.bootstrap(proposing: makeCatalog())
+        XCTAssertEqual(seed.notebookID, notebookID)
+    }
+
+    @MainActor
+    func testExplicitRestoreSurvivesRestartAndReuploads() async throws {
+        let device = try await FakeCloudKitDevice.open(root.appending(path: "device"), server: server)
+        await device.coordinator.synchronize()
+        let id = try await device.replica.createNote(name: "Journal.md", text: "Restore me")
+        await device.coordinator.synchronize()
+        let engine = try XCTUnwrap(server.latestEngine)
+        server.deleteZone()
+        await engine.deliver(.fetchedDatabaseChanges(
+            deletedZoneIDs: [server.zoneID], purged: [server.zoneID]
+        ))
+        let paused = try await device.restarted(server: server)
+        let eligible = await paused.transport.canRestorePurgedZone
+        XCTAssertTrue(eligible)
+        XCTAssertTrue(server.recordNames.isEmpty)
+        try await paused.coordinator.restorePurgedZone()
+        let restored = try await paused.restarted(server: server)
+        await restored.coordinator.synchronize()
+        XCTAssertNil(restored.coordinator.lastError)
+        let peer = try await FakeCloudKitDevice.open(root.appending(path: "peer"), server: server)
+        await peer.coordinator.synchronize()
+        XCTAssertNil(peer.coordinator.lastError)
+        let text = try await peer.replica.openNote(id).text
+        XCTAssertEqual(text, "Restore me")
+    }
+
+    @MainActor
+    func testRestoreRequiresBothReadableAndPresentNoteBodies() async throws {
+        let device = try await FakeCloudKitDevice.open(root.appending(path: "device"), server: server)
+        await device.coordinator.synchronize()
+        let broken = try await device.replica.createNote(name: "Broken.md", text: "One")
+        let missing = try await device.replica.createNote(name: "Missing.md", text: "Two")
+        await device.coordinator.synchronize()
+        let engine = try XCTUnwrap(server.latestEngine)
+        server.deleteZone()
+        await engine.deliver(.fetchedDatabaseChanges(
+            deletedZoneIDs: [server.zoneID], purged: [server.zoneID]
+        ))
+        let notes = device.replica.directory.appending(path: "notes")
+        try Data("damaged".utf8).write(to: notes.appending(path: "\(broken.uuidString)/note.automerge"))
+        try FileManager.default.removeItem(at: notes.appending(path: missing.uuidString))
+        let paused = try await device.restarted(server: server)
+        let progress = paused.replica.directory.appending(path: "notebook-sync-state.json")
+        let before = try Data(contentsOf: progress)
+        do {
+            try await paused.coordinator.restorePurgedZone()
+            XCTFail("Restoration would omit note bodies")
+        } catch let error as NotebookUnreadableNotes {
+            XCTAssertEqual(error.noteIDs, [broken, missing])
+        }
+        XCTAssertEqual(try Data(contentsOf: progress), before)
+        let halt = await paused.transport.haltStatus()
+        XCTAssertEqual(halt?.reason, .unexpectedDeletion)
+        XCTAssertTrue(server.recordNames.isEmpty)
+    }
+
+    func testLatePurgeEvidenceEnablesRestoreWithoutResumingSync() async throws {
+        let transport = try await open("device")
+        let catalog = try makeCatalog()
+        _ = try await transport.bootstrap(proposing: catalog)
+        let engine = try XCTUnwrap(server.latestEngine)
+        server.deleteZone()
+        do {
+            _ = try await transport.bootstrap(proposing: catalog)
+            XCTFail("A missing zone must halt a joined device")
+        } catch CloudKitSyncTransportError.unexpectedDeletion {}
+        let before = await transport.canRestorePurgedZone
+        XCTAssertFalse(before)
+        await engine.deliver(.fetchedDatabaseChanges(
+            deletedZoneIDs: [server.zoneID], purged: [server.zoneID]
+        ))
+        let eligible = await transport.canRestorePurgedZone
+        XCTAssertTrue(eligible)
+        await transport.retire()
+        let restarted = try await open("device")
+        let persisted = await restarted.canRestorePurgedZone
+        XCTAssertTrue(persisted)
+        let status = await restarted.haltStatus()
+        XCTAssertEqual(status?.reason, .unexpectedDeletion)
+        XCTAssertTrue(server.recordNames.isEmpty)
+    }
+
+    func testRestorePersistsZoneLookupCooldown() async throws {
+        let transport = try await open("device")
+        _ = try await transport.bootstrap(proposing: makeCatalog())
+        let engine = try XCTUnwrap(server.latestEngine)
+        server.deleteZone()
+        await engine.deliver(.fetchedDatabaseChanges(
+            deletedZoneIDs: [server.zoneID], purged: [server.zoneID]
+        ))
+        server.inject(.failNextZoneResult(.requestRateLimited, retryAfter: 120))
+        do {
+            try await transport.authorizeRestore(notebookID: notebookID)
+            XCTFail("A rate limit does not prove a purge")
+        } catch let error as CKError {
+            XCTAssertEqual(error.code, .requestRateLimited)
+        }
+        let deadline = try CloudKitSyncTransport.persistedRetryNotBefore(
+            stateDirectory: root.appending(path: "device"))
+        XCTAssertGreaterThan(try XCTUnwrap(deadline), Date())
+        let eligible = await transport.canRestorePurgedZone
+        XCTAssertTrue(eligible)
+    }
+
+    func testRestoreRefusesAccountSwitch() async throws {
+        let transport = try await open("device")
+        _ = try await transport.bootstrap(proposing: makeCatalog())
+        let engine = try XCTUnwrap(server.latestEngine)
+        server.deleteZone()
+        await engine.deliver(.fetchedDatabaseChanges(
+            deletedZoneIDs: [server.zoneID], purged: [server.zoneID]
+        ))
+        server.switchAccount()
+        do {
+            try await transport.authorizeRestore(notebookID: notebookID)
+            XCTFail("Must never upload into a different account")
+        } catch SyncError.scopeChanged { }
+        XCTAssertTrue(server.recordNames.isEmpty)
+    }
+
+    func testRestoreRefusesRecreatedZone() async throws {
+        let transport = try await open("device")
+        _ = try await transport.bootstrap(proposing: makeCatalog())
+        let engine = try XCTUnwrap(server.latestEngine)
+        server.deleteZone()
+        await engine.deliver(.fetchedDatabaseChanges(
+            deletedZoneIDs: [server.zoneID], purged: [server.zoneID]
+        ))
+        let peer = try await open("peer")
+        _ = try await peer.bootstrap(proposing: makeCatalog())
+        do {
+            try await transport.authorizeRestore(notebookID: notebookID)
+            XCTFail("Must preserve the other device’s notebook")
+        } catch SyncError.unavailable { }
+        let status = await transport.haltStatus()
+        XCTAssertEqual(status?.reason, .unexpectedDeletion)
+    }
+
     func testDeletedZoneHaltsFetch() async throws {
         let transport = try await open("device")
         _ = try await transport.bootstrap(proposing: try makeCatalog())
@@ -644,6 +807,8 @@ final class CloudKitSyncEngineTests: XCTestCase {
         let restarted = try await open("device")
         let stillHalted = await restarted.haltStatus()
         XCTAssertNotNil(stillHalted, "The halt must survive a restart")
+        let eligible = await restarted.canRestorePurgedZone
+        XCTAssertFalse(eligible)
     }
 
     func testUploadAfterZoneDeletionHalts() async throws {

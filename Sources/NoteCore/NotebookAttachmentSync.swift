@@ -52,6 +52,11 @@ public final class NotebookAttachmentSync {
     @ObservationIgnored public var onQueueStoppedEarly: (() -> Void)?
     @ObservationIgnored private var stopped = false
 
+    static func progressURL(in directory: URL, scope: String) -> URL {
+        let name = SHA256.hash(data: Data(scope.utf8)).prefix(8).lowercaseHex
+        return directory.appending(path: "attachment-sync-\(name).json")
+    }
+
     public init(
         replica: NotebookReplica, transport: any NotebookAttachmentTransport, scope: String
     ) throws {
@@ -61,8 +66,7 @@ public final class NotebookAttachmentSync {
         self.replica = replica
         self.transport = transport
         self.notebookID = notebookID
-        let name = SHA256.hash(data: Data(scope.utf8)).prefix(8).lowercaseHex
-        stateURL = replica.directory.appending(path: "attachment-sync-\(name).json")
+        stateURL = Self.progressURL(in: replica.directory, scope: scope)
         if let data = try? Data(contentsOf: stateURL),
            let saved = try? JSONDecoder().decode(State.self, from: data),
            saved.scope == scope, saved.notebookID == notebookID {
@@ -269,6 +273,7 @@ public final class NotebookAttachmentSync {
     }
 
     private func save() throws {
+        guard !stopped else { return }
         try SyncFileIO.replace(JSONEncoder().encode(state), at: stateURL)
         updatePendingCount()
     }

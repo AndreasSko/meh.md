@@ -10,7 +10,7 @@ final class CloudKitBootstrapZoneRetryTests: XCTestCase {
         let canonical = try await CloudKitBootstrapZoneRetry.perform {
             calls.append("read")
             return "canonical"
-        } ensureZone: {
+        } ensureZone: { _ in
             calls.append("zone")
         }
 
@@ -19,14 +19,20 @@ final class CloudKitBootstrapZoneRetryTests: XCTestCase {
     }
 
     func testMissingZoneIsResolvedThenReadOnceMore() async throws {
+        try await checkZoneRetry(.zoneNotFound)
+        try await checkZoneRetry(.userDeletedZone)
+    }
+
+    private func checkZoneRetry(_ code: CKError.Code) async throws {
         var calls: [String] = []
         var attempts = 0
         let canonical = try await CloudKitBootstrapZoneRetry.perform {
             calls.append("read")
             attempts += 1
-            if attempts == 1 { throw CKError(.zoneNotFound) }
+            if attempts == 1 { throw CKError(code) }
             return "canonical"
-        } ensureZone: {
+        } ensureZone: { reason in
+            XCTAssertEqual(reason, code)
             calls.append("zone")
         }
 
@@ -40,7 +46,7 @@ final class CloudKitBootstrapZoneRetryTests: XCTestCase {
             let _: String = try await CloudKitBootstrapZoneRetry.perform {
                 calls.append("read")
                 throw CKError(.unknownItem)
-            } ensureZone: {
+            } ensureZone: { _ in
                 calls.append("zone")
             }
             XCTFail("The caller must create a missing canonical record")
@@ -60,7 +66,7 @@ final class CloudKitBootstrapZoneRetryTests: XCTestCase {
             attempts += 1
             if attempts == 1 { throw CKError(.zoneNotFound) }
             return "saved"
-        } ensureZone: {
+        } ensureZone: { _ in
             calls.append("zone")
         }
 
@@ -71,7 +77,7 @@ final class CloudKitBootstrapZoneRetryTests: XCTestCase {
     func testOtherCloudKitFailuresDoNotCreateZone() async {
         let codes: [CKError.Code] = [
             .permissionFailure, .partialFailure, .serverRecordChanged,
-            .userDeletedZone, .notAuthenticated, .requestRateLimited,
+            .notAuthenticated, .requestRateLimited,
             .networkUnavailable, .operationCancelled,
         ]
         for code in codes {
@@ -80,7 +86,7 @@ final class CloudKitBootstrapZoneRetryTests: XCTestCase {
                 let _: String = try await CloudKitBootstrapZoneRetry.perform {
                     calls.append("read")
                     throw CKError(code)
-                } ensureZone: {
+                } ensureZone: { _ in
                     calls.append("zone")
                 }
                 XCTFail("Expected \(code) to propagate")
@@ -99,7 +105,7 @@ final class CloudKitBootstrapZoneRetryTests: XCTestCase {
             let _: String = try await CloudKitBootstrapZoneRetry.perform {
                 calls.append("read")
                 throw CKError(.zoneNotFound)
-            } ensureZone: {
+            } ensureZone: { _ in
                 calls.append("zone")
                 throw CKError(.permissionFailure)
             }
@@ -118,7 +124,7 @@ final class CloudKitBootstrapZoneRetryTests: XCTestCase {
             let _: String = try await CloudKitBootstrapZoneRetry.perform {
                 calls.append("read")
                 throw CKError(.zoneNotFound)
-            } ensureZone: {
+            } ensureZone: { _ in
                 calls.append("zone")
             }
             XCTFail("A second missing-zone error must stop bootstrap")

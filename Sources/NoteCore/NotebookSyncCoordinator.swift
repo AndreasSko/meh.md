@@ -120,6 +120,45 @@ public final class NotebookSyncCoordinator {
             path: NotebookSyncState.proposalFileName(forScope: transport.scope))
     }
 
+    /// Called with exchanges and file transfers stopped, after making a backup.
+    /// Forget receipts before lifting the halt. A crash in between can only
+    /// cause redundant uploads, never skip a document in the new zone.
+    public func restorePurgedZone() async throws {
+        guard let cloud = transport as? CloudKitSyncTransport,
+              await cloud.canRestorePurgedZone, try hasDurableBinding(),
+              let notebookID = replica.catalogSnapshot?.notebookID else {
+            throw SyncError.identityConflict
+        }
+        // A missing file never reaches the decoder, so unreadableNoteIDs
+        // alone cannot prove that every catalog entry has a body.
+        let bodies = Set(try await replica.persistedNoteSnapshots().map(\.noteID))
+        guard let catalog = replica.catalogSnapshot, catalog.notebookID == notebookID else {
+            throw SyncError.identityConflict
+        }
+        let deleted = try replica.deletedIDs
+        let missing = try NotebookCatalogDocument(snapshot: catalog).items().filter {
+            $0.kind == .note && !deleted.contains($0.id) && !bodies.contains($0.id)
+        }
+        guard missing.isEmpty else {
+            throw NotebookUnreadableNotes(
+                noteIDs: Set(missing.map(\.id)), names: missing.map(\.name).sorted()
+            )
+        }
+        let files = replica.attachmentDescriptors
+        let store = replica.attachments
+        try await Task.detached {
+            for file in files { try store.verify(file) }
+        }.value
+        let old = try loadState()
+        try await Self.write(NotebookSyncState(
+            scope: transport.scope, notebookID: notebookID, deletedIDs: old.deletedIDs
+        ), to: stateURL)
+        let receipts = NotebookAttachmentSync.progressURL(in: replica.directory, scope: transport.scope)
+        do { try FileManager.default.removeItem(at: receipts) }
+        catch CocoaError.fileNoSuchFile { }
+        try await cloud.authorizeRestore(notebookID: notebookID)
+    }
+
     /// A local catalog is remotely joined only after its canonical V2 seed
     /// identity has been saved with this transport scope.
     public func hasDurableBinding() throws -> Bool {

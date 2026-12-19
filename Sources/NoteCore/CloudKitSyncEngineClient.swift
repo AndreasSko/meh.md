@@ -192,7 +192,7 @@ enum CloudKitEngineEvent: Sendable {
         saved: [CKRecord], failed: [CloudKitFailedRecordSave]
     )
     case accountChange(CloudKitAccountChange)
-    case fetchedDatabaseChanges(deletedZoneIDs: [CKRecordZone.ID])
+    case fetchedDatabaseChanges(deletedZoneIDs: [CKRecordZone.ID], purged: Set<CKRecordZone.ID> = [])
     case didFetchRecordZoneChanges(zoneID: CKRecordZone.ID, error: CKError?)
     case willFetchChanges(scheduled: Bool)
     case didFetchChanges(scheduled: Bool)
@@ -230,7 +230,8 @@ enum CloudKitEngineEvent: Sendable {
             }
         case let .fetchedDatabaseChanges(changes):
             self = .fetchedDatabaseChanges(
-                deletedZoneIDs: changes.deletions.map(\.zoneID)
+                deletedZoneIDs: changes.deletions.map(\.zoneID),
+                purged: Set(changes.deletions.filter { $0.reason == .purged }.map(\.zoneID))
             )
         case let .didFetchRecordZoneChanges(completion):
             self = .didFetchRecordZoneChanges(
