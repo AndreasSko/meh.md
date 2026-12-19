@@ -598,7 +598,6 @@ private struct NotebookLibraryBrowser: View {
                     identifier: "notebook-recents-toggle"
                 ) { navigationState.isRecentsExpanded.toggle() }
                 .accessibilityAddTraits(.isHeader)
-                .opacity(hidesCompactRows ? 0 : 1)
                 .accessibilityHidden(hidesCompactRows)
                 recentsRows(hidesCompactRows: hidesCompactRows)
             }
@@ -807,14 +806,12 @@ private struct NotebookLibraryBrowser: View {
             Section {
                 if scene.navigationState.isTreeExpanded {
                     activeTree
-                        .opacity(hidesCompactRows ? 0 : 1)
                         .accessibilityHidden(hidesCompactRows)
                     NotebookLibraryFooter(
                         noteCount: scene.activeNoteCount, fileCount: scene.activeFileCount
                     ) {
                         scene.browserDrag.faceFrame = $0
                     }
-                        .opacity(hidesCompactRows ? 0 : 1)
                         .accessibilityHidden(hidesCompactRows)
                         .onDisappear { scene.browserDrag.faceFrame = .zero }
                         #if os(iOS)
@@ -842,7 +839,6 @@ private struct NotebookLibraryBrowser: View {
                     isExpanded: scene.navigationState.isTreeExpanded,
                     identifier: "notebook-tree-toggle"
                 ) { scene.navigationState.isTreeExpanded.toggle() }
-                .opacity(hidesCompactRows ? 0 : 1)
                 .accessibilityHidden(hidesCompactRows)
                 .textCase(nil)
                 .listRowInsets(sidebarSectionInsets)
