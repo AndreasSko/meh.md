@@ -54,6 +54,12 @@ SCREENSHOT_TEST=testSnippetScreens \
   Tools/AppStore/capture.sh          # just one test
 ```
 
+To refresh the Labs page on all three platforms, run
+`SCREENSHOT_TEST=testStoreLabs Tools/AppStore/capture.sh`.
+It captures the running timer over a talk and the results of three text
+rules. The timer reading varies with capture speed. Check that the floating
+timer clears the title and that the rule results fit their crops.
+
 The README command uses the original notebook without the store flag.
 The script builds meh.md iCloud Dev. The store tests enable
 `MEH_STORE_DRAFT` to use the fictional notebook in `seedStoreDraft`.
@@ -76,7 +82,7 @@ Logs and result bundles stay in `build/app-store-shots/`.
 `Tools/AppStore/render.sh` turns the raw screenshots into the
 App Store images in `out/`. Each one gets a headline and a device frame,
 with zoomed details where a feature is small on screen. Headlines and
-layouts live in `shots.js` and `wide.js`. Crops use raw screenshot pixels,
+layouts live in `shots.js`, `wide.js` and `labs.js`. Crops use raw pixels,
 so check them after a UI change moves things around. The script needs
 Google Chrome, which renders `template.html` headless at the exact App
 Store sizes. It replaces the whole output folder only after

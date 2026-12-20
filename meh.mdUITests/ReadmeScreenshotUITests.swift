@@ -224,6 +224,38 @@ final class ReadmeScreenshotUITests: XCTestCase {
         storeShot("files", in: app)
     }
 
+    func testStoreLabs() throws {
+        try XCTSkipUnless(draft)
+        let app = try launch("labs")
+        openRecent("Rule examples", in: app)
+        storeShot("rules", in: app)
+#if os(iOS)
+        app.revealNotebookSidebar()
+#endif
+        openRecent("Communication", in: app)
+        activate(app.descendants(matching: .any)["notebook-note-actions"].firstMatch)
+        let speaker = app.noteMenuAction("notebook-speaker-mode", label: "Speaker Mode")
+        XCTAssertTrue(speaker.waitForExistence(timeout: 5))
+        activate(speaker)
+        let start = app.buttons["speaker-island-start-pause"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        activate(start)
+        let island = app.buttons["speaker-island"]
+#if os(macOS)
+        let target = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.15))
+        island.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .click(forDuration: 0.1, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.1)
+#else
+        let spot = app.frame.width >= 600 ? CGVector(dx: 0.81, dy: 0.14) : CGVector(dx: 0.73, dy: 0.17)
+        let target = app.coordinate(withNormalizedOffset: spot)
+        island.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.1)
+#endif
+        XCTAssertTrue(app.buttons["speaker-close"].waitForExistence(timeout: 5))
+        XCTAssertEqual(start.label, "Pause Timer")
+        storeShot("speaker", in: app)
+    }
+
 #if os(iOS)
     func testStoreScreens() throws {
         try XCTSkipUnless(draft)
@@ -409,6 +441,10 @@ final class ReadmeScreenshotUITests: XCTestCase {
         app.launchEnvironment["MEH_NOTEBOOK_TEST_FIXTURE"] = "readme"
         if draft {
             app.launchEnvironment["MEH_STORE_DRAFT"] = variant
+            if variant == "labs" {
+                app.launchArguments += ["-labs.speakerMode", "YES", "-speaker.lengthMinutes", "2",
+                                        "-labs.textRules", "YES"]
+            }
             if variant == "training" { app.launchArguments += ["-editor.fontFamily", "monospaced"] }
         }
         app.launchEnvironment["MEH_SYNC_AUTOMATIC"] = "0"

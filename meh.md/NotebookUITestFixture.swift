@@ -688,7 +688,74 @@ enum NotebookUITestFixture: String, CaseIterable {
         ])
     }
 
+    private func seedStoreLabs(_ replica: NotebookReplica) async throws {
+        let talks = try await replica.createFolder(name: "Talks")
+        let talk = try await replica.createNote(name: "Communication.md", text: """
+            - Remember the first day you arrived?
+                - Probably all of us were nervous
+                    - I know I was..
+                - How many did you already know?
+            - So what did you do, after you settled?
+                - You spent time together
+                    - Went for a walk
+                    - Cooked together
+                    - Played games
+                    - ..And? Talked
+            """, parentID: talks)
+        // Keep the countdown useful whenever the gallery is recaptured.
+        let vacation = Calendar(identifier: .gregorian).date(byAdding: .day, value: 26, to: .now)!
+        let date = vacation.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        let examples = try await replica.createNote(name: "Rule examples.md", text: """
+            Pull Ups (+40kg): 8, 7, 6
+
+            Fix #142 before Friday
+
+            Vacation \(date)
+            """)
+        let reps = #"""
+            rule({
+              api: 1, name: "Total reps",
+              block({ text }) {
+                const sets = text.match(/: (\d+(?:, \d+)+)$/);
+                if (!sets) return {};
+                const total = sets[1].split(", ").reduce((sum, n) => sum + Number(n), 0);
+                return { decorations: [{ kind: "insert", at: text.length, side: "after",
+                  text: "  " + total + " reps", style: "muted" }] };
+              }
+            });
+            """#
+        try await replica.addTextRule(NotebookTextRule(source: .script(source: reps)))
+        let link = NotebookTextLinkRule(
+            name: "Issues", find: "#([0-9]+)", isRegularExpression: true,
+            url: "https://github.com/AndreasSko/meh.md/issues/$1"
+        )
+        try await replica.addTextRule(NotebookTextRule(source: .link(rule: link)))
+        let countdown = #"""
+            rule({
+              api: 1, name: "Countdown", uses: ["today"],
+              block({ text }, state, context) {
+                const date = text.match(/\d{4}-\d{2}-\d{2}$/);
+                if (!date) return {};
+                // March-based Gregorian day number. Rules have no Date object.
+                function day(iso) {
+                  let [y, m, d] = iso.split("-").map(Number);
+                  if (m < 3) { y--; m += 12; }
+                  return 365*y + Math.floor(y/4) - Math.floor(y/100) + Math.floor(y/400)
+                    + Math.floor((153*(m-3)+2)/5) + d;
+                }
+                const days = day(date[0]) - day(context.today);
+                return { decorations: [{ kind: "insert", at: text.length, side: "after",
+                  text: "  in " + days + " days", style: "muted" }] };
+              }
+            });
+            """#
+        try await replica.addTextRule(NotebookTextRule(source: .script(source: countdown)))
+        try await replica.recordRecentActivity(for: talk)
+        try await replica.recordRecentActivity(for: examples)
+    }
+
     private func seedStoreDraft(_ replica: NotebookReplica, variant: String) async throws {
+        if variant == "labs" { return try await seedStoreLabs(replica) }
         let inbox = try await replica.createFolder(name: "Inbox")
         try await replica.setDefaultNewNoteParentID(inbox)
         let projects = try await replica.createFolder(name: "1 - Projects")

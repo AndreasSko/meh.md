@@ -20,6 +20,7 @@ for platform in iphone ipad mac; do
   size=$sizes[$platform]
   slides=(note sync merge recents history snippets widgets)
   if [[ $platform == mac ]]; then slides[-1]=(); fi
+  slides+=(labs)
   for ((i=1; i<=${#slides}; i++)); do
     name=$slides[$i]
     case $name in
@@ -36,6 +37,7 @@ for platform in iphone ipad mac; do
       recents) images=($platform-files) ;;
       history) images=($platform-versions) ;;
       snippets) images=($platform-snippets $platform-inserted) ;;
+      labs) images=($platform-speaker $platform-rules) ;;
       widgets) images=($platform-widgets) ;;
     esac
     for img in "${images[@]}"; do

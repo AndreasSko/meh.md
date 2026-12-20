@@ -9,6 +9,8 @@ const copy = {
   history: {h1: "Wait… I think the<br>*first version* was better.",
     sub: "You can always go back to an earlier state."},
   snippets: {theme: "dark", h1: "Tired of typing<br>the same things?", sub: "That's what *snippets* are for."},
+  labs: {theme: "yellow", h1: "And then<br>there’s Labs.",
+    sub: "A few experimental features<br>that are kind of cool."},
   widgets: {h1: "*Widgets.*", sub: "Open your most important notes right from the Home Screen."},
 };
 const themes = {};
