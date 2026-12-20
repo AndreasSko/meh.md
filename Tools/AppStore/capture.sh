@@ -130,7 +130,7 @@ for device in "${devices[@]}"; do
         run_capture mac ReadmeScreens
         continue
       fi
-      run_capture mac StoreContact StoreFolders StoreShopping StoreWide SnippetScreens
+      run_capture mac StoreContact StoreFolders StoreShopping StoreWide StoreLabs SnippetScreens
       ;;
     iphone|ipad)
       id=$(simulator "$device")
@@ -141,9 +141,9 @@ for device in "${devices[@]}"; do
         continue
       fi
       if [[ $device == iphone ]]; then
-        run_capture "$id" StoreContact StoreLibrary StoreLists StoreScreens WidgetScreens
+        run_capture "$id" StoreContact StoreLibrary StoreLists StoreScreens StoreLabs WidgetScreens
       else
-        run_capture "$id" StoreContact StoreFolders StoreWide WidgetScreens
+        run_capture "$id" StoreContact StoreFolders StoreWide StoreLabs WidgetScreens
         run_capture "$id" StoreTablet
       fi
       if [[ ${SCREENSHOT_TEST:-testSnippetScreens} == testSnippetScreens ]]; then
