@@ -1013,6 +1013,26 @@
         }
       }
     },
+    "Additional Attachment Files" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weitere Dateien für Anhänge"
+          }
+        }
+      }
+    },
+    "Additional Note Files" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weitere Notizdateien"
+          }
+        }
+      }
+    },
     "Address" : {
       "localizations" : {
         "de" : {
@@ -5279,6 +5299,26 @@
         }
       }
     },
+    "Notebook Catalog" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notizbuchkatalog"
+          }
+        }
+      }
+    },
+    "Notebook Metadata" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Metadaten des Notizbuchs"
+          }
+        }
+      }
+    },
     "Notebook Unavailable" : {
       "localizations" : {
         "de" : {
@@ -7007,6 +7047,16 @@
         }
       }
     },
+    "Saved Sync Copies" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gespeicherte Sync-Kopien"
+          }
+        }
+      }
+    },
     "Saved iCloud sync data failed a check and will be fetched again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7902,6 +7952,26 @@
         }
       }
     },
+    "Sync Data" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync-Daten"
+          }
+        }
+      }
+    },
+    "Sync Data Removed on This Device" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lokal entfernte Sync-Daten"
+          }
+        }
+      }
+    },
     "Sync Event Log" : {
       "localizations" : {
         "de" : {
@@ -7918,6 +7988,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Synchronisieren mit"
+          }
+        }
+      }
+    },
+    "Sync State" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync-Status"
           }
         }
       }
@@ -8614,6 +8694,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Die Backup-Dateien stimmten nicht mit den gesicherten Notizen überein."
+          }
+        }
+      }
+    },
+    "The catalog keeps track of note names and folders. Metadata tracks offline changes, link updates and permanent deletions." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Katalog enthält Notiznamen und Ordner. Die Metadaten erfassen Offline-Änderungen, aktualisierte Links und endgültige Löschungen."
           }
         }
       }
@@ -9425,6 +9515,16 @@
         }
       }
     },
+    "This device keeps copies of changes so it can sync your notes. Cleanup removes older iCloud copies once their history is preserved." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für den Sync speichert dieses Gerät Kopien deiner Änderungen. Die Bereinigung entfernt ältere Kopien aus iCloud, sobald ihr Verlauf gesichert ist."
+          }
+        }
+      }
+    },
     "This device skips what it can’t read and syncs the rest of the notebook." : {
       "localizations" : {
         "de" : {
@@ -9862,12 +9962,32 @@
         }
       }
     },
+    "Total on This Device" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesamt auf diesem Gerät"
+          }
+        }
+      }
+    },
     "Touch and hold for note, folder and import options." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gedrückt halten für Notiz-, Ordner- und Importoptionen."
+          }
+        }
+      }
+    },
+    "Transfer Files" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übertragungsdateien"
           }
         }
       }
@@ -10191,6 +10311,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nicht mehr anheften"
+          }
+        }
+      }
+    },
+    "Unrecognized Files" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unbekannte Dateien"
           }
         }
       }
