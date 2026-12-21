@@ -39,10 +39,12 @@ final class IncludeNewFileUITests: XCTestCase {
         photos.tap()
 
         // The picker runs out of process, in the simulator's own language.
+        // On a busy runner it starts slowly, and one look at its grid can
+        // take ten seconds.
         let photo = app.images.matching(NSPredicate(
             format: "label BEGINSWITH 'Photo' OR label BEGINSWITH 'Foto'"
         )).firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 20))
+        XCTAssertTrue(photo.waitForExistence(timeout: 60))
         pause()
         photo.tap()
         let done = app.buttons.matching(NSPredicate(
@@ -94,7 +96,9 @@ final class IncludeNewFileUITests: XCTestCase {
         }
         return XCTWaiter.wait(
             for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
-            timeout: 20) == .completed
+            // While a new photo first draws, one read of the editor took
+            // 19 s on a busy runner.
+            timeout: 60) == .completed
     }
 
     /// Slows the test down for a screen recording of it.
