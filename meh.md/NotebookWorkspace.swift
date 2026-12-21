@@ -155,7 +155,14 @@ final class NotebookWorkspace {
     private(set) var syncSetupError: String?
     private(set) var syncFailure: SyncFailurePresentation?
     private(set) var syncWaitStartedAt: Date?
-    private(set) var syncHalt: SyncHaltStatus?
+    private(set) var syncHalt: SyncHaltStatus? {
+        didSet {
+            // A later purge event can clarify an existing deletion halt.
+            if syncHalt?.reason == .unexpectedDeletion { deletionRevision = UUID() }
+            else { deletionRevision = nil }
+        }
+    }
+    private(set) var deletionRevision: UUID?
     private(set) var syncUpdateRequiredVersion: UInt64?
     private(set) var copyError: String?
     private(set) var copiesURL: URL?
@@ -2214,6 +2221,39 @@ final class NotebookWorkspace {
 
     func savedS3Credentials() -> S3Credentials? {
         try? storageStore.credentials()
+    }
+
+    func canRestoreFromThisDevice() async -> Bool {
+        guard syncStorage == .iCloud, syncHalt?.reason == .unexpectedDeletion,
+              let cloud = notebookTransport as? CloudKitSyncTransport,
+              let replica else { return false }
+        let coordinator = NotebookSyncCoordinator(replica: replica, transport: cloud)
+        return await cloud.canRestorePurgedZone && (try? coordinator.hasDurableBinding()) == true
+    }
+
+    func restoreToCloud() async throws {
+        guard !isChangingStorage, !isResetPending, let replica,
+              try !replica.isJoiningAnotherNotebook else {
+            throw NotebookStorageChangeError.choiceUnavailable
+        }
+        isChangingStorage = true
+        defer { isChangingStorage = false }
+        while isRefreshing || isLoading || startingRefreshes > 0 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard await canRestoreFromThisDevice(), let transport = notebookTransport else {
+            throw NotebookStorageChangeError.choiceUnavailable
+        }
+        cancelSnapshotMaintenance()
+        await snapshotMaintenanceTask?.value
+        dropSavedRecordCheck()
+        try await backupBeforeChange()
+        guard !isResetPending else { throw CancellationError() }
+        attachmentSync?.stop()
+        try await NotebookSyncCoordinator(replica: replica, transport: transport).restorePurgedZone()
+        await retireTransports()
+        isChangingStorage = false
+        await refresh(manual: true, trigger: "restore after iCloud deletion")
     }
 
     /// Switches storage while the app runs. Saved progress for each storage

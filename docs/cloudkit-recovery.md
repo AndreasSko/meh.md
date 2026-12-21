@@ -24,8 +24,16 @@ reconstruction. Damaged saved state and unreadable records no longer stop
 sync; see [sync when something is damaged](sync-damage-recovery.md). A halt
 without a known cause is rebuilt automatically on the next refresh.
 
-A zone missing after this device has joined counts as remote deletion: only
-a first join creates the zone.
+A new device can create a missing zone, including after an iCloud purge.
+A device that already joined pauses instead. Only a confirmed user purge
+offers Restore to iCloud in Sync & Backups. Choose the most up-to-date
+device. Other devices stay paused and changes only on them are excluded.
+
+After confirmation, the app backs up local notes and checks each file.
+It clears upload receipts before releasing the halt, keeping the account
+binding and permanent deletions. It checks the account and refuses a zone
+that already exists. The next exchange uploads the local notebook.
+
 Provisional note deletions can still be reconciled by a later catalog marker.
 Recovery never resets local or cloud data, and an uncertain upload result
 remains pending until acknowledged.

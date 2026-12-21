@@ -10,9 +10,14 @@ enum CloudKitSyncStateMigration {
 enum CloudKitRemoteDeletionHaltReason: String, Codable, Sendable {
     case canonicalBootstrapDeleted
     case zoneDeleted
+    case zonePurged
 }
 
 extension CloudKitTransportState {
+    var canCreateZone: Bool {
+        inboxPositionCount == 0 && outbox.isEmpty && !rebuiltAfterJoining && canonicalSnapshotID == nil
+    }
+
     var needsLegacySnapshotDeletionRecovery: Bool {
         protocolVersion == 2 && hasUnexpectedDeletion
             && remoteDeletionHaltReason == nil

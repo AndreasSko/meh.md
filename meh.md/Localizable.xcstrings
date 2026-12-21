@@ -799,17 +799,6 @@
         }
       }
     },
-    "A remote note snapshot was deleted unexpectedly. Sync paused to preserve history." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ein entfernter Notizstand wurde unerwartet gelöscht. Zum Schutz des Verlaufs wurde die Synchronisierung pausiert."
-          }
-        }
-      }
-    },
     "A remote snapshot was deleted. Sync is paused to preserve history." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3710,6 +3699,16 @@
         }
       }
     },
+    "iCloud Sync Paused" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud-Synchronisierung pausiert"
+          }
+        }
+      }
+    },
     "ISO date" : {
       "localizations" : {
         "de" : {
@@ -5411,6 +5410,16 @@
         }
       }
     },
+    "Notes on this device: %lld. A local backup will be made first. Use the device with your latest notes. Changes only on other devices won’t be included." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notizen auf diesem Gerät: %lld. Zuerst wird ein lokales Backup erstellt. Verwende das Gerät mit den neuesten Notizen. Änderungen, die es nur auf anderen Geräten gibt, werden nicht übernommen."
+          }
+        }
+      }
+    },
     "Notes stay on this device only." : {
       "localizations" : {
         "de" : {
@@ -5714,6 +5723,17 @@
         }
       }
     },
+    "Open Sync & Backups to review your options." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne „Sync & Backups“, um zu sehen, was du tun kannst."
+          }
+        }
+      }
+    },
     "Open the note to restore its last saved version. If another device has the note, sync repairs it." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6003,6 +6023,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Markdown wird vorbereitet …"
+          }
+        }
+      }
+    },
+    "Preparing to restore…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiederherstellung wird vorbereitet …"
           }
         }
       }
@@ -6677,6 +6707,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Diese Version wiederherstellen?"
+          }
+        }
+      }
+    },
+    "Restore to iCloud" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In iCloud wiederherstellen"
+          }
+        }
+      }
+    },
+    "Restore to iCloud?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In iCloud wiederherstellen?"
+          }
+        }
+      }
+    },
+    "Restore to iCloud…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In iCloud wiederherstellen …"
           }
         }
       }
@@ -7662,6 +7722,17 @@
         }
       }
     },
+    "Some notebook data was deleted from iCloud. Your local notes are still available." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einige Daten deines Notizbuchs wurden aus iCloud gelöscht. Deine lokalen Notizen sind weiterhin verfügbar."
+          }
+        }
+      }
+    },
     "Some notes aren’t available locally." : {
       "localizations" : {
         "de" : {
@@ -8519,6 +8590,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Diese Version ist in der Notiz nicht mehr verfügbar."
+          }
+        }
+      }
+    },
+    "The iCloud notebook may already have been restored. No notes were uploaded." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Notizbuch wurde möglicherweise schon in iCloud wiederhergestellt. Es wurden keine Notizen hochgeladen."
           }
         }
       }
@@ -10837,6 +10919,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dein Notizbuch ist bereits hier gespeichert."
+          }
+        }
+      }
+    },
+    "Your notebook was deleted from iCloud. You can still edit the notes on this device." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Notizbuch wurde aus iCloud gelöscht. Du kannst die Notizen auf diesem Gerät weiterhin bearbeiten."
           }
         }
       }

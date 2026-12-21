@@ -986,6 +986,21 @@ actor CloudKitTransportStateStore {
         return (dropped, bytes, state.lastSuccessfulSnapshotCleanupAt)
     }
 
+    // Fence old engine callbacks in the same actor turn as the reset.
+    func resetPurgedZone(notebookID: UUID) throws {
+        try update { state in
+            guard state.hasUnexpectedDeletion, state.remoteDeletionHaltReason == .zonePurged,
+                  state.inbox.contains(where: { $0.kind == .catalog && $0.notebookID == notebookID }),
+                  state.inbox.allSatisfy({ $0.notebookID == notebookID }),
+                  state.outbox.values.allSatisfy({ $0.notebookID == notebookID }) else {
+                throw SyncError.identityConflict
+            }
+            state = CloudKitTransportState(accountRecordName: state.accountRecordName,
+                                           zoneName: state.zoneName, protocolVersion: state.protocolVersion)
+        }
+        retire()
+    }
+
     func update<Result: Sendable>(
         _ body: (inout CloudKitTransportState) throws -> Result
     ) throws -> Result {
@@ -1400,18 +1415,22 @@ enum CloudKitNotebookLabScope {
     }
 }
 
+private extension CKError {
+    var missingZone: Bool { code == .zoneNotFound || code == .userDeletedZone }
+}
+
 /// An existing zone needs only its canonical record read. Resolve a zone
 /// exactly when CloudKit says it is missing, then retry that operation once.
 enum CloudKitBootstrapZoneRetry {
     static func perform<T>(
         isolation: isolated (any Actor)? = #isolation,
         _ operation: () async throws -> T,
-        ensureZone: () async throws -> Void
+        ensureZone: (CKError.Code) async throws -> Void
     ) async throws -> T {
         do {
             return try await operation()
-        } catch let error as CKError where error.code == .zoneNotFound {
-            try await ensureZone()
+        } catch let error as CKError where error.missingZone {
+            try await ensureZone(error.code)
             return try await operation()
         }
     }
@@ -2186,6 +2205,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
     private var delegateFailure: Error?
     private var lastReportedFailure: Error?
     private var isRetired = false
+    private var joiningOnFirstFetch = false
     private var unexpectedDeletionObserved = false
     /// CKSyncEngine only fetches after a push told it about changes, and
     /// pushes can be lost. A new transport, as at app launch, checks too.
@@ -2562,7 +2582,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
             // request wrapper. Keep their server cooldown durable too.
             await observeRetryAfter(error)
             if let cloudError = error as? CKError,
-               cloudError.code == .zoneNotFound || cloudError.code == .unknownItem {
+               cloudError.missingZone || cloudError.code == .unknownItem {
                 throw CloudKitSyncTransportError.unexpectedDeletion
             }
             throw error
@@ -2574,7 +2594,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                 try await database.record(for: canonicalID)
             }
         } catch let error as CKError
-            where error.code == .unknownItem || error.code == .zoneNotFound {
+            where error.code == .unknownItem || error.missingZone {
             throw CloudKitSyncTransportError.unexpectedDeletion
         }
         let canonical = try codec.decodeBootstrap(
@@ -2627,7 +2647,7 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                     _ = try await store.update {
                         $0.observeRemoteDeletions([name], bootstrapRecordName: bootstrapName)
                     }
-                } catch let error as CKError where error.code == .zoneNotFound {
+                } catch let error as CKError where error.missingZone {
                     throw CloudKitSyncTransportError.unexpectedDeletion
                 }
             }
@@ -2669,7 +2689,16 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         try FileManager.default.createDirectory(
             at: assetDirectory, withIntermediateDirectories: true
         )
+        // Older builds latched even a pre-join deletion. Keep every other halt.
+        let initial = await store.snapshot()
+        if initial.remoteDeletionHaltReason == .zoneDeleted && initial.canCreateZone {
+            try await store.update { state in
+                state.hasUnexpectedDeletion = false
+                state.remoteDeletionHaltReason = nil
+            }
+        }
         let saved = await store.snapshot()
+        joiningOnFirstFetch = saved.canCreateZone
         unexpectedDeletionObserved = saved.hasUnexpectedDeletion
         let now = Date()
         let uptime = ProcessInfo.processInfo.systemUptime
@@ -2766,8 +2795,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                 try await cloudRequest(labLabel: "bootstrap.readCanonical") {
                     try await database.record(for: recordID)
                 }
-            } ensureZone: {
-                try await ensureZone()
+            } ensureZone: { code in
+                try await ensureZone(after: code)
             }
             if mode == .notebook {
                 do {
@@ -2809,8 +2838,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                     try await cloudRequest(labLabel: "bootstrap.saveCanonical") {
                         try await database.save(cloudRecord)
                     }
-                } ensureZone: {
-                    try await ensureZone()
+                } ensureZone: { code in
+                    try await ensureZone(after: code)
                 }
                 try await store.update { try $0.appendToInbox(proposal) }
                 uploadCompleted = true
@@ -3176,8 +3205,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                             in: zoneID, since: since, withFields: withFields
                         )
                     }
-                } ensureZone: {
-                    try await ensureZone()
+                } ensureZone: { code in
+                    try await ensureZone(after: code)
                 }
             } catch let error as CKError
                 where error.code == .changeTokenExpired && token != nil {
@@ -3397,8 +3426,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                         [name], bootstrapRecordName: bootstrapRecordName
                     )
                 }
-            } catch let error as CKError where error.code == .zoneNotFound {
-                try await haltForDeletedZone()
+            } catch let error as CKError where error.missingZone {
+                try await haltForDeletedZone(purged: error.code == .userDeletedZone)
                 throw CloudKitSyncTransportError.unexpectedDeletion
             }
         }
@@ -4065,31 +4094,99 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         }
     }
 
-    private func haltForDeletedZone() async throws {
+    public var canRestorePurgedZone: Bool {
+        get async {
+            let state = await store.snapshot()
+            return !isRetired && mode == .notebook && state.hasUnexpectedDeletion
+                && state.remoteDeletionHaltReason == .zonePurged
+                && (delegateFailure == nil || delegateFailure as? CloudKitSyncTransportError == .unexpectedDeletion)
+        }
+    }
+
+    // Normal requests are fenced by the deletion halt. These read-only
+    // checks are the only exception, after explicit user confirmation.
+    func authorizeRestore(notebookID: UUID) async throws {
+        try assertWritable()
+        try assertActive()
+        guard await canRestorePurgedZone else { throw SyncError.identityConflict }
+        do {
+            try await waitForRetryWindow()
+            guard try await account.userRecordID() == expectedUserRecordID else {
+                throw SyncError.scopeChanged
+            }
+            let zones = try await database.recordZones(for: [zoneID])
+            guard let zone = zones[zoneID] else {
+                throw CloudKitSyncTransportError.invalidRemoteRecord
+            }
+            do {
+                _ = try zone.get()
+                throw SyncError.unavailable(
+                    String(localized: "The iCloud notebook may already have been restored. No notes were uploaded.")
+                )
+            } catch let error as CKError where error.missingZone || error.code == .unknownItem {
+                // Only a missing zone permits this device to seed it again.
+            }
+            guard try await account.userRecordID() == expectedUserRecordID,
+                  await canRestorePurgedZone else { throw SyncError.scopeChanged }
+        } catch {
+            await observeRetryAfter(error)
+            throw error
+        }
+        try await store.resetPurgedZone(notebookID: notebookID)
+        await retire()
+        // The store hop can admit a last account notification before retirement.
+        if let delegateFailure,
+           delegateFailure as? CloudKitSyncTransportError != .unexpectedDeletion {
+            throw delegateFailure
+        }
+    }
+
+    // A new engine can report a deletion older than its first bootstrap.
+    // Once joined, only a live read of the very same seed can disprove it.
+    private func isPreJoinDeletion() async -> Bool {
+        let saved = await store.snapshot()
+        if saved.canCreateZone { return true }
+        guard joiningOnFirstFetch, let seed = saved.canonicalSnapshotID else { return false }
+        let id = CKRecord.ID(recordName: mode.bootstrapName, zoneID: zoneID)
+        do {
+            let current = try await cloudRequest(labLabel: "verifyInitialDeletion") {
+                try await database.record(for: id)
+            }
+            return try codec.decodeBootstrap(current, using: &bootstrapValidationCache).record.id == seed
+        } catch {
+            return false
+        }
+    }
+
+    private func haltForDeletedZone(purged: Bool = false) async throws {
         unexpectedDeletionObserved = true
         latchFailure(CloudKitSyncTransportError.unexpectedDeletion)
         try await store.update {
             $0.hasUnexpectedDeletion = true
-            $0.remoteDeletionHaltReason = .zoneDeleted
+            if $0.remoteDeletionHaltReason == nil || $0.remoteDeletionHaltReason == .zoneDeleted {
+                $0.remoteDeletionHaltReason = purged ? .zonePurged : .zoneDeleted
+            }
         }
         lastReportedFailure = CloudKitSyncTransportError.unexpectedDeletion
     }
 
-    private func ensureZone() async throws {
+    private func ensureZone(after code: CKError.Code? = nil) async throws {
         let result = try await cloudRequest(labLabel: "ensureZone.recordZones") {
             try await database.recordZones(for: [zoneID])
         }
         guard let zoneResult = result[zoneID] else {
             throw CloudKitSyncTransportError.invalidRemoteRecord
         }
+        let purged: Bool
         switch zoneResult {
         case .success:
             return
         case let .failure(error):
+            purged = code == .userDeletedZone || (error as? CKError)?.code == .userDeletedZone
             await observeRetryAfter(error)
             guard let cloudError = error as? CKError,
                   cloudError.code == .unknownItem
-                    || cloudError.code == .zoneNotFound else {
+                    || cloudError.missingZone else {
                 throw error
             }
         }
@@ -4097,8 +4194,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
         // a missing zone means the cloud data was deleted; re-creating it
         // would silently re-seed iCloud before anyone decided to.
         let joined = await store.snapshot()
-        guard joined.inbox.isEmpty, !joined.rebuiltAfterJoining else {
-            try await haltForDeletedZone()
+        guard joined.canCreateZone else {
+            try await haltForDeletedZone(purged: purged)
             throw CloudKitSyncTransportError.unexpectedDeletion
         }
         try assertWritable()
@@ -4140,8 +4237,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                 labLabel: "format.readCanonical"
             ) { try await database.record(for: id) }
         } catch let error as CKError where
-            error.code == .unknownItem || error.code == .zoneNotFound {
-            try await haltForDeletedZone()
+            error.code == .unknownItem || error.missingZone {
+            try await haltForDeletedZone(purged: error.code == .userDeletedZone)
             throw CloudKitSyncTransportError.unexpectedDeletion
         }
         do {
@@ -4173,8 +4270,8 @@ public final actor CloudKitSyncTransport: HaltableSyncTransport, ActiveSyncTrans
                 try await database.record(for: canonicalID)
             }
         } catch let error as CKError where
-            error.code == .unknownItem || error.code == .zoneNotFound {
-            try await haltForDeletedZone()
+            error.code == .unknownItem || error.missingZone {
+            try await haltForDeletedZone(purged: error.code == .userDeletedZone)
             throw CloudKitSyncTransportError.unexpectedDeletion
         }
         let gate = try CloudKitNotebookFormatGate.read(canonical)
@@ -4431,6 +4528,24 @@ extension CloudKitSyncTransport {
             if case .accountChange = event {
                 // Account transitions remain authoritative after a storage
                 // failure and may make reconstruction unsafe.
+            } else if case let .fetchedDatabaseChanges(deleted, purged) = event,
+                      deleted.contains(zoneID), purged.contains(zoneID),
+                      delegateFailure as? CloudKitSyncTransportError == .unexpectedDeletion {
+                // The first missing-zone read may have paused sync before
+                // the engine could explain why the zone disappeared.
+                do {
+                    let upgraded = try await store.update { state in
+                        guard state.remoteDeletionHaltReason == .zoneDeleted else { return false }
+                        state.remoteDeletionHaltReason = .zonePurged
+                        return true
+                    }
+                    if upgraded {
+                        yieldAfterDelegateReturns([.failed(
+                            CloudKitSyncTransportError.unexpectedDeletion.localizedDescription
+                        )])
+                    }
+                } catch { latchFailure(error) }
+                return
             } else if case .sentRecordZoneChanges = event,
                   delegateFailure as? SyncError != .scopeChanged,
                   await eventCommitter.failure == nil,
@@ -4587,8 +4702,8 @@ extension CloudKitSyncTransport {
                                     .saveRecord(other.record.recordID)
                                 ])
                             }
-                        } else if failure.error.code == .zoneNotFound {
-                            try await haltForDeletedZone()
+                        } else if failure.error.missingZone {
+                            try await haltForDeletedZone(purged: failure.error.code == .userDeletedZone)
                         } else {
                             lastReportedFailure = failure.error
                         }
@@ -4640,10 +4755,10 @@ extension CloudKitSyncTransport {
                                 error.localizedDescription
                             ))
                         }
-                    } else if failure.error.code == .zoneNotFound {
+                    } else if failure.error.missingZone {
                         // Uploads only follow a join, so the zone was
                         // deleted remotely. Never re-create it here.
-                        try await haltForDeletedZone()
+                        try await haltForDeletedZone(purged: failure.error.code == .userDeletedZone)
                         if awaitedUploadIDs.contains(id) {
                             failedUploads[id] =
                                 CloudKitSyncTransportError.unexpectedDeletion
@@ -4678,9 +4793,9 @@ extension CloudKitSyncTransport {
                     latchFailure(SyncError.scopeChanged)
                 }
                 activities.append(.accountChanged)
-            case let .fetchedDatabaseChanges(deletedZoneIDs):
-                if deletedZoneIDs.contains(zoneID) {
-                    try await haltForDeletedZone()
+            case let .fetchedDatabaseChanges(deletedZoneIDs, purged):
+                if deletedZoneIDs.contains(zoneID), !(await isPreJoinDeletion()) {
+                    try await haltForDeletedZone(purged: purged.contains(zoneID))
                     activities.append(.failed(
                         CloudKitSyncTransportError.unexpectedDeletion
                             .localizedDescription
@@ -4702,6 +4817,7 @@ extension CloudKitSyncTransport {
                     "scheduled": scheduled ? 1 : 0
                 ])
             case let .didFetchChanges(scheduled):
+                joiningOnFirstFetch = false
                 await diagnose("engine_fetch_end", counts: [
                     "scheduled": scheduled ? 1 : 0
                 ])

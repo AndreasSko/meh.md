@@ -137,8 +137,8 @@ enum CloudKitSyncErrors: SyncBackendErrors {
         case .unexpectedDeletion:
             return Failure(
                 "Sync paused",
-                "A remote note snapshot was deleted unexpectedly. Sync paused to preserve history.",
-                actionHint: "Review the sync status before trying again.",
+                "Some notebook data was deleted from iCloud. Your local notes are still available.",
+                actionHint: "Open Sync & Backups to review your options.",
                 disposition: .unavailable
             )
         case .uploadNotAcknowledged, .assetUnavailable:

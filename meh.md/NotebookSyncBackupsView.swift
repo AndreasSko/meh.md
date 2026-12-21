@@ -21,25 +21,33 @@ struct NotebookSyncBackupsView: View {
     @State private var report: NotebookStorageReport?
     @State private var reportError: String?
     @State private var showingSyncEventLog = false
+    @State private var restoreError: String?
+    @State private var canRestore = false
+    @State private var confirmingRestore = false
+    @State private var restoring = false
     @State private var confirmingReset = false
     @State private var resetScheduled = false
     @State private var fileProgress: NotebookFileDownloadProgress?
 
     var body: some View {
         Form {
-            Section {
-                Text(intro)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    .accessibilityIdentifier("notebook-sync-backups-intro")
+            if canRestore {
+                restoreSection
+            } else {
+                Section {
+                    Text(intro)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                        .accessibilityIdentifier("notebook-sync-backups-intro")
+                }
             }
             if workspace.canChooseSyncStorage {
                 syncSection
             }
             // Signed out, the sync footer already says how to sign in.
-            let setupError = workspace.syncFailure?.isSignedOut == true
+            let setupError = canRestore || workspace.syncFailure?.isSignedOut == true
                 ? nil : workspace.syncSetupError
             if setupError != nil || workspace.notificationRegistrationError != nil {
                 Section {
@@ -74,7 +82,11 @@ struct NotebookSyncBackupsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Sync & Backups")
-        .disabled(switching != nil)
+        .disabled(switching != nil || restoring)
+        .task(id: workspace.deletionRevision) {
+            let eligible = await workspace.canRestoreFromThisDevice()
+            if !Task.isCancelled { canRestore = eligible }
+        }
         .task { await workspace.reloadBackupInfo() }
         .task(id: reportTrigger) { await measure() }
         .confirmationDialog(
@@ -133,6 +145,46 @@ struct NotebookSyncBackupsView: View {
 
     // MARK: - Sections
 
+    private var restoreSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Label {
+                    Text("iCloud Sync Paused")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .font(.headline)
+                Text("Your notebook was deleted from iCloud. You can still edit the notes on this device.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if let restoreError {
+                Text(restoreError).foregroundStyle(.red)
+            }
+            if restoring {
+                ProgressView("Preparing to restore…")
+            } else {
+                Button("Restore to iCloud…") { confirmingRestore = true }
+                    .confirmationDialog("Restore to iCloud?", isPresented: $confirmingRestore,
+                                        titleVisibility: .visible) {
+                        Button("Restore to iCloud") {
+                            restoring = true
+                            restoreError = nil
+                            Task {
+                                defer { restoring = false }
+                                do { try await workspace.restoreToCloud() }
+                                catch { restoreError = error.localizedDescription }
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        let count = replica.placements.count { $0.item.kind == .note && !$0.isInTrash }
+                        Text("Notes on this device: \(count). A local backup will be made first. Use the device with your latest notes. Changes only on other devices won’t be included.")
+                    }
+            }
+        }
+    }
+
     private var syncSection: some View {
         Section {
             storageRow(.iCloud)
@@ -167,7 +219,7 @@ struct NotebookSyncBackupsView: View {
         } header: {
             Text("Sync Notes With")
         } footer: {
-            Text(syncFooter)
+            if !canRestore { Text(syncFooter) }
         }
     }
 
