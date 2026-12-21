@@ -122,7 +122,7 @@ struct NotebookWorkspaceStatusView: View {
                     .disabled(workspace.isRefreshing)
                 }
                 if let action = workspace.recoveryAction {
-                    Text(action.details + " Restoring may lose newer changes.")
+                    Text(action.details + String(localized: " Restoring may lose newer changes."))
                     Button(action.title) {
                         Task { await workspace.recoverPendingIssue() }
                     }

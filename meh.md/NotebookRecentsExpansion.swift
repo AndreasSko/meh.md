@@ -378,9 +378,9 @@ private struct NotebookRecentsExpansionFooter: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isExpanded ? "Close Recents" : "Show all recent notes")
-        .accessibilityHint(isExpanded ? "Tap or pull up here to return to Files."
-                           : "Tap or pull down here to browse older notes.")
+        .accessibilityLabel(isExpanded ? String(localized: "Close Recents") : String(localized: "Show all recent notes"))
+        .accessibilityHint(isExpanded ? String(localized: "Tap or pull up here to return to Files.")
+                           : String(localized: "Tap or pull down here to browse older notes."))
         .accessibilityIdentifier(isExpanded ? "notebook-recents-close"
                                     : "notebook-recents-show-all")
     }

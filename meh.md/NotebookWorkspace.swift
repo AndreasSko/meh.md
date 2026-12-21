@@ -52,10 +52,10 @@ enum NotebookBackupFrequency: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .off: "Off"
-        case .daily: "Daily"
-        case .weekly: "Weekly"
-        case .monthly: "Monthly"
+        case .off: String(localized: "Off")
+        case .daily: String(localized: "Daily")
+        case .weekly: String(localized: "Weekly")
+        case .monthly: String(localized: "Monthly")
         }
     }
 
@@ -611,8 +611,8 @@ final class NotebookWorkspace {
     /// Completes "Your notes are saved on this device and in …".
     var syncStorageDestination: String {
         switch syncStorage {
-        case .iCloud, .off: "your iCloud account"
-        case .s3: "your S3 storage"
+        case .iCloud, .off: String(localized: "your iCloud account")
+        case .s3: String(localized: "your S3 storage")
         }
     }
 
@@ -621,7 +621,7 @@ final class NotebookWorkspace {
         case .cloud where syncStorage == .s3:
             syncStorage.name
         case .cloud where syncStorage == .off:
-            "On this device"
+            String(localized: "On this device")
         case .cloud:
             #if NOTEBOOK_CLOUD_UI_LAB
             "iCloud Test"
@@ -632,7 +632,7 @@ final class NotebookWorkspace {
             #endif
         case .development(_, let name): "Local sync · \(name)"
         case .preview: "Notebook preview · Local only"
-        default: "On this device"
+        default: String(localized: "On this device")
         }
     }
 
@@ -973,18 +973,20 @@ final class NotebookWorkspace {
                 #endif
                 let loaded = NotebookReplica(directory: directory)
                 try await loaded.load()
+                let welcome: NotebookWelcomeNote = Bundle.main.preferredLocalizations.first == "de"
+                    ? .german : .english
                 if loaded.catalogSnapshot == nil {
                     if usesSync && !isPreview { try await loaded.createNotebookForSync() }
                     else { try await loaded.createLocalNotebook() }
                     if offersWelcomeNote {
-                        try await loaded.addWelcomeNote()
-                        welcomeNoteID = NotebookWelcomeNote.id
+                        try await loaded.addWelcomeNote(welcome)
+                        welcomeNoteID = welcome.id
                     }
                 } else {
                     #if DEBUG
                     if case .cloud = mode, offersWelcomeNote,
-                       try await loaded.addMissingWelcomeNote() {
-                        welcomeNoteID = NotebookWelcomeNote.id
+                       try await loaded.addMissingWelcomeNote(welcome) {
+                        welcomeNoteID = welcome.id
                     }
                     #endif
                 }
@@ -1454,8 +1456,7 @@ final class NotebookWorkspace {
     }
 
     func remoteNotificationRegistrationDidFail(_ error: any Error) {
-        notificationRegistrationError = "Automatic change notifications are unavailable. "
-            + "Opening the app or using Sync Now still checks for changes."
+        notificationRegistrationError = String(localized: "Automatic change notifications are unavailable. Opening the app or using Sync Now still checks for changes.")
         syncEventLog.record("remote notification registration failed: "
             + NotebookSyncEventLog.errorCode(error))
     }
@@ -1589,7 +1590,7 @@ final class NotebookWorkspace {
                 syncEventLog.record("notebook transport ready")
                 guard let notebookTransport else {
                     throw SyncError.unavailable(
-                        "Notebook sync setup has not completed."
+                        String(localized: "Notebook sync setup has not completed.")
                     )
                 }
                 if pendingServerCheck,
@@ -2041,7 +2042,7 @@ final class NotebookWorkspace {
         guard !isResetPending, automaticSync, !isSyncUpdateRequired,
               generation == transportGeneration else { return }
         let failure = SyncError.unavailable(
-            "The server has not acknowledged all uploaded notes yet."
+            String(localized: "The server has not acknowledged all uploaded notes yet.")
         )
         // Coalesced hints share one deadline and one backoff step. A new hint
         // after the retry pass advances the bounded policy if work remains.
@@ -2080,9 +2081,8 @@ final class NotebookWorkspace {
             return
         }
         recoveryAction = RecoveryAction(
-            title: "Recover Notebook Catalog",
-            details: "Restore the previous saved catalog. The damaged "
-                + "current catalog will be kept for diagnosis.",
+            title: String(localized: "Recover Notebook Catalog"),
+            details: String(localized: "Restore the previous saved catalog. The damaged current catalog will be kept for diagnosis."),
             kind: .catalog
         )
     }
@@ -2136,7 +2136,7 @@ final class NotebookWorkspace {
 
     private func makeS3Transport() throws -> S3SyncTransport {
         guard let configuration = s3Configuration else {
-            throw S3SyncTransportError.invalidConfiguration("Set up S3 storage in Settings.")
+            throw S3SyncTransportError.invalidConfiguration(String(localized: "Set up S3 storage in Settings."))
         }
         try configuration.validate()
         guard let credentials = try storageStore.credentials() else {
@@ -2229,7 +2229,7 @@ final class NotebookWorkspace {
         guard canChooseSyncStorage || s3TransportFactory != nil, !isResetPending else { return }
         if storage.usesS3 {
             guard let configuration = configuration ?? s3Configuration else {
-                throw S3SyncTransportError.invalidConfiguration("Set up S3 storage first.")
+                throw S3SyncTransportError.invalidConfiguration(String(localized: "Set up S3 storage first."))
             }
             try configuration.validate()
             guard try credentials ?? storageStore.credentials() != nil else {
@@ -2302,9 +2302,9 @@ final class NotebookWorkspace {
     /// The folder that holds this device's notes after combining.
     var combineFolderName: String {
         switch previousSyncStorage {
-        case .iCloud: "From iCloud"
-        case .s3: "From S3"
-        case .off, nil: "From This Device"
+        case .iCloud: String(localized: "From iCloud")
+        case .s3: String(localized: "From S3")
+        case .off, nil: String(localized: "From This Device")
         }
     }
 
@@ -2659,11 +2659,11 @@ enum NotebookStorageChangeError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .backupFailed(let reason):
-            "Your notes couldn’t be backed up first, so nothing was changed. \(reason)"
+            String(localized: "Your notes couldn’t be backed up first, so nothing was changed. \(reason)")
         case .joinInProgress:
-            "This device is still combining notebooks. Let it finish syncing, then try again."
+            String(localized: "This device is still combining notebooks. Let it finish syncing, then try again.")
         case .choiceUnavailable:
-            "Sync has changed in the meantime. Check Settings › Sync and try again."
+            String(localized: "Sync has changed in the meantime. Check Settings › Sync and try again.")
         }
     }
 }
@@ -2691,6 +2691,6 @@ struct NotebookUnavailableError: LocalizedError {
     let reason: String?
 
     var errorDescription: String? {
-        reason ?? "meh.md couldn’t open your notes."
+        reason ?? String(localized: "meh.md couldn’t open your notes.")
     }
 }

@@ -474,7 +474,7 @@ extension SyncTransport {
         _ noteIDs: Set<UUID>, notebookID: UUID
     ) async throws {
         throw SyncError.unavailable(
-            "This sync transport does not support permanent body cleanup."
+            String(localized: "This sync transport does not support permanent body cleanup.")
         )
     }
 }
@@ -508,17 +508,17 @@ public enum SyncError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidRecord: "The received note failed validation."
+        case .invalidRecord: String(localized: "The received note failed validation.")
         case .identityConflict:
-            "This device and the sync workspace contain different notes. Both have been preserved."
+            String(localized: "This device and the sync workspace contain different notes. Both have been preserved.")
         case .disconnectedHistory:
-            "The received note does not share this note's history."
+            String(localized: "The received note does not share this note's history.")
         case .scopeChanged:
-            "The sync account or workspace changed. Sync is paused to protect the local note."
-        case .invalidCursor: "The sync cursor is invalid. A full replay is required."
-        case .localSaveRequired: "Save this note locally before synchronizing."
+            String(localized: "The sync account or workspace changed. Sync is paused to protect the local note.")
+        case .invalidCursor: String(localized: "The sync cursor is invalid. A full replay is required.")
+        case .localSaveRequired: String(localized: "Save this note locally before synchronizing.")
         case .updateRequired:
-            "Update meh.md to resume sync. You can keep editing your notes on this device."
+            String(localized: "Update meh.md to resume sync. You can keep editing your notes on this device.")
         case .unavailable(let message): message
         }
     }

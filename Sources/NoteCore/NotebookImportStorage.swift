@@ -14,21 +14,21 @@ public enum NotebookImportError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidPlan:
-            "The selected files do not form a valid notebook import."
+            String(localized: "The selected files do not form a valid notebook import.")
         case .pendingImportExists:
-            "Finish the interrupted import before starting another one."
+            String(localized: "Finish the interrupted import before starting another one.")
         case .noPendingImport:
-            "There is no interrupted import to resume."
+            String(localized: "There is no interrupted import to resume.")
         case .corruptJournal:
-            "The saved import is damaged and was left untouched."
+            String(localized: "The saved import is damaged and was left untouched.")
         case .bodyConflict:
-            "An imported note body conflicts with the saved import. Nothing was overwritten."
+            String(localized: "An imported note body conflicts with the saved import. Nothing was overwritten.")
         case .catalogConflict:
-            "The notebook changed incompatibly. The saved import was left untouched."
+            String(localized: "The notebook changed incompatibly. The saved import was left untouched.")
         case .identityConflict:
-            "An imported item has the same identity as an existing notebook item."
+            String(localized: "An imported item has the same identity as an existing notebook item.")
         case .notebookIdentityMismatch:
-            "This saved import belongs to a different notebook."
+            String(localized: "This saved import belongs to a different notebook.")
         }
     }
 }

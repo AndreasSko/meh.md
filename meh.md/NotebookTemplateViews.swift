@@ -15,7 +15,7 @@ struct NotebookTemplatesSettingsView: View {
                 ContentUnavailableView {
                     Label("No Templates or Snippets Yet", systemImage: "doc.on.doc")
                 } description: {
-                    Text("In Files, touch and hold a note or folder to use it as a template or snippet. On Mac, use its context menu. Templates create new notes; snippets insert Markdown into the note you’re editing.")
+                    Text("Templates start new notes. Snippets insert Markdown as you write. In Files, touch and hold a note or folder, or right-click on Mac.")
                 }
             } else {
                 if folders.isEmpty && templates.isEmpty {
@@ -48,7 +48,7 @@ struct NotebookTemplatesSettingsView: View {
                     } header: {
                         Text("Template Folders")
                     } footer: {
-                        Text("All notes in these folders and their subfolders are available as templates. Folder defaults can be overridden for each template.")
+                        Text("Notes in these folders and subfolders are templates. You can override folder defaults for each template.")
                     }
                 }
                 if !templates.isEmpty {
@@ -113,7 +113,7 @@ private struct NotebookSnippetOverviewSections: View {
             } header: {
                 Text("Snippet Folders")
             } footer: {
-                Text("All notes in these folders and their subfolders are available as snippets, including notes you add later.")
+                Text("Notes in these folders and subfolders become snippets, including notes you add later.")
             }
         }
         Section {
@@ -180,7 +180,7 @@ private struct NotebookSnippetSourceView: View {
                         .accessibilityIdentifier("notebook-remove-snippet-source")
                         if removing { ProgressView("Updating Snippets…") }
                     } footer: {
-                        Text("The original note or folder and its contents are kept. Notes may remain available through other snippet folders or individual registrations.")
+                        Text("Your notes and folders stay in Files. Some snippets may still be available individually or through other folders.")
                     }
                 } else {
                     Section {
@@ -250,9 +250,9 @@ private struct NotebookSnippetSourceSection: View {
             }
         } footer: {
             if isFolder {
-                Text("Notes in this folder and its subfolders are available as snippets. Edit those Markdown notes in Files to change what is inserted.")
+                Text("Notes in this folder and its subfolders are snippets. Edit them in Files to change the text they insert.")
             } else {
-                Text("Edit this Markdown note to change the snippet. Type {{ in the source for variables. Inserting copies its current content; previously inserted text stays unchanged.")
+                Text("Edit the note to change the snippet. Type {{ in the source for variables. Previously inserted text stays the same.")
             }
         }
     }

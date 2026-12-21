@@ -47,7 +47,7 @@ public struct NotebookStorageMismatch: Error, Equatable, LocalizedError {
     }
 
     public var errorDescription: String? {
-        "This storage already holds a different notebook. Choose in Settings › Sync what to do with it."
+        String(localized: "This storage already holds a different notebook. Choose in Settings › Sync what to do with it.")
     }
 }
 
@@ -64,10 +64,10 @@ public struct NotebookUnreadableNotes: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch names.count {
-        case 0: "A note on this device can’t be read and was not synced."
-        case 1: "“\(names[0])” can’t be read on this device and was not synced."
+        case 0: String(localized: "A note on this device can’t be read and was not synced.")
+        case 1: String(localized: "“\(names[0])” can’t be read on this device and was not synced.")
         default:
-            "“\(names[0])” and \(names.count - 1) more can’t be read on this device and were not synced."
+            String(localized: "“\(names[0])” and \(names.count - 1) more can’t be read on this device and were not synced.")
         }
     }
 }
@@ -246,7 +246,7 @@ public final class NotebookSyncCoordinator {
     public func cleanupSnapshots() async throws -> SyncSnapshotCleanupReport {
         guard !inFlight, case .exchanged = status,
               let notebookID = try loadState().notebookID else {
-            throw SyncError.unavailable("Sync notes before cleaning up extra sync copies.")
+            throw SyncError.unavailable(String(localized: "Sync notes before cleaning up extra sync copies."))
         }
         try Task.checkCancellation()
         inFlight = true
@@ -281,7 +281,7 @@ public final class NotebookSyncCoordinator {
         guard let seedSnapshot = seed.catalogSnapshot else { throw SyncError.invalidRecord }
         let merged = try NotebookCatalogDocument(snapshot: seedSnapshot, forSync: true)
         let incomplete = SyncError.unavailable(
-            "The notebook in this storage couldn’t be read completely. Try again.")
+            String(localized: "The notebook in this storage couldn’t be read completely. Try again."))
         try await transport.beginExchange()
         var cursor: String?
         var complete = false
@@ -543,7 +543,7 @@ public final class NotebookSyncCoordinator {
             }
             if pages >= 1_000 {
                 throw SyncError.unavailable(
-                    "Notebook sync paused after too many pages. Retry to continue.")
+                    String(localized: "Notebook sync paused after too many pages. Retry to continue."))
             }
         }
 
@@ -793,7 +793,7 @@ public final class NotebookSyncCoordinator {
         }
         if let error = result.error { throw error }
         guard result.acknowledgedIDs == expectedIDs else {
-            throw SyncError.unavailable("The sync service did not acknowledge every record.")
+            throw SyncError.unavailable(String(localized: "The sync service did not acknowledge every record."))
         }
     }
 

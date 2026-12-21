@@ -1019,11 +1019,11 @@ enum NotebookNavigationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unrecordedEdit:
-            "Finish composing your text and resolve any edit error before leaving this note."
+            String(localized: "Finish composing your text and resolve any edit error before leaving this note.")
         case .unavailableHistory:
-            "Version History is unavailable until this note finishes opening."
+            String(localized: "Version History is unavailable until this note finishes opening.")
         case .changedDuringHistoryLoad:
-            "This note changed while History was loading. Open History again to review the latest text."
+            String(localized: "This note changed while History was loading. Open History again to review the latest text.")
         }
     }
 }

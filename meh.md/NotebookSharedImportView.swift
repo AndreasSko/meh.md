@@ -54,7 +54,7 @@ struct NotebookSharedImportView: View {
         .disabled(importing)
         .navigationTitle(parentID.flatMap { id in
             replica.placements.first { $0.item.id == id }?.displayName
-        } ?? "Top Level")
+        } ?? String(localized: "Top Level"))
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") { dismiss() }

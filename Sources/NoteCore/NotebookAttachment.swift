@@ -46,17 +46,17 @@ public enum NotebookAttachmentError: Error, Equatable, Sendable, LocalizedError 
     public var errorDescription: String? {
         switch self {
         case .invalidMetadata:
-            "The file’s checksum or size is invalid."
+            String(localized: "The file’s checksum or size is invalid.")
         case .unsupportedSource:
-            "Choose a regular file. Folders, packages and links can’t be added as files."
+            String(localized: "Choose a regular file. Folders, packages and links can’t be added as files.")
         case .sourceChanged:
-            "The file changed while it was being copied. Try again."
+            String(localized: "The file changed while it was being copied. Try again.")
         case .missing:
-            "This file isn’t on this device yet."
+            String(localized: "This file isn’t on this device yet.")
         case .checksumMismatch:
-            "The file is damaged: its contents don’t match the notebook."
+            String(localized: "The file is damaged: its contents don’t match the notebook.")
         case .destinationExists:
-            "A file with this name already exists there."
+            String(localized: "A file with this name already exists there.")
         }
     }
 }

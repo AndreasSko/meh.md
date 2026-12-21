@@ -255,10 +255,10 @@ extension NotebookSceneState {
     func recentPreview(for id: UUID) -> String {
         let cached = navigationState.previewText[id]
         guard let recent = navigationState.recentSessions[id] else {
-            return cached ?? "Preview unavailable"
+            return cached ?? String(localized: "Preview unavailable")
         }
-        if workspace?.isResetPending == true { return "Restart to finish reset" }
-        guard recent.isEditingEnabled else { return "Note unavailable" }
+        if workspace?.isResetPending == true { return String(localized: "Restart to finish reset") }
+        guard recent.isEditingEnabled else { return String(localized: "Note unavailable") }
         var preview = cached ?? NotebookRecentPreview.rowText(from: recent.text)
         // A new note's cached excerpt is empty until typing pauses. Read its
         // first words live meanwhile; once the cache has text, rows stop
@@ -266,12 +266,12 @@ extension NotebookSceneState {
         if preview.isEmpty, cached != nil {
             preview = NotebookRecentPreview.rowText(from: recent.text)
         }
-        return preview.isEmpty ? "Empty note" : preview
+        return preview.isEmpty ? String(localized: "Empty note") : preview
     }
 
     /// A note's first words under its name in Files, once loaded.
     func filePreview(for id: UUID) -> String? {
-        navigationState.previewText[id].map { $0.isEmpty ? "Empty note" : $0 }
+        navigationState.previewText[id].map { $0.isEmpty ? String(localized: "Empty note") : $0 }
     }
 
     func fileRowAppeared(_ id: UUID) {
@@ -1015,7 +1015,7 @@ extension NotebookSceneState {
                 if !startsWriting { beginNamingNewNote(id, name: name) }
             case .folder:
                 createdFolderID = try await replica.createFolder(
-                    name: "Untitled Folder", parentID: parentID,
+                    name: String(localized: "Untitled Folder"), parentID: parentID,
                     position: position)
             case .attachment:
                 // Files arrive by import; there is no empty one to create.
@@ -1037,7 +1037,7 @@ extension NotebookSceneState {
             guard let id = createdFolderID else { return }
             navigationState.isTreeExpanded = true
             reveal(id)
-            beginRenaming(id: id, name: "Untitled Folder")
+            beginRenaming(id: id, name: String(localized: "Untitled Folder"))
             fileRevealRequest = NotebookFileReveal(id: id, highlights: false)
         }
     }
@@ -1170,7 +1170,7 @@ extension NotebookSceneState {
     /// seconds is rarely enough to reach it.
     private func offerUndo(for trashed: NotebookTrashedNote) {
         trashedOpenNote = trashed
-        AccessibilityNotification.Announcement("Moved to Trash. Undo available.").post()
+        AccessibilityNotification.Announcement(String(localized: "Moved to Trash. Undo available.")).post()
         #if os(iOS)
         let isVoiceOverRunning = UIAccessibility.isVoiceOverRunning
         #else
@@ -1244,15 +1244,6 @@ extension NotebookSceneState {
             try await flushEditor()
             deletionSelection = try replica.deletionSelection(rootID: rootID)
         }
-    }
-
-    func deletionMessage(_ selection: NotebookDeletionSelection) -> String {
-        let counts = NotebookFiles.deletionCounts(selection.items.map(\.kind))
-        let names = selection.items.prefix(5).map(\.name).joined(separator: ", ")
-        let remainder = selection.items.count > 5 ? ", …" : ""
-        return "Delete \(counts): \(names)\(remainder)? "
-            + "This cannot be undone. Other devices remove these items when they sync. "
-            + "Original files you imported are kept."
     }
 
     func deletePermanently(_ selection: NotebookDeletionSelection) {
@@ -1532,7 +1523,7 @@ extension NotebookSceneState {
             id: last.update.id, links: links, notes: notes.count, receipt: last.receipt)
         linkUpdateNotice = notice
         AccessibilityNotification.Announcement(canUndoLinkUpdate
-            ? "\(notice.message). Undo available." : "\(notice.message).").post()
+            ? String(localized: "\(notice.message). Undo available.") : String(localized: "\(notice.message).")).post()
         // As with Trash, VoiceOver users keep it until they move on.
         #if os(iOS)
         let isVoiceOverRunning = UIAccessibility.isVoiceOverRunning

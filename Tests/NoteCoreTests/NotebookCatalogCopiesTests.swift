@@ -8,7 +8,7 @@ import XCTest
 /// of it in the catalog, like the welcome note every new notebook adds.
 /// Copies of one kind behave as one item, and edits reach every copy.
 final class NotebookCatalogCopiesTests: XCTestCase {
-    private let id = NotebookWelcomeNote.id
+    private let id = NotebookWelcomeNote.english.id
 
     func testTrashOnAnyCopyTrashesTheItem() throws {
         for attempt in 0..<20 {
@@ -65,7 +65,7 @@ final class NotebookCatalogCopiesTests: XCTestCase {
         let left = try base.fork()
         let right = try base.fork()
         for device in [left, right] {
-            try device.add(id: id, kind: .note, name: NotebookWelcomeNote.name)
+            try device.add(id: id, kind: .note, name: NotebookWelcomeNote.english.name)
         }
         try right.rename(id, to: "Welcome.md")
         try right.move(id, to: folder)
@@ -83,8 +83,8 @@ final class NotebookCatalogCopiesTests: XCTestCase {
         let base = try NotebookCatalogDocument()
         let left = try base.fork()
         let right = try base.fork()
-        try left.add(id: id, kind: .note, name: NotebookWelcomeNote.name)
-        try right.add(id: id, kind: .folder, name: NotebookWelcomeNote.name)
+        try left.add(id: id, kind: .note, name: NotebookWelcomeNote.english.name)
+        try right.add(id: id, kind: .folder, name: NotebookWelcomeNote.english.name)
         XCTAssertThrowsError(try left.merge(right)) {
             XCTAssertEqual($0 as? NotebookCatalogError, .duplicateIdentity)
         }
@@ -121,7 +121,7 @@ final class NotebookCatalogCopiesTests: XCTestCase {
         let left = try base.fork()
         let right = try base.fork()
         for device in [left, right] {
-            try device.add(id: id, kind: .note, name: NotebookWelcomeNote.name)
+            try device.add(id: id, kind: .note, name: NotebookWelcomeNote.english.name)
         }
         // A round trip leaves a rank in the folder on this copy only.
         try right.move(id, to: folder)
@@ -136,8 +136,8 @@ final class NotebookCatalogCopiesTests: XCTestCase {
         let folder = try base.add(kind: .folder, name: "Folder")
         let left = try base.fork()
         let late = try base.fork()
-        try left.add(id: id, kind: .note, name: NotebookWelcomeNote.name)
-        try late.add(id: id, kind: .note, name: NotebookWelcomeNote.name)
+        try left.add(id: id, kind: .note, name: NotebookWelcomeNote.english.name)
+        try late.add(id: id, kind: .note, name: NotebookWelcomeNote.english.name)
         let undo = try XCTUnwrap(try left.moveItems([id], to: folder))
         try left.merge(late)
         XCTAssertThrowsError(try left.undoBrowserChange(undo)) {
@@ -165,7 +165,7 @@ final class NotebookCatalogCopiesTests: XCTestCase {
         let left = try base.fork()
         let right = try base.fork()
         for device in [left, right] {
-            try device.add(id: id, kind: .note, name: NotebookWelcomeNote.name)
+            try device.add(id: id, kind: .note, name: NotebookWelcomeNote.english.name)
         }
         return (left, right)
     }

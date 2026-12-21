@@ -272,7 +272,7 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
         _ value: Any?, in block: MarkdownTextRuleBlock, manifest: MarkdownTextRuleManifest
     ) -> ([MarkdownTextRuleDecoration], [String]) {
         guard let list = value as? [Any] else {
-            return ([], value == nil ? [] : ["decorations must be a list."])
+            return ([], value == nil ? [] : [String(localized: "decorations must be a list.")])
         }
         let source = block.original as NSString
         let length = source.length
@@ -284,18 +284,18 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
         var problems: [String] = []
         for item in list.prefix(maximumDecorations) {
             guard let object = item as? [String: Any], let kind = object["kind"] as? String else {
-                problems.append("Each decoration needs a kind.")
+                problems.append(String(localized: "Each decoration needs a kind."))
                 continue
             }
             let label = (object["label"] as? String).map { String($0.prefix(200)) }
             func range() -> NSRange? {
                 guard let start = object["start"] as? Int, let end = object["end"] as? Int,
                       start >= 0, end > start, end <= length else {
-                    problems.append("A \(kind) needs a start before its end, inside the block.")
+                    problems.append(String(localized: "A \(kind) needs a start before its end, inside the block."))
                     return nil
                 }
                 guard isBoundary(start), isBoundary(end) else {
-                    problems.append("A \(kind) can’t split a character.")
+                    problems.append(String(localized: "A \(kind) can’t split a character."))
                     return nil
                 }
                 let range = NSRange(location: start, length: end - start)
@@ -309,7 +309,7 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
             func shortText() -> String? {
                 guard let text = object["text"] as? String, !text.isEmpty, text.count <= 100,
                       !text.contains(where: \.isNewline) else {
-                    problems.append("A \(kind) needs a short text on one line.")
+                    problems.append(String(localized: "A \(kind) needs a short text on one line."))
                     return nil
                 }
                 return text
@@ -317,11 +317,11 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
             func style(_ key: String, default fallback: MarkdownTextRuleDecoration.Style?)
                 -> MarkdownTextRuleDecoration.Style? {
                 guard let name = object[key] as? String else {
-                    if fallback == nil { problems.append("A \(kind) needs a style.") }
+                    if fallback == nil { problems.append(String(localized: "A \(kind) needs a style.")) }
                     return fallback
                 }
                 guard let style = MarkdownTextRuleDecoration.Style(rawValue: name) else {
-                    problems.append("“\(name)” is not a style.")
+                    problems.append(String(localized: "“\(name)” is not a style."))
                     return nil
                 }
                 return style
@@ -331,11 +331,11 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
                 guard let range = range() else { continue }
                 guard let url = object["url"] as? String, url.utf16.count <= 2_048,
                       URL(string: url) != nil else {
-                    problems.append("A link needs a url.")
+                    problems.append(String(localized: "A link needs a url."))
                     continue
                 }
                 guard manifest.linksTo.contains(where: { $0.allows(url) }) else {
-                    problems.append("\(url) isn’t in linksTo.")
+                    problems.append(String(localized: "\(url) isn’t in linksTo."))
                     continue
                 }
                 result.append(.init(range: range, kind: .link(url: url), label: label))
@@ -344,7 +344,7 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
                 result.append(.init(range: range, kind: .style(style), label: label))
             case "insert":
                 guard let at = object["at"] as? Int, at >= 0, at <= length, isBoundary(at) else {
-                    problems.append("An insert needs an at inside the block.")
+                    problems.append(String(localized: "An insert needs an at inside the block."))
                     continue
                 }
                 guard let text = shortText() else { continue }
@@ -353,7 +353,7 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
                 case nil, "after": side = .after
                 case "before": side = .before
                 default:
-                    problems.append("side must be \"before\" or \"after\".")
+                    problems.append(String(localized: "side must be \"before\" or \"after\"."))
                     continue
                 }
                 guard let style = style("style", default: .muted) else { continue }
@@ -373,11 +373,11 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
                 result.append(.init(range: range, kind: .replace(text: text, style: shown),
                                     label: label))
             default:
-                problems.append("“\(kind)” is not a decoration kind.")
+                problems.append(String(localized: "“\(kind)” is not a decoration kind."))
             }
         }
         if list.count > maximumDecorations {
-            problems.append("Only the first \(maximumDecorations) decorations of a block are shown.")
+            problems.append(String(localized: "Only the first \(maximumDecorations) decorations of a block are shown."))
         }
         return (result, problems)
     }

@@ -56,6 +56,7 @@ let package = Package(
             dependencies: ["NoteCore", "NoteCoreAWS"],
             path: "meh.md",
             exclude: [
+                "AppShortcuts.xcstrings", "InfoPlist.xcstrings", "Localizable.xcstrings",
                 "Assets.xcassets", "CloudKitSmokeCheck.swift",
                 "NotebookSyncLabApp.swift",
                 "NotebookBrowserDropInteraction.swift",
@@ -159,6 +160,7 @@ let package = Package(
             dependencies: ["NoteCore"],
             path: "meh.md",
             exclude: [
+                "AppShortcuts.xcstrings", "InfoPlist.xcstrings", "Localizable.xcstrings",
                 "MyApp.swift", "Assets.xcassets", "MehFace.swift",
                 "NotebookUITestFixture.swift",
                 "NotebookView.swift", "NotebookNoteEditor.swift", "NotebookWorkspace.swift",

@@ -213,7 +213,7 @@ struct NotebookFormatCommands: Commands {
     }
 
     private func item(
-        _ title: String, _ command: MarkdownEditingCommand,
+        _ title: LocalizedStringKey, _ command: MarkdownEditingCommand,
         _ key: KeyEquivalent? = nil, _ modifiers: EventModifiers = .command
     ) -> some View {
         Button(title) {

@@ -311,7 +311,7 @@ struct NotebookSyncBackupsView: View {
                         ProgressView().controlSize(.small)
                     }
                 } label: {
-                    Text(workspace.isBackingUp ? "Backing Up…" : "Back Up Now")
+                    Text(workspace.isBackingUp ? String(localized: "Backing Up…") : String(localized: "Back Up Now"))
                         .foregroundStyle(.tint)
                     if let lastBackup = workspace.lastBackup {
                         Text("Last backup \(lastBackup.createdAt.formatted(date: .abbreviated, time: .shortened))")
@@ -419,43 +419,43 @@ struct NotebookSyncBackupsView: View {
 
     private var intro: String {
         #if os(macOS)
-        let device = "this Mac"
+        let device = String(localized: "this Mac")
         #else
-        let device = "this device"
+        let device = String(localized: "this device")
         #endif
         // Copies synced before signing out can still be in iCloud.
         if workspace.syncFailure?.isSignedOut == true {
-            return "New changes are saved only on \(device)."
+            return String(localized: "New changes are saved only on \(device).")
         }
         return workspace.usesSync
-            ? "Your notes are saved on \(device) and in \(workspace.syncStorageDestination)."
-            : "Your notes are saved only on \(device)."
+            ? String(localized: "Your notes are saved on \(device) and in \(workspace.syncStorageDestination).")
+            : String(localized: "Your notes are saved only on \(device).")
     }
 
     private var backupFooter: String {
         #if os(macOS)
-        "Backups stay on this Mac, in \(workspace.backupDirectory.path). Export your notes to keep a copy somewhere else."
+        String(localized: "Backups stay on this Mac, in \(workspace.backupDirectory.path). Export your notes to keep a copy somewhere else.")
         #else
         let device = UIDevice.current.userInterfaceIdiom == .pad
-            ? "On My iPad" : "On My iPhone"
-        return "Backups stay on this device, in Files › \(device) › meh.md › Backups. Export your notes to keep a copy somewhere else."
+            ? String(localized: "On My iPad") : String(localized: "On My iPhone")
+        return String(localized: "Backups stay on this device, in Files › \(device) › meh.md › Backups. Export your notes to keep a copy somewhere else.")
         #endif
     }
 
     private var syncFooter: String {
         let description = switch workspace.syncStorage {
         case .iCloud: workspace.syncFailure?.isSignedOut == true
-            ? "Sign in to iCloud in the Settings app to sync with your other devices."
-            : "Changes reach your other devices right away."
-        case .s3: "Changes arrive about once a minute while meh.md is open."
-        case .off: "Notes stay on this device only."
+            ? String(localized: "Sign in to iCloud in the Settings app to sync with your other devices.")
+            : String(localized: "Changes reach your other devices right away.")
+        case .s3: String(localized: "Changes arrive about once a minute while meh.md is open.")
+        case .off: String(localized: "Notes stay on this device only.")
         }
         guard let change = workspace.recentStorageSwitch, change.to != .off else {
             return description
         }
         let reminder = change.from == .off
-            ? "Turn on \(change.to.name) sync on your other devices too."
-            : "Switch your other devices to \(change.to.name) too."
+            ? String(localized: "Turn on \(change.to.name) sync on your other devices too.")
+            : String(localized: "Switch your other devices to \(change.to.name) too.")
         return description + " " + reminder
     }
 
@@ -476,21 +476,21 @@ struct NotebookSyncBackupsView: View {
 
     private func confirmationTitle(_ storage: NotebookSyncStorage) -> String {
         switch storage {
-        case .iCloud: "Sync With iCloud?"
-        case .s3: "Sync With S3 Storage?"
-        case .off: "Turn Off Sync?"
+        case .iCloud: String(localized: "Sync With iCloud?")
+        case .s3: String(localized: "Sync With S3 Storage?")
+        case .off: String(localized: "Turn Off Sync?")
         }
     }
 
     private func confirmationMessage(_ storage: NotebookSyncStorage) -> String {
         let current = workspace.syncStorage
         if storage == .off {
-            return "A backup is made first. Changes on this device no longer reach your other devices."
+            return String(localized: "A backup is made first. Changes on this device no longer reach your other devices.")
         }
         if current == .off {
-            return "A backup is made first. Then this device uploads its notes to \(storage.name)."
+            return String(localized: "A backup is made first. Then this device uploads its notes to \(storage.name).")
         }
-        return "A backup is made first. Your \(current.name) copy stays as it is, but no longer gets changes from this device."
+        return String(localized: "A backup is made first. Your \(current.name) copy stays as it is, but no longer gets changes from this device.")
     }
 
     // MARK: - Storage

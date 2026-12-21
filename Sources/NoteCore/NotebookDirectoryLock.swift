@@ -15,8 +15,7 @@ public enum NotebookDirectoryLock {
         public init() {}
 
         public var errorDescription: String? {
-            "This notebook is already open in another copy of meh.md. "
-                + "Quit the other copy, then try again."
+            String(localized: "This notebook is already open in another copy of meh.md. Quit the other copy, then try again.")
         }
     }
 
