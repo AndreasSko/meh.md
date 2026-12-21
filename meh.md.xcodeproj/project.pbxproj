@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FFF000000000000000000001 /* text-rules in Resources */ = {isa = PBXBuildFile; fileRef = FFF000000000000000000002 /* text-rules */; };
 		000000000000000000000201 /* NoteCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000202 /* NoteCore */; };
 		000000000000000000000205 /* NoteCoreAWS in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000206 /* NoteCoreAWS */; };
 		000000000000000000000207 /* MehWidgetData in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000208 /* MehWidgetData */; };
@@ -44,6 +45,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		FFF000000000000000000002 /* text-rules */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "docs/text-rules"; sourceTree = SOURCE_ROOT; };
 		000000000000000000000120 /* meh.md.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = meh.md.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000121 /* meh.mdUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = meh.mdUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000122 /* meh.mdWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = meh.mdWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -124,6 +126,7 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000010 /* meh.md */,
+				FFF000000000000000000002 /* text-rules */,
 				000000000000000000000011 /* meh.mdUITests */,
 				000000000000000000000012 /* meh.mdWidgets */,
 				000000000000000000000013 /* meh.mdShared */,
@@ -277,6 +280,7 @@
 		000000000000000140000000 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
+				FFF000000000000000000001 /* text-rules in Resources */,
 			);
 		};
 		000000000000000140000001 /* Resources */ = {

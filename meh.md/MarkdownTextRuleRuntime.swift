@@ -271,6 +271,8 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
     static func validate(
         _ value: Any?, in block: MarkdownTextRuleBlock, manifest: MarkdownTextRuleManifest
     ) -> ([MarkdownTextRuleDecoration], [String]) {
+        // The table editor owns all cell presentation, including insertions.
+        guard block.kind != .table else { return ([], []) }
         guard let list = value as? [Any] else {
             return ([], value == nil ? [] : [String(localized: "decorations must be a list.")])
         }

@@ -369,7 +369,7 @@
   rule({
     api: 1,
     name: "Bible References",
-    description: "Links references like John 3:16 or Joh 3,16 to the Bible in JW Library or on jw.org. Reads German and English book names. A name both languages use, like Genesis, follows Ambiguous Names.",
+    description: "Open English and German Bible references in JW Library or on jw.org.",
     example: "Today’s text: John 3:16. Also read Psalm 23 and Röm 8:28, 38.",
     linksTo: ["jwlibrary:///finder?", "https://www.jw.org/finder?"],
     input: "plain",
