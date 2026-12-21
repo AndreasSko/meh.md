@@ -112,7 +112,9 @@ public final class NotebookReplica {
     public private(set) var snippetSources: [NotebookSnippetSource] = []
     public private(set) var snippets: [NotebookSnippet] = []
     @ObservationIgnored private var storedSnippetSourceIDs: Set<UUID> = []
-    /// Notes that show time calculator results, a Labs experiment.
+    /// One rule may inherit legacy selections without overwriting them.
+    private var retiredCalculatorNotes: Set<UUID> = []
+    public private(set) var inheritedCalculatorNotes: Set<UUID> = []
     public private(set) var timeCalculatorNoteIDs: Set<UUID> = []
     /// Text rules in list order, a Labs experiment.
     public private(set) var textRules: [NotebookTextRule] = []
@@ -821,6 +823,17 @@ public final class NotebookReplica {
         }
     }
 
+    /// An inherited or explicitly managed note stays under rule control
+    /// even when the user turns that rule off.
+    public func usesCalculatorRule(in note: UUID) -> Bool {
+        if retiredCalculatorNotes.contains(note) { return false }
+        if inheritedCalculatorNotes.contains(note) { return true }
+        return textRules.contains { rule in
+            rule.isTimeCalculator && (textRuleNotes[rule.id]?[note] != nil
+                || (rule.isEnabled && rule.appliesToAllNotes))
+        }
+    }
+
     public func setTimeCalculator(_ id: UUID, enabled: Bool) async throws {
         try await withCatalogWrite {
             guard let catalog = self.catalog else { throw NotebookReplicaError.notJoined }
@@ -842,13 +855,16 @@ public final class NotebookReplica {
 
     /// Adds a rule at the end of the list. Its place is chosen inside the
     /// write, so rules added meanwhile don't share it.
-    public func addTextRule(_ rule: NotebookTextRule) async throws {
+    public func addTextRule(_ rule: NotebookTextRule, importingTimeCalculator: Bool = false) async throws {
         try await withCatalogWrite {
             guard let catalog = self.catalog else { throw NotebookReplicaError.notJoined }
             let next = try catalog.fork()
             var added = rule
             added.order = (try next.textRuleMetadata().rules.map(\.order).max() ?? -1) + 1
             try next.setTextRule(added)
+            if importingTimeCalculator {
+                try next.inheritTimeCalculatorNotes(added.id)
+            }
             try await self.persistCatalog(next)
         }
     }
@@ -856,14 +872,14 @@ public final class NotebookReplica {
     /// Changes a rule as it is now in the catalog, so a field changed
     /// meanwhile, perhaps on another device, isn't written back.
     public func updateTextRule(
-        _ id: UUID, _ change: @escaping (inout NotebookTextRule) -> Void
+        _ id: UUID, _ change: @escaping (inout NotebookTextRule) throws -> Void
     ) async throws {
         try await withCatalogWrite {
             guard let catalog = self.catalog else { throw NotebookReplicaError.notJoined }
             let next = try catalog.fork()
             guard var rule = try next.textRuleMetadata().rules.first(where: { $0.id == id })
             else { throw NotebookCatalogError.itemNotFound }
-            change(&rule)
+            try change(&rule)
             try next.setTextRule(rule)
             try await self.persistCatalog(next)
         }
@@ -3236,6 +3252,8 @@ public final class NotebookReplica {
         timeCalculatorNoteIDs = try document.timeCalculatorNoteIDs().intersection(notes)
         let textRuleMetadata = try document.textRuleMetadata()
         if textRules != textRuleMetadata.rules { textRules = textRuleMetadata.rules }
+        retiredCalculatorNotes = notes.intersection(textRuleMetadata.retiredCalculatorNotes)
+        inheritedCalculatorNotes = notes.intersection(textRuleMetadata.calculatorOwners.keys)
         let textRuleNotes = textRuleMetadata.notes.mapValues {
             $0.filter { notes.contains($0.key) }
         }
@@ -3308,6 +3326,8 @@ public final class NotebookReplica {
         snippetSources = snippetsProjection.sources
         snippets = snippetsProjection.snippets
         timeCalculatorNoteIDs.subtract(rememberedDeletions)
+        retiredCalculatorNotes.subtract(rememberedDeletions)
+        inheritedCalculatorNotes.subtract(rememberedDeletions)
         textRuleNotes = textRuleNotes.mapValues { $0.filter { !rememberedDeletions.contains($0.key) } }
         searchBodyGeneration &+= 1
     }

@@ -8,15 +8,32 @@ turned on.
 
 ## Turn it on
 
-1. **Settings > Labs > Time Calculator** turns the feature on for this
-   device. It is off by default. The Labs screen explains it with a short
-   example.
-2. **Note Actions > Editor Display > Time Calculator** turns it on for one
-   note. This choice syncs, so the note calculates on every device where
-   Labs has the feature on. The menu item only shows while the Labs setting
-   is on.
+1. In **Settings > Labs**, turn on **Text Rules** for this device.
+2. Open **Rules > + > Browse Examples** and choose **Time Calculator**.
+   Tap **Add**. The rule starts in **Chosen Notes**.
+3. In a note, turn on **Note Actions > Editor Display > Time Calculator**.
+   This choice syncs to your other devices.
 
-Turning the Labs setting off hides all results but keeps each note's choice.
+If you used the old Labs calculator, the first copy inherits your note
+choices when you add it. Each inherited note follows the old calculator’s
+synced setting until you explicitly turn the rule on or off for that note.
+After that, the two settings are independent. Only one inherited copy
+runs. Turning on another copy in **Editor Display** switches that note to
+the new copy. If you delete the selected copy, other copies stay off until
+you select one. Combining notebooks keeps the choices with their own notes.
+
+On a fresh installation, use the Text Rule to see totals. The old calculator
+is available only on devices where you already enabled it or where an older
+app still offers the Labs switch. Deleting the rule also leaves
+the original choices intact. A new copy inherits those original choices
+again, even on notes where you turned off the deleted copy.
+
+If your edited script fails, totals disappear. The old calculator might
+give different results, so meh.md won’t switch back automatically. Open
+the rule and paste the affected note’s text into **Try It**. The preview
+starts with example text, so you may need your own text to reproduce the
+error. Fix the script or use **Review Original Example** to restore the
+bundled version.
 
 ## Write a sum
 
@@ -82,21 +99,3 @@ sums and `---` stays a rule, so neither turns the times above into a heading
 that ends the sum. Use `#` headings in calculator notes.
 
 [setext]: https://spec.commonmark.org/0.31.2/#setext-headings
-
-## Implementation
-
-- **Sums:** `MarkdownTimeCalculator` reads the values and operators from the
-  note text. It skips list markers, rules, code and links and ends a sum at
-  headings, using the editor's existing syntax parse. In a calculator note
-  the parse leaves out underline headings, so `=` lines can ask for sums.
-- **Drawing:** the result is drawn after the `=` next to the History margin
-  marks: in each layout fragment on iPhone and iPad, and in the text view's
-  background on the Mac. Nothing touches the text storage, so selection,
-  input and Undo are unaffected. After every refresh, only lines whose
-  result changed are redrawn.
-- **Settings:** the Labs switch is a device-local `@AppStorage` value. The
-  per-note choice is a `timeCalculator.<note ID>` key in the notebook
-  catalog, like snippet sources, so choices from different devices merge.
-  Older app versions ignore the key.
-- **Cost:** notes without the calculator do no work. In calculator notes,
-  each refresh scans the note text once.

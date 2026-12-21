@@ -23,6 +23,7 @@ them on.
 1. Go to **Settings › Labs › Text Rules** and turn it on. This is a
    setting for each device.
 2. Under **Rules**, tap **+** to add a rule:
+   - **Browse Examples…** lets you try a script and add your own copy.
    - **New Link Rule…** asks for the text to look for and the link to
      open. The text can be plain text or a regular expression. You don't
      need to write code.
@@ -30,7 +31,7 @@ them on.
      example script, or tap **a template** to start from a small one. The
      lines are numbered on the left. If the script has a mistake, the error
      tells you the line. Tap the error to jump there.
-3. Choose where the rule runs. A new rule runs in **All Notes**. To turn
+3. Choose where the rule runs. Most rules start in **All Notes**. To turn
    it off in one note, open the note and use **… › Editor Display**. If
    you set the rule to **Chosen Notes** instead, it is off everywhere
    until you turn it on in a note the same way.
@@ -56,19 +57,27 @@ the Try It text, so you can send it back to get a fix.
 
 ### Example scripts
 
-The app doesn't come with any rules. These example scripts are ready to
-paste into **New Script…**, and the empty Rules page links here. To copy
-one on GitHub, open the script and tap **Copy raw file** (⧉) above the
-code.
+Select **Browse Examples** to try the JavaScript included with the app.
+**View Script** shows the source. Add a copy to your notebook and use
+**Edit Script** to change it. No download is needed.
 
-- [`time-sums.js`](text-rules/time-sums.js) adds up times like `1:30`
-  and shows the total after `=`. It works like the built-in
-  [time calculator](time-calculator.md), but it doesn't read times in
-  tables. Use either this rule or the built-in calculator in a note, not
-  both.
-- [`bible-references.js`](text-rules/bible-references.js) turns Bible
-  references in English and German, like `Romans 8:28` or `Joh 3,16`,
-  into links. They open in JW Library or on jw.org.
+- [Time Calculator](text-rules/time-sums.js) adds up durations like
+  `1h 30m` and shows the total after `=`. It starts in **Chosen Notes**.
+  See [Time calculator](time-calculator.md) for examples.
+- [Bible References](text-rules/bible-references.js) turns English and
+  German references like `Romans 8:28` or `Joh 3,16` into links to
+  JW Library or jw.org.
+- [Issue Links](text-rules/issue-links.js) links numbers like `#42` to an
+  issue tracker. Edit the example URL in both places before saving.
+
+If an app update includes a newer example, open your rule and choose
+**Review Update**. Nothing changes until you choose to update. If you
+edited the script, you can add the new version as a separate disabled rule
+or confirm that you want to replace your edits. The check covers the copy
+on this device. Sync your changes from other devices before updating.
+Concurrent offline edits can still compete with the update during sync.
+If a saved draft differs from the bundled script at the same version,
+**Review Original Example** lets you recover the bundled copy.
 
 ## What a rule can do
 
@@ -121,16 +130,18 @@ rule({
 
 The editor splits the note into blocks: each paragraph, heading, list item
 and quote is one block. It calls `block` once for each of them and shows
-what comes back. Code blocks, tables and front matter never reach a rule.
+what comes back. Code blocks and front matter never reach a rule.
 
 ### Settings
 
 The app reads everything in `rule({ … })` except `block` without running
 the script. So these settings must be plain values, not code.
 
-- `api`: the version of the rule API. Use `1`. If a script asks for a
-  newer version than the app knows, the rule doesn't run and its page
-  says why.
+- `api`: the version of the rule API. Use `2` for tables or
+  `underlineHeadings`, otherwise `1` is enough. If a script asks for a
+  newer version than the app knows, the rule doesn't run. Older apps may
+  report an unknown setting such as `underlineHeadings`. Update meh.md to
+  run the rule.
 - `name` (required): the name shown in Settings and in Editor Display.
 - `description`: a sentence shown on the rule's page.
 - `example`: some sample text the rule does something with. The **Try It**
@@ -145,7 +156,10 @@ the script. So these settings must be plain values, not code.
   so your patterns don't have to deal with Markdown. With `"markdown"`,
   the script gets the text as written. Positions are the same either way.
 - `blocks`: the kinds of blocks the rule wants: `"paragraph"`,
-  `"heading"`, `"listItem"` and `"quote"`. The default is all of them.
+  `"heading"`, `"listItem"` and `"quote"` by default. Include `"table"` to
+  read tables too. A rule cannot decorate table cells.
+- `underlineHeadings`: set to `false` to keep lines like `=` from turning
+  the preceding paragraph into a heading while this rule is active.
 - `trigger`: a regular expression, like `"\\d"`. The script only sees
   blocks that contain a match. This saves work in long notes. A rule with
   `start` can't use it.
@@ -162,7 +176,7 @@ The editor calls `block(block, state, context)` with:
 
 - `block.text`: the text of the block. Positions count UTF-16 code units
   in this text, the same as JavaScript string indexes.
-- `block.kind`: `paragraph`, `heading`, `listItem` or `quote`.
+- `block.kind`: `paragraph`, `heading`, `listItem`, `quote` or `table`.
 - `block.level`: how deep a list item is, or a heading's level.
 - `block.lines`: each line of the block as `{ start, text }`, where
   `start` is its position in `block.text`.

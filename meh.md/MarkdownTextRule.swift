@@ -9,7 +9,7 @@ nonisolated enum MarkdownTextRules {
     /// The device-local Labs setting.
     static let enabledKey = "labs.textRules"
     /// The rule API version this app runs.
-    static let apiVersion = 1
+    static let apiVersion = 2
 }
 
 /// What a script says about itself, read without running it.
@@ -22,7 +22,7 @@ nonisolated struct MarkdownTextRuleManifest: Sendable, Equatable {
     }
 
     enum BlockKind: String, Sendable, CaseIterable {
-        case paragraph, heading, listItem, quote
+        case paragraph, heading, listItem, quote, table
     }
 
     enum Use: String, Sendable {
@@ -70,6 +70,7 @@ nonisolated struct MarkdownTextRuleManifest: Sendable, Equatable {
     var linksTo: [MarkdownTextRuleLinkPrefix]
     var input: Input
     var blocks: Set<BlockKind>
+    var underlineHeadings = true
     /// An ICU regular expression a block must match before the script sees
     /// it. Only rules without state have one.
     var trigger: String?
@@ -269,7 +270,7 @@ nonisolated extension MarkdownTextRuleManifest {
         guard let name, !name.isEmpty else { return failure(String(localized: "The rule needs a name.")) }
         var manifest = MarkdownTextRuleManifest(
             name: name, description: object["description"] as? String ?? "",
-            linksTo: [], input: .plain, blocks: Set(BlockKind.allCases),
+            linksTo: [], input: .plain, blocks: Set(BlockKind.allCases).subtracting([.table]),
             trigger: nil, uses: [], options: [], start: object["start"] as? String)
         if let example = object["example"] {
             guard let example = example as? String else {
@@ -294,13 +295,23 @@ nonisolated extension MarkdownTextRuleManifest {
             }
             manifest.input = input
         }
+        if let underline = object["underlineHeadings"] {
+            guard let enabled = underline as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID() else {
+                return failure(String(localized: "underlineHeadings must be true or false."))
+            }
+            manifest.underlineHeadings = enabled.boolValue
+        }
         if let blocks = object["blocks"] {
             guard let names = blocks as? [String],
                   let kinds = Optional(names.compactMap(BlockKind.init(rawValue:))),
                   kinds.count == names.count, !kinds.isEmpty else {
-                return failure(String(localized: "blocks must list paragraph, heading, listItem or quote."))
+                return failure(String(localized: "blocks must list paragraph, heading, listItem, quote or table."))
             }
             manifest.blocks = Set(kinds)
+        }
+        if (manifest.blocks.contains(.table) || object["underlineHeadings"] != nil),
+           (object["api"] as? Int ?? 1) < 2 {
+            return failure(String(localized: "Tables and underlineHeadings require api: 2."))
         }
         if let trigger = object["trigger"] {
             guard let trigger = trigger as? String,
@@ -383,7 +394,7 @@ nonisolated enum MarkdownTextRuleLibrary {
 
     static func source(for source: NotebookTextRule.Source) -> String {
         switch source {
-        case .script(let script):
+        case .script(let script, _):
             return script
         case .link(let rule):
             return linkScript(for: rule)
@@ -442,5 +453,43 @@ nonisolated enum MarkdownTextRuleLibrary {
           },
         });
         """
+    }
+}
+
+/// The order here is also the order in the picker. Bump a script's version
+/// when shipping a new copy. Older devices must never offer a downgrade.
+struct TextRuleExample: Identifiable {
+    let id: String
+    let version: Int
+    let source: String
+    let compiled: MarkdownCompiledTextRule
+
+    static let all: [Self] = [
+        ("time-sums", 1), ("bible-references", 1), ("issue-links", 1),
+    ].compactMap { id, version in
+        guard let url = Bundle.main.url(forResource: id, withExtension: "js", subdirectory: "text-rules"),
+              let source = try? String(contentsOf: url, encoding: .utf8),
+              let compiled = try? MarkdownTextRuleCompiler.compile(source).get() else { return nil }
+        return Self(id: id, version: version, source: source, compiled: compiled)
+    }
+
+    var script: NotebookTextRule.Source {
+        .script(source: source, example: .init(id: id, version: version, fingerprint: compiled.identity))
+    }
+
+    func isUpdate(for rule: NotebookTextRule) -> Bool {
+        guard case .script(_, let origin?) = rule.source else { return false }
+        return id == origin.id && version > origin.version
+    }
+
+    /// An older editor may save a draft after another device updated the
+    /// example. Keep the bundled copy accessible without offering a downgrade.
+    func canReview(_ rule: NotebookTextRule) -> Bool {
+        guard case .script(let stored, let origin?) = rule.source, origin.id == id else { return false }
+        return version > origin.version || (version == origin.version && !source.utf8.elementsEqual(stored.utf8))
+    }
+
+    static func review(for rule: NotebookTextRule) -> Self? {
+        all.first { $0.canReview(rule) }
     }
 }

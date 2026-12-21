@@ -478,7 +478,7 @@ final class MarkdownTextView: NSTextView {
     var markdownTimeCalculator = false {
         didSet {
             guard markdownTimeCalculator != oldValue else { return }
-            markdownSyntaxCache.timeSums = markdownTimeCalculator
+            markdownSyntaxCache.legacyTimeSums = markdownTimeCalculator
             MarkdownTimeCalculator.update(self)
         }
     }
@@ -1411,7 +1411,7 @@ struct MarkdownEditor: NSViewRepresentable {
         MehStyle.palette = palette
         MarkdownPresentation.knownLinkNames = knownLinkNames
         // The first parse must already know whether underlines make headings.
-        textView.markdownSyntaxCache.timeSums = timeCalculator
+        textView.markdownSyntaxCache.legacyTimeSums = timeCalculator
         // The first refresh runs the rules, so they need to be set already.
         textView.markdownSyntaxCache.textRules.onProblemsChange = onTextRuleProblems
         textView.markdownSyntaxCache.textRules.configurations = textRules
@@ -2819,7 +2819,7 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         set {
             guard newValue != markdownState.timeCalculator else { return }
             markdownState.timeCalculator = newValue
-            markdownSyntaxCache.timeSums = newValue
+            markdownSyntaxCache.legacyTimeSums = newValue
             MarkdownTimeCalculator.update(self)
         }
     }
@@ -3802,7 +3802,7 @@ struct MarkdownEditor: UIViewRepresentable {
         MehStyle.palette = palette
         MarkdownPresentation.knownLinkNames = knownLinkNames
         // The first parse must already know whether underlines make headings.
-        textView.markdownSyntaxCache.timeSums = timeCalculator
+        textView.markdownSyntaxCache.legacyTimeSums = timeCalculator
         // The first refresh runs the rules, so they need to be set already.
         textView.markdownSyntaxCache.textRules.onProblemsChange = onTextRuleProblems
         textView.markdownSyntaxCache.textRules.configurations = textRules

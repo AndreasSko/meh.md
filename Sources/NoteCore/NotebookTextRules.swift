@@ -8,12 +8,37 @@ import Foundation
 /// the notebook. The editor compiles and runs them; NoteCore only stores
 /// them.
 public struct NotebookTextRule: Sendable, Equatable, Identifiable {
+    /// The bundled version a script was copied from, even after edits.
+    public struct Example: Sendable, Equatable, Codable {
+        public let id: String
+        public let version: Int
+        public let fingerprint: String
+
+        public init(id: String, version: Int, fingerprint: String) {
+            self.id = id
+            self.version = version
+            self.fingerprint = fingerprint
+        }
+    }
+
     public enum Source: Sendable, Equatable, Codable {
         /// A script someone wrote or pasted in.
-        case script(source: String)
+        case script(source: String, example: Example? = nil)
         /// A rule from the simple form: text or a JavaScript regular
         /// expression to find, and a link with `$0` … `$9` in it.
         case link(rule: NotebookTextLinkRule)
+
+        // Canonically equivalent strings can be distinct JavaScript inputs.
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case let (.script(a, originA), .script(b, originB)):
+                return originA == originB && a.utf8.elementsEqual(b.utf8)
+            case let (.link(a), .link(b)):
+                return a == b
+            default:
+                return false
+            }
+        }
     }
 
     /// Option values set in the rule's settings, by option key.
@@ -62,6 +87,11 @@ public struct NotebookTextRule: Sendable, Equatable, Identifiable {
         self.options = options
     }
 
+    public var isTimeCalculator: Bool {
+        guard case .script(_, let origin) = source else { return false }
+        return origin?.id == "time-sums"
+    }
+
     /// Whether the rule runs in a note, given the notes it was turned on or
     /// off in.
     public func runs(in note: UUID, notes: [UUID: Bool]?) -> Bool {
@@ -87,6 +117,8 @@ public struct NotebookTextLinkRule: Sendable, Equatable, Codable {
 /// The text rules stored in a catalog, and the notes each rule was turned
 /// on or off in.
 struct NotebookTextRuleMetadata: Equatable {
+    var calculatorOwners: [UUID: UUID] = [:]
+    var retiredCalculatorNotes: Set<UUID> = []
     var rules: [NotebookTextRule] = []
     var notes: [UUID: [UUID: Bool]] = [:]
 }

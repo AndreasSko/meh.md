@@ -31,30 +31,6 @@ enum NotebookTextRuleLoader {
 
     static let guideURL = URL(string: "https://github.com/AndreasSko/meh.md/blob/main/docs/text-rules.md")!
     static let examplesURL = URL(string: "https://github.com/AndreasSko/meh.md/blob/main/docs/text-rules.md#example-scripts")!
-
-    static let newScript = """
-        // Links "#42" to example.com/issues/42.
-        // Guide: https://github.com/AndreasSko/meh.md/blob/main/docs/text-rules.md
-        rule({
-          api: 1,
-          name: "Issue Links",
-          example: "Issue #42 is fixed, see #43.",
-          linksTo: ["https://example.com/"],
-          block(block) {
-            const decorations = [];
-            for (const match of block.text.matchAll(/#(\\d+)/g)) {
-              decorations.push({
-                kind: "link",
-                start: match.index,
-                end: match.index + match[0].length,
-                url: "https://example.com/issues/" + match[1],
-              });
-            }
-            return { decorations };
-          },
-        });
-
-        """
 }
 
 /// The Labs entry: the switch, and the rules once it is on.
@@ -92,6 +68,7 @@ struct NotebookTextRulesLabsSection: View {
 struct NotebookTextRulesView: View {
     let replica: NotebookReplica
     @State private var error: String?
+    @State private var examples = false
     @State private var newScript: NotebookTextRule?
     @State private var newLink: NotebookTextRule?
 
@@ -105,20 +82,19 @@ struct NotebookTextRulesView: View {
                         MehFace(mood: .neutral, size: 34)
                     }
                 } description: {
-                    #if os(macOS)
-                    Text("A rule finds text in your notes and shows it as a link or with extra details. Click + to add a link rule, or paste a script.")
-                    #else
-                    Text("A rule finds text in your notes and shows it as a link or with extra details. Tap + to add a link rule, or paste a script.")
-                    #endif
+                    Text("Start with an example or use + to create your own rule. Rules change how your notes look in Live Preview. Your text stays as written.")
                 } actions: {
                     VStack(alignment: .leading, spacing: 12) {
-                        Link(destination: NotebookTextRuleLoader.examplesURL) {
-                            Label("Example Scripts", systemImage: "arrow.up.forward.square")
+                        Button {
+                            examples = true
+                        } label: {
+                            Label("Browse Examples", systemImage: "square.grid.2x2")
                         }
                         Link(destination: NotebookTextRuleLoader.guideURL) {
                             Label("Text Rules Guide", systemImage: "arrow.up.forward.square")
                         }
                     }
+                    .buttonStyle(.borderless)
                     .labelStyle(.titleAndIcon)
                 }
                 .listRowBackground(Color.clear)
@@ -160,6 +136,8 @@ struct NotebookTextRulesView: View {
                     Button("New Script…", systemImage: "curlybraces") {
                         newScript = NotebookTextRule(source: .script(source: ""))
                     }
+                    Divider()
+                    Button("Browse Examples…", systemImage: "square.grid.2x2") { examples = true }
                 } label: {
                     Label("Add Rule", systemImage: "plus")
                 }
@@ -171,6 +149,7 @@ struct NotebookTextRulesView: View {
             }
             #endif
         }
+        .sheet(isPresented: $examples) { TextRuleExamplesView(replica: replica) }
         .sheet(item: $newScript) { rule in
             NotebookTextRuleScriptEditor(replica: replica, rule: rule, isNew: true)
         }
@@ -219,6 +198,7 @@ struct NotebookTextRuleDetailView: View {
     let ruleID: UUID
     @Environment(\.dismiss) private var dismiss
     @State private var sample = ""
+    @State private var reviewing: NotebookTextRule?
     @State private var editing: EditRequest?
 
     /// What the editor sheet shows, and whether saving adds a rule. Chosen
@@ -244,6 +224,23 @@ struct NotebookTextRuleDetailView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(rule.map(NotebookTextRuleLoader.name(of:)) ?? "")
+        .sheet(item: $reviewing) { snapshot in
+            if let example = TextRuleExample.review(for: snapshot) {
+                NavigationStack {
+                    TextRuleExamplePreview(replica: replica, example: example, original: snapshot) {
+                        reviewing = nil
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { reviewing = nil }
+                        }
+                    }
+                }
+                #if os(macOS)
+                .frame(minWidth: 460, minHeight: 540)
+                #endif
+            }
+        }
         .sheet(item: $editing) { request in
             switch request.rule.source {
             case .link:
@@ -298,7 +295,9 @@ struct NotebookTextRuleDetailView: View {
             if !compiled.manifest.options.isEmpty {
                 Section("Options") {
                     ForEach(compiled.manifest.options, id: \.key) { option in
-                        optionRow(option, rule: rule)
+                        TextRuleOptionRow(option: option, rule: rule) { key, value in
+                            setOption(key, value, in: rule)
+                        }
                     }
                 }
             }
@@ -363,6 +362,13 @@ struct NotebookTextRuleDetailView: View {
                     editing = EditRequest(rule: rule, isNew: false)
                 }
                     .accessibilityIdentifier("notebook-text-rule-edit")
+                if let example = TextRuleExample.review(for: rule) {
+                    if example.isUpdate(for: rule) {
+                        Button("Review Update", systemImage: "arrow.triangle.2.circlepath") { reviewing = rule }
+                    } else {
+                        Button("Review Original Example", systemImage: "doc.text") { reviewing = rule }
+                    }
+                }
             case .link:
                 Button("Edit Rule", systemImage: "pencil") {
                     editing = EditRequest(rule: rule, isNew: false)
@@ -389,38 +395,6 @@ struct NotebookTextRuleDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func optionRow(_ option: MarkdownTextRuleManifest.Option, rule: NotebookTextRule) -> some View {
-        switch option.kind {
-        case .choice(let choices):
-            Picker(option.title, selection: Binding(
-                get: {
-                    if case .text(let value) = option.value(in: rule.options) { return value }
-                    return choices.first?.value ?? ""
-                },
-                set: { setOption(option.key, .text($0), in: rule) }
-            )) {
-                ForEach(choices, id: \.value) { Text($0.title).tag($0.value) }
-            }
-        case .toggle:
-            Toggle(option.title, isOn: Binding(
-                get: {
-                    if case .toggle(let value) = option.value(in: rule.options) { return value }
-                    return false
-                },
-                set: { setOption(option.key, .toggle($0), in: rule) }
-            ))
-        case .text:
-            TextField(option.title, text: Binding(
-                get: {
-                    if case .text(let value) = option.value(in: rule.options) { return value }
-                    return ""
-                },
-                set: { setOption(option.key, .text($0), in: rule) }
-            ))
-        }
-    }
-
     private func binding<Value>(
         _ shown: NotebookTextRule, _ keyPath: WritableKeyPath<NotebookTextRule, Value>
     ) -> Binding<Value> {
@@ -442,7 +416,7 @@ struct NotebookTextRuleDetailView: View {
     private func report(
         _ problem: MarkdownTextRuleError, rule: NotebookTextRule, sample: String? = nil
     ) -> String {
-        guard case .script(let script) = rule.source else { return problem.localizedDescription }
+        guard case .script(let script, _) = rule.source else { return problem.localizedDescription }
         return problem.report(script: script, sample: sample ?? self.sample, options: rule.options,
                               guide: NotebookTextRuleLoader.guideURL)
     }
@@ -583,12 +557,238 @@ struct NotebookTextLinkRuleEditor: View {
     }
 }
 
+private struct TextRuleExamplesView: View {
+    let replica: NotebookReplica
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(TextRuleExample.all) { example in
+                        NavigationLink {
+                            TextRuleExamplePreview(replica: replica, example: example) { dismiss() }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(example.compiled.manifest.name)
+                                Text(example.compiled.manifest.description)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } footer: {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("These JavaScript examples from the meh.md GitHub repository are included in the app. You can edit your copy at any time.")
+                        Link("View on GitHub ↗", destination: NotebookTextRuleLoader.examplesURL)
+                    }
+                }
+            }
+            .navigationTitle("Examples")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 540)
+        #endif
+    }
+}
+
+private struct TextRuleExamplePreview: View {
+    let replica: NotebookReplica
+    let example: TextRuleExample
+    let original: NotebookTextRule?
+    let finish: () -> Void
+    @State private var draft: NotebookTextRule
+    @State private var sample: String
+    @State private var confirmReplace = false
+    @State private var saving = false
+    @State private var error: String?
+    @State private var editing = false
+
+    init(replica: NotebookReplica, example: TextRuleExample, original: NotebookTextRule? = nil,
+         finish: @escaping () -> Void) {
+        self.replica = replica
+        self.example = example
+        self.original = original
+        self.finish = finish
+        _draft = State(initialValue: NotebookTextRule(
+            source: example.script, appliesToAllNotes: original?.appliesToAllNotes ?? (example.id != "time-sums"),
+            options: original?.options ?? [:]))
+        _sample = State(initialValue: example.compiled.manifest.example)
+    }
+
+    private var edited: Bool {
+        guard case .script(let source, let origin?) = original?.source else { return false }
+        if origin.version == example.version { return !source.utf8.elementsEqual(example.source.utf8) }
+        return MarkdownTextRuleLibrary.identity(of: source) != origin.fingerprint
+    }
+
+    var body: some View {
+        Form {
+            if original != nil {
+                Section {
+                    Text(edited
+                         ? "You’ve edited this script. Add the example as a separate, disabled rule to keep your changes."
+                         : "Updating replaces your script and keeps your note choices and compatible settings.")
+                } footer: {
+                    Text("This checks the copy on this device. Sync edits from other devices before replacing your script.")
+                }
+            }
+            Section("Try It") {
+                MarkdownEditor(text: $sample, mode: .livePreview,
+                               textRules: [.init(id: draft.id, rule: example.compiled, options: draft.options)],
+                               showsFormattingBar: false)
+                    .frame(height: 140)
+                    .listRowInsets(EdgeInsets())
+            }
+            if original == nil {
+                Section {
+                    ForEach(example.compiled.manifest.options, id: \.key) { option in
+                        TextRuleOptionRow(option: option, rule: draft) { key, value in
+                            draft.options[key] = value
+                        }
+                    }
+                    Picker("Runs In", selection: $draft.appliesToAllNotes) {
+                        Text("All Notes").tag(true)
+                        Text("Chosen Notes").tag(false)
+                    }
+                } footer: {
+                    if !draft.appliesToAllNotes {
+                        Text("Turn it on for a note in … › Editor Display.")
+                    }
+                    if example.id == "time-sums",
+                       !replica.timeCalculatorNoteIDs.isSubset(of: replica.inheritedCalculatorNotes) {
+                        Text("This rule uses your existing Time Calculator note choices.")
+                    }
+                }
+            }
+            Section {
+                NavigationLink("View Script") {
+                    ScrollView {
+                        Text(verbatim: example.source)
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding()
+                    }
+                    .navigationTitle("JavaScript")
+                }
+            } footer: {
+                if original == nil {
+                    Text("Adding a rule saves a copy in your notebook. App updates won’t change it.")
+                }
+            }
+            if original != nil {
+                Section {
+                    if edited {
+                        Button("Add as Separate Rule") { save(separate: true) }
+                        Button("Replace My Script…", role: .destructive) { confirmReplace = true }
+                            .confirmationDialog("Replace your edited script?", isPresented: $confirmReplace,
+                                                titleVisibility: .visible) {
+                                Button("Replace My Script", role: .destructive) { save() }
+                            }
+                    } else {
+                        Button("Update Rule") { save() }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(example.compiled.manifest.name)
+        .toolbar {
+            if original == nil {
+                ToolbarItem(placement: .confirmationAction) {
+                    if example.id == "issue-links" {
+                        Button("Edit…") { editing = true }
+                    } else {
+                        Button("Add") { save() }
+                    }
+                }
+            }
+        }
+        .disabled(saving)
+        .sheet(isPresented: $editing) {
+            NotebookTextRuleScriptEditor(replica: replica, rule: draft, isNew: true, onSave: finish)
+        }
+        .alert("Couldn’t Save the Rule", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) { Button("OK") {} } message: { Text(error ?? "") }
+    }
+
+    private func save(separate: Bool = false) {
+        guard !saving else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                if let original, !separate {
+                    try await replica.updateTextRule(original.id) { current in
+                        guard current.source == original.source else { throw TextRuleSourceChanged() }
+                        current.source = example.script
+                    }
+                } else {
+                    var copy = draft
+                    copy.isEnabled = !separate
+                    try await replica.addTextRule(copy, importingTimeCalculator: !separate && example.id == "time-sums")
+                }
+                finish()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private struct TextRuleSourceChanged: LocalizedError {
+    var errorDescription: String? { String(localized: "The rule changed. Reopen it before saving.") }
+}
+
+private struct TextRuleOptionRow: View {
+    let option: MarkdownTextRuleManifest.Option
+    let rule: NotebookTextRule
+    let setOption: (String, NotebookTextRule.OptionValue) -> Void
+
+    var body: some View {
+        switch option.kind {
+        case .choice(let choices):
+            Picker(option.title, selection: Binding(
+                get: {
+                    if case .text(let value) = option.value(in: rule.options) { return value }
+                    return choices.first?.value ?? ""
+                },
+                set: { setOption(option.key, .text($0)) }
+            )) {
+                ForEach(choices, id: \.value) { Text($0.title).tag($0.value) }
+            }
+        case .toggle:
+            Toggle(option.title, isOn: Binding(
+                get: {
+                    if case .toggle(let value) = option.value(in: rule.options) { return value }
+                    return false
+                },
+                set: { setOption(option.key, .toggle($0)) }
+            ))
+        case .text:
+            TextField(option.title, text: Binding(
+                get: {
+                    if case .text(let value) = option.value(in: rule.options) { return value }
+                    return ""
+                },
+                set: { setOption(option.key, .text($0)) }
+            ))
+        }
+    }
+}
+
 /// A script, with what it shows right below while typing.
 struct NotebookTextRuleScriptEditor: View {
     let replica: NotebookReplica
     let rule: NotebookTextRule
     /// Off: editing a rule in the list, which may be deleted meanwhile.
     let isNew: Bool
+    var onSave: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var source = ""
     @State private var sample = ""
@@ -605,11 +805,11 @@ struct NotebookTextRuleScriptEditor: View {
     @State private var confirmingDiscard = false
 
     private var stored: String {
-        if case .script(let stored) = rule.source { return stored }
+        if case .script(let stored, _) = rule.source { return stored }
         return ""
     }
 
-    private var hasChanges: Bool { source != stored }
+    private var hasChanges: Bool { !source.utf8.elementsEqual(stored.utf8) }
 
     var body: some View {
         NavigationStack {
@@ -787,7 +987,7 @@ struct NotebookTextRuleScriptEditor: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .environment(\.openURL, OpenURLAction { _ in
-                    source = NotebookTextRuleLoader.newScript
+                    source = TextRuleExample.all.first { $0.id == "issue-links" }?.source ?? ""
                     return .handled
                 })
                 .accessibilityIdentifier("notebook-text-rule-start")
@@ -824,11 +1024,13 @@ struct NotebookTextRuleScriptEditor: View {
 
     private func save() {
         if case .success(let compiled) = compiled { MarkdownTextRuleHealth.clear(compiled.identity) }
-        let source = NotebookTextRule.Source.script(source: source)
+        guard case .script(_, let example) = rule.source else { return }
+        let source = NotebookTextRule.Source.script(source: source, example: example)
         Task {
             do {
                 try await replica.saveTextRuleSource(source, of: rule, isNew: isNew)
                 dismiss()
+                onSave?()
             } catch {
                 self.error = error.localizedDescription
             }
@@ -854,7 +1056,10 @@ private extension NotebookReplica {
             added.source = source
             try await addTextRule(added)
         } else {
-            try await updateTextRule(rule.id) { $0.source = source }
+            try await updateTextRule(rule.id) { current in
+                guard current.source == rule.source else { throw TextRuleSourceChanged() }
+                current.source = source
+            }
         }
     }
 }

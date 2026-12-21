@@ -1,4 +1,4 @@
-// Adds up times like the Labs time calculator, as a text rule: a line that
+// Adds up times in Live Preview: a line that
 // ends in `=` shows the sum of the times above it, up to the previous `=`
 // line or heading. It reads the same values and operators, described in
 // docs/time-calculator.md, and shows what a rule that carries state from
@@ -67,9 +67,11 @@
   }
 
   rule({
-    api: 1,
+    api: 2,
     name: "Time Calculator",
-    description: "End a line with = to add up the times above it, like 1h 30m or 45m. In notes that use the Labs time calculator, turn this rule off.",
+    underlineHeadings: false,
+    blocks: ["paragraph", "heading", "listItem", "quote", "table"],
+    description: "End a line with = to add up the times above it, like 1h 30m or 45m.",
     example: "Flight 2h 55m\nTaxi 25m\nTravel day =",
     input: "plain",
     start: { total: 0, sign: 0 },
@@ -77,10 +79,16 @@
       if (block.kind === "heading") return { state: { total: 0, sign: 0 } };
       let { total, sign } = state;
       const decorations = [];
-      for (const line of block.lines) {
+      for (const [row, line] of block.lines.entries()) {
+        // A table's second line is Markdown alignment syntax. Its dashes
+        // must never become a minus sign for the first value below it.
+        if (block.kind === "table" && row === 1) {
+          sign = 0;
+          continue;
+        }
         const text = line.text;
         let group = null;
-        const equals = equalsSign(text);
+        const equals = block.kind === "table" ? -1 : equalsSign(text);
         const scanEnd = equals >= 0 ? equals : text.length;
         let index = 0;
         while (index < scanEnd) {
