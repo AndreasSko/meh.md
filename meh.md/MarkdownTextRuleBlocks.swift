@@ -1,7 +1,7 @@
 import Foundation
 
 /// A part of the note a text rule sees at once: a paragraph, a heading, a
-/// list item or a quote. Code blocks, tables, rules and front matter are
+/// list item or a quote. Tables are read-only and opt-in. Code blocks, rules and front matter are
 /// never passed to rules.
 nonisolated struct MarkdownTextRuleBlock: Sendable, Equatable {
     struct Line: Sendable, Equatable {
@@ -48,7 +48,8 @@ enum MarkdownTextRuleBlocks {
 
     /// The blocks in a note, in order, for one input form.
     static func blocks(
-        in text: String, result: MarkdownSyntaxResult, input: MarkdownTextRuleManifest.Input
+        in text: String, result: MarkdownSyntaxResult, input: MarkdownTextRuleManifest.Input,
+        includeTables: Bool = false
     ) -> [MarkdownTextRuleBlock] {
         let source = text as NSString
         let length = source.length
@@ -56,7 +57,8 @@ enum MarkdownTextRuleBlocks {
         let spans = result.spans.sorted { $0.range.location < $1.range.location }
         var runs: [Int: MarkdownParagraphRun] = [:]
         for run in result.paragraphRuns { runs[run.range.location] = run }
-        let excluded = merged(result.tables.map(\.range) + [frontMatter(in: source)].compactMap { $0 })
+        let metadata = frontMatter(in: source)
+        let excluded = merged(result.tables.map(\.range) + [metadata].compactMap { $0 })
 
         // Ranges in the whole note: what plain input blanks out, and what
         // decorations may not cover.
@@ -182,6 +184,17 @@ enum MarkdownTextRuleBlocks {
             }
         }
         close()
+        guard includeTables else { return blocks }
+        // A stateful rule can count values in tables, but the table editor
+        // owns their presentation. The runtime drops all table decorations.
+        for table in result.tables {
+            if let metadata, NSIntersectionRange(metadata, table.range).length > 0 { continue }
+            let range = table.range
+            blocks.append(make(.table, level: 0, range: range, source: source,
+                               masked: input == .plain ? intersecting(masked, range) : [],
+                               protected: []))
+        }
+        if !result.tables.isEmpty { blocks.sort { $0.range.location < $1.range.location } }
         return blocks
     }
 

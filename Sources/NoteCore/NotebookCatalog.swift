@@ -414,6 +414,57 @@ final class NotebookCatalogDocument {
 
     // MARK: Text rules
 
+    // Concurrent imports share a generation. Switching copies keeps it,
+    // while importing after deletion starts a fresh one. Store it with
+    // the owner so older Combine implementations preserve the choice.
+    private struct CalculatorImport {
+        var rule: UUID
+        let generation: UInt64
+
+        init(rule: UUID, replacing previous: Self?) {
+            self.rule = rule
+            generation = (previous?.generation ?? 0) &+ 1
+        }
+
+        init?(_ value: Value?) {
+            guard case .Scalar(.String(let stored)) = value else { return nil }
+            let parts = stored.split(separator: ":")
+            guard parts.count == 2, let id = UUID(uuidString: String(parts[0])),
+                  let generation = UInt64(parts[1]) else { return nil }
+            rule = id
+            self.generation = generation
+        }
+
+        var value: ScalarValue { .String("\(rule.uuidString):\(generation)") }
+
+        func choiceKey(_ note: UUID) -> String {
+            "textRuleNote.calculatorChoice-\(generation).\(note.uuidString)"
+        }
+    }
+
+    private func calculatorImport(_ note: UUID) throws -> CalculatorImport? {
+        let active = try document.get(obj: .ROOT, key: "textRuleNote.calculator.\(note.uuidString)")
+        if let owner = CalculatorImport(active) { return owner }
+        return try CalculatorImport(document.get(obj: .ROOT, key: "textRuleNote.retiredCalculator.\(note.uuidString)"))
+    }
+
+    // Automerge elects by operation ID. The winner need not have the
+    // highest generation, and replacing a register discards its conflicts.
+    private func latestCalculatorImport(_ note: UUID) throws -> CalculatorImport? {
+        try ["calculator", "retiredCalculator"].flatMap { field in
+            try document.getAll(obj: .ROOT, key: "textRuleNote.\(field).\(note.uuidString)")
+        }.compactMap { CalculatorImport($0) }.max { $0.generation < $1.generation }
+    }
+
+    func inheritTimeCalculatorNotes(_ rule: UUID) throws {
+        let owners = try textRuleMetadata().calculatorOwners
+        for note in try timeCalculatorNoteIDs() where owners[note] == nil {
+            let key = "textRuleNote.calculator.\(note.uuidString)"
+            let previous = try latestCalculatorImport(note)
+            try document.put(obj: .ROOT, key: key, value: CalculatorImport(rule: rule, replacing: previous).value)
+        }
+    }
+
     /// Text rules live in flat registers like the other settings:
     /// `textRule.<rule>.<field>` and `textRuleNote.<rule>.<note>`, so edits
     /// on two devices merge field by field. A value in a form this version
@@ -422,6 +473,8 @@ final class NotebookCatalogDocument {
     func textRuleMetadata() throws -> NotebookTextRuleMetadata {
         var fields: [UUID: [Substring: ScalarValue]] = [:]
         var notes: [UUID: [UUID: Bool]] = [:]
+        var owners: [UUID: CalculatorImport] = [:]
+        var retired: Set<UUID> = []
         for key in document.keys(obj: .ROOT) {
             if key.hasPrefix("textRule.") {
                 let parts = key.split(separator: ".", maxSplits: 2)
@@ -431,11 +484,16 @@ final class NotebookCatalogDocument {
                 fields[id, default: [:]][parts[2]] = value
             } else if key.hasPrefix("textRuleNote.") {
                 let parts = key.split(separator: ".")
-                guard parts.count == 3, let rule = UUID(uuidString: String(parts[1])),
-                      let note = UUID(uuidString: String(parts[2])),
-                      case .Scalar(.Boolean(let enabled)) = try document.get(obj: .ROOT, key: key)
+                guard parts.count == 3, let note = UUID(uuidString: String(parts[2])),
+                      case .Scalar(let value) = try document.get(obj: .ROOT, key: key)
                 else { continue }
-                notes[rule, default: [:]][note] = enabled
+                if parts[1] == "calculator" {
+                    owners[note] = CalculatorImport(.Scalar(value))
+                } else if parts[1] == "retiredCalculator" {
+                    retired.insert(note)
+                } else if let rule = UUID(uuidString: String(parts[1])), case .Boolean(let enabled) = value {
+                    notes[rule, default: [:]][note] = enabled
+                }
             }
         }
         var result = NotebookTextRuleMetadata()
@@ -449,6 +507,10 @@ final class NotebookCatalogDocument {
                   let source = NotebookTextRule.Source.decode(stored) else { continue }
             var rule = NotebookTextRule(id: id, source: source, isEnabled: enabled,
                                         appliesToAllNotes: scope == "all")
+            if case .script(let script, _) = source, case .String(let json)? = values["example"],
+               let example = try? JSONDecoder().decode(NotebookTextRule.Example.self, from: Data(json.utf8)) {
+                rule.source = .script(source: script, example: example)
+            }
             if case .F64(let order)? = values["order"] { rule.order = order }
             if case .String(let options)? = values["options"] {
                 rule.options = .decodeTextRuleOptions(options)
@@ -457,6 +519,34 @@ final class NotebookCatalogDocument {
         }
         result.rules.sort { ($0.order, $0.id.uuidString) < ($1.order, $1.id.uuidString) }
         let ids = Set(result.rules.map(\.id))
+        let calculators = Set(result.rules.filter(\.isTimeCalculator).map(\.id))
+        for note in retired.union(owners.keys) {
+            let selected = owners[note]
+            // Keep competitors off even after deletion. A stale On or All
+            // Notes must not silently switch to a different script.
+            for other in calculators where other != selected?.rule {
+                notes[other, default: [:]][note] = false
+            }
+            guard let owner = selected, calculators.contains(owner.rule) else {
+                result.retiredCalculatorNotes.insert(note)
+                continue
+            }
+            result.calculatorOwners[note] = owner.rule
+            // An explicit choice on the winner, including one made on an
+            // older device, takes precedence over the shared default.
+            if notes[owner.rule]?[note] == nil {
+                let choice = try document.get(obj: .ROOT, key: owner.choiceKey(note))
+                // A concurrent import may never have seen the deleted copy.
+                // Its Off only applies while the source still exists.
+                if case .Scalar(.String(let id)) = choice, let source = UUID(uuidString: id),
+                   calculators.contains(source) {
+                    notes[owner.rule, default: [:]][note] = false
+                } else {
+                    let legacy = try document.get(obj: .ROOT, key: "timeCalculator.\(note.uuidString)")
+                    notes[owner.rule, default: [:]][note] = legacy == .Scalar(.Boolean(true))
+                }
+            }
+        }
         result.notes = notes.filter { ids.contains($0.key) }
         return result
     }
@@ -465,16 +555,29 @@ final class NotebookCatalogDocument {
     /// device survives the merge.
     func setTextRule(_ rule: NotebookTextRule) throws {
         let prefix = "textRule.\(rule.id.uuidString)."
-        let values: [(String, ScalarValue)] = [
-            ("source", .String(try rule.source.encoded())),
+        // Old clients re-encode source even on reorder. Keep its original
+        // wire format and store provenance in a register they leave alone.
+        var source = rule.source
+        var values: [(String, ScalarValue)] = [
             ("enabled", .Boolean(rule.isEnabled)),
             ("scope", .String(rule.appliesToAllNotes ? "all" : "notes")),
             ("order", .F64(rule.order)),
             ("options", .String(try rule.options.encodedTextRuleOptions())),
         ]
+        if case .script(let script, let example?) = source {
+            source = .script(source: script)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let data = try encoder.encode(example)
+            values.append(("example", .String(String(decoding: data, as: UTF8.self))))
+        }
+        values.append(("source", .String(try source.encoded())))
         for (field, value) in values {
             let stored = try document.get(obj: .ROOT, key: prefix + field)
-            if stored == .Scalar(value) { continue }
+            if field == "source", case .Scalar(.String(let previous))? = stored,
+               case .String(let next) = value {
+                if previous.utf8.elementsEqual(next.utf8) { continue }
+            } else if stored == .Scalar(value) { continue }
             // Options this version can't read aren't shown, so they only
             // change when an option people can see does.
             if field == "options", case .Scalar(.String(let json))? = stored,
@@ -484,6 +587,15 @@ final class NotebookCatalogDocument {
     }
 
     func deleteTextRule(_ id: UUID) throws {
+        // Remove only observed imports. An unseen concurrent import survives
+        // Automerge's delete, while known competitors remain suppressed.
+        for (note, owner) in try textRuleMetadata().calculatorOwners where owner == id {
+            let key = "textRuleNote.calculator.\(note.uuidString)"
+            guard var selected = try latestCalculatorImport(note) else { continue }
+            selected.rule = owner
+            try document.put(obj: .ROOT, key: "textRuleNote.retiredCalculator.\(note.uuidString)", value: selected.value)
+            try document.delete(obj: .ROOT, key: key)
+        }
         let prefixes = ["textRule.\(id.uuidString).", "textRuleNote.\(id.uuidString)."]
         for key in document.keys(obj: .ROOT) where prefixes.contains(where: key.hasPrefix) {
             try document.delete(obj: .ROOT, key: key)
@@ -495,8 +607,28 @@ final class NotebookCatalogDocument {
         guard try placements().contains(where: {
             $0.item.id == noteID && $0.item.kind == .note && !$0.item.isPermanentlyDeleted
         }) else { throw NotebookCatalogError.itemNotFound }
-        try document.put(obj: .ROOT, key: "textRuleNote.\(ruleID.uuidString).\(noteID.uuidString)",
-                         value: .Boolean(enabled))
+        // Keep the per-rule setting readable by older clients. Only the
+        // inheriting copy can also record a choice for concurrent imports.
+        let key = "textRuleNote.\(ruleID.uuidString).\(noteID.uuidString)"
+        if let inherited = try calculatorImport(noteID) {
+            if inherited.rule == ruleID {
+                try document.put(obj: .ROOT, key: inherited.choiceKey(noteID),
+                                 value: enabled ? .Null : .String(ruleID.uuidString))
+            } else if enabled {
+                let metadata = try textRuleMetadata()
+                if let target = metadata.rules.first(where: { $0.id == ruleID }), target.isTimeCalculator {
+                    guard target.isEnabled else { return }
+                    if metadata.calculatorOwners[noteID] != nil {
+                        let previous = "textRuleNote.\(inherited.rule.uuidString).\(noteID.uuidString)"
+                        try document.put(obj: .ROOT, key: previous, value: .Boolean(false))
+                    }
+                    var selected = try latestCalculatorImport(noteID) ?? inherited
+                    selected.rule = ruleID
+                    try document.put(obj: .ROOT, key: "textRuleNote.calculator.\(noteID.uuidString)", value: selected.value)
+                }
+            }
+        }
+        try document.put(obj: .ROOT, key: key, value: .Boolean(enabled))
     }
 
     func setTemplateSettings(_ settings: NotebookTemplateSettings, for id: UUID) throws {

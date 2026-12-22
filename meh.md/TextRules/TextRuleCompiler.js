@@ -77,7 +77,7 @@
   }
 
   const SETTINGS = new Set([
-    "api", "name", "description", "example", "linksTo", "input", "blocks", "trigger",
+    "api", "name", "description", "example", "linksTo", "input", "blocks", "underlineHeadings", "trigger",
     "uses", "options", "start",
   ]);
 

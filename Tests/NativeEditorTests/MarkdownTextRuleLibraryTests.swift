@@ -1,4 +1,5 @@
 import Foundation
+import NoteCore
 import XCTest
 
 @testable import NativeEditor
@@ -129,7 +130,7 @@ final class MarkdownTextRuleLibraryTests: XCTestCase {
     }
 
     func testEachExampleShowsSomethingForItsOwnSample() throws {
-        for name in ["bible-references", "time-sums"] {
+        for name in ["time-sums", "bible-references", "issue-links"] {
             let rule = try TextRuleHarness.example(name)
             XCTAssertFalse(rule.manifest.example.isEmpty, name)
             let run = TextRuleHarness.run(rule, on: rule.manifest.example)
@@ -140,10 +141,8 @@ final class MarkdownTextRuleLibraryTests: XCTestCase {
 
     // MARK: - Time sums
 
-    /// Notes from the time calculator's tests that read the same in any
-    /// note: no line is only `=`, which Markdown reads as a heading
-    /// underline outside calculator notes.
     private let timeNotes = [
+        "Flight 1h\nTaxi 20m\n=",
         "Drive to airport 50m\nSecurity and waiting 1h 30m\nFlight 2h 55m\nTime zone -1h\nTravel day =",
         "Time zone -1h\nTaxi 20m\nTotal =",
         "2h - \n30m =\n",
@@ -166,6 +165,59 @@ final class MarkdownTextRuleLibraryTests: XCTestCase {
         "1h -\n- 30m\nTotal =",
         "😀30m 1h =",
     ]
+
+    func testExampleUpdatesOnlyMoveForward() throws {
+        let compiled = try TextRuleHarness.example("time-sums")
+        let older = TextRuleExample(id: "time-sums", version: 1, source: "old", compiled: compiled)
+        let newer = TextRuleExample(id: "time-sums", version: 2, source: "new", compiled: compiled)
+        let current = NotebookTextRule(source: newer.script)
+        XCTAssertFalse(newer.canReview(current))
+        XCTAssertFalse(older.canReview(current))
+        let edited = NotebookTextRule(source: .script(source: "old draft", example: .init(
+            id: newer.id, version: newer.version, fingerprint: compiled.identity)))
+        XCTAssertTrue(newer.canReview(edited))
+        XCTAssertFalse(older.canReview(edited))
+        XCTAssertFalse(newer.isUpdate(for: edited))
+        XCTAssertTrue(newer.isUpdate(for: NotebookTextRule(source: older.script)))
+        XCTAssertFalse(older.isUpdate(for: NotebookTextRule(source: newer.script)))
+        XCTAssertFalse(newer.isUpdate(for: NotebookTextRule(source: newer.script)))
+        XCTAssertFalse(newer.isUpdate(for: NotebookTextRule(source: .script(source: "old"))))
+    }
+
+    func testTimeSumsReadTablesWithoutDecoratingCells() throws {
+        let rule = try TextRuleHarness.example("time-sums")
+        let run = TextRuleHarness.run(rule, on: "| Task | Time |\n| --- | --- |\n| Flight | 2h |\n| Taxi | 25m |\n\nTotal =")
+        XCTAssertNil(run.response.error)
+        XCTAssertEqual(run.decorations.map(\.kind), [.insert(text: " 2h 25m", side: .after, style: .muted)])
+    }
+
+    func testTimeSumsIgnoreFrontMatterTablesAndDelimiterSigns() throws {
+        let rule = try TextRuleHarness.example("time-sums")
+        let table = "Time | Task\n--- | ---\n25m | Taxi"
+        for text in [table + "\n\nTotal =", "---\n" + table + "\n---\n\n25m\nTotal ="] {
+            let run = TextRuleHarness.run(rule, on: text)
+            XCTAssertNil(run.response.error)
+            XCTAssertEqual(run.decorations.map(\.kind), [.insert(text: " 25m", side: .after, style: .muted)], text)
+        }
+    }
+
+    func testTableBlocksAreReadOnly() throws {
+        let rule = try TextRuleHarness.compile("""
+            rule({ api: 2, name: "Tables", blocks: ["table"],
+              block() { return { decorations: [{ kind: "insert", at: 1, text: "oops" }] }; }
+            });
+            """)
+        let run = TextRuleHarness.run(rule, on: "| Task | Time |\n| --- | --- |\n| Taxi | 25m |")
+        XCTAssertNil(run.response.error)
+        XCTAssertEqual(run.response.scriptRuns, 1)
+        XCTAssertTrue(run.decorations.isEmpty)
+    }
+
+    func testIssueLinks() throws {
+        let rule = try TextRuleHarness.example("issue-links")
+        let run = TextRuleHarness.run(rule, on: "Issue #42")
+        XCTAssertEqual(run.decorations.map(\.kind), [.link(url: "https://example.com/issues/42")])
+    }
 
     func testTimeSumsMatchTheTimeCalculator() throws {
         let rule = try TextRuleHarness.example("time-sums")
