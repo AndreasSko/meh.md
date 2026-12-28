@@ -183,17 +183,18 @@ public final class NotebookAttachmentSync {
 
     /// Downloads a file someone opened. Concurrent requests for one file
     /// share a download.
-    public func download(_ id: UUID) async throws {
+    public func download(_ id: UUID, repairing: Bool = false) async throws {
         openedIDs[id, default: 0] += 1
         defer {
             openedIDs[id]! -= 1
             if openedIDs[id] == 0 { openedIDs[id] = nil }
         }
-        try await fetch(id)
+        try await fetch(id, repairing: repairing)
     }
 
-    private func fetch(_ id: UUID) async throws {
-        if replica.isAttachmentStored(id) { return }
+    private func fetch(_ id: UUID, repairing: Bool = false) async throws {
+        try Task.checkCancellation()
+        if !repairing && replica.isAttachmentStored(id) { return }
         if let running = downloads[id] { return try await running.value }
         guard !stopped, let descriptor = replica.attachmentDescriptor(for: id),
               replica.catalogSnapshot?.notebookID == notebookID else {
@@ -213,6 +214,7 @@ public final class NotebookAttachmentSync {
         try await task.value
         // The file is in the storage; this device never needs to send it.
         state.uploaded.insert(id)
+        failedUploads[id] = nil
         try? save()
     }
 
@@ -237,7 +239,10 @@ public final class NotebookAttachmentSync {
                 && !(error is CancellationError) {
                 // A damaged copy or a file the storage refuses, such as one
                 // over its size limit, mustn't hold up the files after it.
-                failedUploads[descriptor.id] = error.localizedDescription
+                // A concurrent repair may have completed during the upload.
+                if !state.uploaded.contains(descriptor.id) {
+                    failedUploads[descriptor.id] = error.localizedDescription
+                }
                 continue
             }
             state.uploaded.insert(descriptor.id)

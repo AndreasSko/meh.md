@@ -189,6 +189,86 @@ final class NotebookAttachmentTests: XCTestCase {
         XCTAssertFalse(replica.linkNotes.contains { $0.id == placement.item.id })
     }
 
+    func testExportReservesAttachmentNameBeforeAddingMarkdownSuffix() throws {
+        let catalog = try NotebookCatalogDocument()
+        let noteID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
+        let fileID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000002"))
+        let note = try NoteDocument(noteID: noteID, text: "![File](Report.md)")
+        let store = NotebookAttachmentStore(directory: try directory())
+        let bytes = Data([0, 255])
+        let descriptor = try store.store(file("Report.md", bytes), id: fileID)
+        try catalog.add(id: noteID, kind: .note, name: "Report")
+        try catalog.add(id: fileID, kind: .attachment, name: "Report.md",
+                        attachment: descriptor.content)
+        let wrapper = try NotebookMarkdownExport.makeWrapper(
+            placements: catalog.placements(), notes: [note.snapshot()],
+            selectedIDs: [noteID, fileID], attachments: store)
+        let files = try XCTUnwrap(wrapper.fileWrappers)
+        XCTAssertEqual(files["Report.md"]?.regularFileContents, bytes)
+        XCTAssertEqual(files.count, 2)
+        XCTAssertTrue(files.values.contains { $0.regularFileContents == Data("![File](Report.md)".utf8) })
+    }
+
+    func testExportKeepsFolderPathWhenNoteNeedsMarkdownSuffix() throws {
+        let catalog = try NotebookCatalogDocument()
+        let noteID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
+        let folderID = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000002"))
+        let text = "![](Assets.md/Map.png)\n[Map](Old.png)"
+        let note = try NoteDocument(noteID: noteID, text: text)
+        let store = NotebookAttachmentStore(directory: try directory())
+        let bytes = Data([1, 2, 3])
+        let descriptor = try store.store(file("Map.png", bytes), id: UUID())
+        try catalog.add(id: noteID, kind: .note, name: "Assets")
+        try catalog.add(id: folderID, kind: .folder, name: "Assets.md")
+        try catalog.add(id: descriptor.id, kind: .attachment, name: "Map.png",
+                        parentID: folderID, attachment: descriptor.content)
+        let wrapper = try NotebookMarkdownExport.makeWrapper(
+            placements: catalog.placements(), notes: [note.snapshot()],
+            selectedIDs: [noteID, folderID], originalLinkNotes: [
+                NotebookLinkNote(id: noteID, name: "Assets", path: ""),
+                NotebookLinkNote(id: descriptor.id, name: "Map.png", path: "Assets.md",
+                                 formerLocations: [.init(name: "Old.png", path: "")], isFile: true)
+            ], attachments: store)
+        let files = try XCTUnwrap(wrapper.fileWrappers)
+        let folder = try XCTUnwrap(files["Assets.md"]?.fileWrappers)
+        XCTAssertEqual(folder["Map.png"]?.regularFileContents, bytes)
+        let exportedNote = try XCTUnwrap(files.values.first { $0.isRegularFile })
+        XCTAssertEqual(exportedNote.regularFileContents,
+                       Data("![](Assets.md/Map.png)\n[Map](Assets.md/Map.png)".utf8))
+        XCTAssertEqual(try note.text, text)
+    }
+
+    func testExportIncludesVerifiedFilesAndSkipsTrash() async throws {
+        let replica = try await replica()
+        let folder = try directory("trip")
+        let bytes = Data([0, 255, 42])
+        _ = try file("Map.png", bytes, in: folder)
+        _ = try file("Trip.md", Data("![Map](Map.png)".utf8), in: folder)
+        _ = try await importFiles([folder], into: replica)
+        let notes = try await replica.persistedNoteSnapshots()
+        let id = try XCTUnwrap(replica.attachmentDescriptors.first?.id)
+        let selected = Set(replica.placements.map { $0.item.id })
+        func export(includeAttachments: Bool = true) throws -> [String: FileWrapper] {
+            let wrapper = try NotebookMarkdownExport.makeWrapper(
+                placements: replica.placements, notes: notes, selectedIDs: selected,
+                attachments: includeAttachments ? replica.attachments : nil)
+            return try XCTUnwrap(wrapper.fileWrappers?.values.first?.fileWrappers)
+        }
+
+        let files = try export()
+        XCTAssertEqual(files["Map.png"]?.regularFileContents, bytes)
+        XCTAssertEqual(files["Trip.md"]?.regularFileContents, Data("![Map](Map.png)".utf8))
+        try Data([1, 2, 3]).write(to: replica.attachments.url(for: id), options: .atomic)
+        XCTAssertThrowsError(try export()) {
+            XCTAssertEqual($0 as? NotebookAttachmentError, .checksumMismatch)
+        }
+        try replica.attachments.remove(id)
+        XCTAssertThrowsError(try export())
+        XCTAssertEqual(try export(includeAttachments: false).keys.sorted(), ["Trip.md"])
+        try await replica.setTrashed(id, true)
+        XCTAssertNil(try export()["Map.png"])
+    }
+
     func testDiscardedPlanAndLaunchCleanup() async throws {
         let replica = try await replica()
         let scanner = NotebookImportScanner(attachments: replica.attachments)
@@ -253,6 +333,9 @@ final class NotebookAttachmentTests: XCTestCase {
         let id = UUID()
         try store.store(file("a", Data("one".utf8)), id: id)
         XCTAssertThrowsError(try store.store(file("b", Data("two".utf8)), id: id))
+        let incoming = Data("two".utf8)
+        XCTAssertThrowsError(try store.store(
+            file("shared", incoming), id: id, expected: content(incoming)))
         XCTAssertEqual(try Data(contentsOf: store.url(for: id)), Data("one".utf8))
         // The same bytes again, as after a retry, are fine.
         XCTAssertNoThrow(try store.store(file("c", Data("one".utf8)), id: id))

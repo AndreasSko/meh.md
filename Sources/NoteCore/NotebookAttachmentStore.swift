@@ -28,6 +28,18 @@ public struct NotebookAttachmentStore: Sendable {
     public func store(
         _ source: URL, id: UUID, expected: NotebookAttachmentContent? = nil
     ) throws -> NotebookAttachmentDescriptor {
+        try store(source, id: id, expected: expected, replacingDamaged: false)
+    }
+
+    /// Only the replica can authorize a replacement after checking the
+    /// descriptor against the current catalog. Imports must keep occupied IDs.
+    func storeDownload(_ source: URL, for descriptor: NotebookAttachmentDescriptor) throws {
+        _ = try store(source, id: descriptor.id, expected: descriptor.content, replacingDamaged: true)
+    }
+
+    private func store(
+        _ source: URL, id: UUID, expected: NotebookAttachmentContent?, replacingDamaged: Bool
+    ) throws -> NotebookAttachmentDescriptor {
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         let stage = staging.appending(path: UUID().uuidString)
         defer { unlink(stage.path) }
@@ -38,10 +50,9 @@ public struct NotebookAttachmentStore: Sendable {
             try Self.renameExclusive(stage, to: target)
         } catch let error as NSError where error.domain == NSPOSIXErrorDomain
             && error.code == Int(EEXIST) {
-            // A retry after a crash, or two downloads of one file. The file
-            // already there is kept only if it holds the same bytes.
-            guard try Self.hash(target) == content else {
-                throw NotebookAttachmentError.checksumMismatch
+            if try Self.hash(target) != content {
+                guard replacingDamaged else { throw NotebookAttachmentError.checksumMismatch }
+                try DurableFileIO.renameReplacing(stage, with: target)
             }
         }
         try DurableFileIO.syncDirectory(directory)

@@ -395,10 +395,19 @@ public final class NotebookReplica {
             throw NotebookReplicaError.noteUnavailable(descriptor.id)
         }
         let store = attachments
-        try await Self.runBlocking {
-            try store.store(url, id: descriptor.id, expected: descriptor.content)
+        do {
+            try await Self.runBlocking {
+                try store.storeDownload(url, for: descriptor)
+            }
+            try await afterCopy?()
+        } catch {
+            // The final rename can race deletion cleanup and succeed even
+            // when syncing the directory then fails.
+            if rememberedDeletions.contains(descriptor.id) {
+                try? store.remove(descriptor.id)
+            }
+            throw error
         }
-        try await afterCopy?()
         if attachmentDescriptor(for: descriptor.id) != descriptor {
             try? store.remove(descriptor.id)
             throw NotebookReplicaError.noteUnavailable(descriptor.id)
