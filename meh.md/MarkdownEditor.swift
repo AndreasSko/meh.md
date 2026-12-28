@@ -3170,16 +3170,17 @@ final class MarkdownTextView: UITextView, UIGestureRecognizerDelegate,
         )
     }
 
-    /// The full-width Back swipe and split view pans wait until a swipe
-    /// turns out not to start on a list item.
+    /// Near the caret, UIKit can start dragging it before a sideways
+    /// swipe has traveled far enough to recognize.
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {
         guard gestureRecognizer === markdownState.listSwipe,
-              other is UIPanGestureRecognizer, let view = other.view,
-              view !== self else { return false }
-        return isDescendant(of: view)
+              let view = other.view else { return false }
+        if view === self { return other is UILongPressGestureRecognizer }
+        // Full-width Back and split view pans also wait for list swipes.
+        return other is UIPanGestureRecognizer && isDescendant(of: view)
     }
 
     /// The source location of the list item at `point`, if a swipe there
@@ -3445,7 +3446,17 @@ final class MarkdownListSwipe: UIGestureRecognizer {
         }
         start = touch.location(in: view)
         startTime = touch.timestamp
-        if startsOnItem?(start) != true { state = .failed }
+        guard startsOnItem?(start) == true else {
+            state = .failed
+            return
+        }
+        // A stationary finger sends no move events. Give a deliberate
+        // hold back to the caret even if the finger hasn't moved yet.
+        perform(#selector(releaseHold), with: nil, afterDelay: 0.25, inModes: [.common])
+    }
+
+    @objc private func releaseHold() {
+        if state == .possible, abs(distance) <= 10 { state = .failed }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -3454,12 +3465,14 @@ final class MarkdownListSwipe: UIGestureRecognizer {
         let dx = point.x - start.x, dy = abs(point.y - start.y)
         if dy > 12 || dy > 6 && dy > abs(dx) || touch.timestamp - startTime > 0.5 {
             state = .failed
-        } else if abs(dx) >= 32, abs(dx) > dy * 2 {
+            return
+        }
+        distance = dx
+        if abs(dx) >= 32, abs(dx) > dy * 2 {
             guard moves?(start, dx < 0) != false else {
                 state = .failed
                 return
             }
-            distance = dx
             state = .recognized
         }
     }
@@ -3473,6 +3486,9 @@ final class MarkdownListSwipe: UIGestureRecognizer {
     }
 
     override func reset() {
+        NSObject.cancelPreviousPerformRequests(
+            withTarget: self, selector: #selector(releaseHold), object: nil
+        )
         distance = 0
     }
 }

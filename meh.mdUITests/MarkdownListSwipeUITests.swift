@@ -34,13 +34,23 @@ final class MarkdownListSwipeUITests: XCTestCase {
                     dy: noteTitle.frame.maxY + [27, 49, 73][line]
                 ))
             start.press(
-                forDuration: 0.01,
+                forDuration: 0.1,
                 thenDragTo: start.withOffset(CGVector(dx: distance, dy: 0)),
                 withVelocity: .fast,
                 thenHoldForDuration: 0.05
             )
-            Thread.sleep(forTimeInterval: 0.6)
         }
+
+        // A short press near the caret used to start dragging it before
+        // the swipe could indent the item.
+        swipe(line: 2, by: 120)
+        XCTAssertTrue(waitForSource(editor) {
+            $0 == "- Tent\n- Stove\n  - [ ] Star chart"
+        }, "Swipe at the caret left source as \(editor.value ?? "nil")")
+        swipe(line: 2, by: -90)
+        XCTAssertTrue(waitForSource(editor) {
+            $0 == "- Tent\n- Stove\n- [ ] Star chart"
+        })
 
         swipe(line: 1, by: 120)
         XCTAssertTrue(waitForSource(editor) {
