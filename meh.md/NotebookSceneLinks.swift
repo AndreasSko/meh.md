@@ -238,7 +238,7 @@ extension NotebookSceneState {
     /// Suggestions for a `[[` or `](` completion, recent notes first.
     func linkSuggestions(for completion: NotebookLinkCompletion) -> [NotebookLinkNote] {
         links.suggestions(for: completion, excluding: selectedID,
-                          recentIDs: navigationState.recentNoteIDs)
+                          recents: completion.isEmbed ? [] : replica.allRecentNotes)
     }
 
     /// The note a `[label]` names exactly. The most recent one wins when

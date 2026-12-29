@@ -15,6 +15,7 @@ struct NotebookLinkInsertionRequest: Identifiable {
 struct NotebookLinkPicker: View {
     let state: NotebookLinkState
     let replica: NotebookReplica
+    let sourceID: UUID
     let select: (NotebookLinkNote) -> Void
     let insertURL: (String) -> Void
     @State private var query = ""
@@ -22,6 +23,8 @@ struct NotebookLinkPicker: View {
 
     var body: some View {
         NavigationStack {
+            let notes = state.suggestions(for: query, excluding: sourceID,
+                                          recents: replica.allRecentNotes)
             List {
                 if let error = state.error {
                     Text(error).foregroundStyle(.secondary)
@@ -37,13 +40,13 @@ struct NotebookLinkPicker: View {
                         Label("Link to \(query)", systemImage: "link")
                     }
                 }
-                ForEach(state.suggestions(for: query), id: \.id) { note in
+                ForEach(notes, id: \.id) { note in
                     Button { select(note) } label: {
                         NotebookLinkNoteLabel(note: note)
                     }
                     .accessibilityIdentifier("note-link-choice-\(note.id)")
                 }
-                if !state.isLoading && state.suggestions(for: query).isEmpty {
+                if !state.isLoading && notes.isEmpty {
                     Text("No matching notes").foregroundStyle(.secondary)
                 }
             }

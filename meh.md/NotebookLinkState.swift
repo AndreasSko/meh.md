@@ -287,14 +287,14 @@ final class NotebookLinkState {
     /// With `thenRecent`, the recent notes follow the matches, as for an
     /// empty query.
     func suggestions(for query: String, excluding excludedID: UUID? = nil,
-                     recentIDs: [UUID] = [], thenRecent: Bool = false,
+                     recents: [NotebookRecentNote] = [], thenRecent: Bool = false,
                      targets: SuggestionTargets = .notes) -> [NotebookLinkNote] {
         // Rendering and arrow keys ask for the same list on every keystroke.
         // Read before the cache, so a view drawing a cached list still
         // redraws when a refresh changes it.
         let notes = targets == .files ? [] : notes
         let files = targets == .notes ? [] : files
-        let key = SuggestionKey(query: query, excludedID: excludedID, recentIDs: recentIDs,
+        let key = SuggestionKey(query: query, excludedID: excludedID, recents: recents,
                                 thenRecent: thenRecent, targets: targets)
         if let cached = suggestionCache, cached.key == key { return cached.notes }
         let candidates = switch targets {
@@ -302,12 +302,14 @@ final class NotebookLinkState {
         case .files: files
         case .all: notes + files
         }
+        var recency: [UUID: Int] = [:]
+        for (index, note) in recents.enumerated() { recency[note.id] = index }
         var result = rankedSuggestions(for: query, in: candidates, excluding: excludedID,
-                                       recentIDs: recentIDs)
+                                       recency: recency)
         if thenRecent, !query.isEmpty {
             let matched = Set(result.map(\.id))
             result += rankedSuggestions(for: "", in: candidates, excluding: excludedID,
-                                        recentIDs: recentIDs)
+                                        recency: recency)
                 .filter { !matched.contains($0.id) }
         }
         suggestionCache = (key, result)
@@ -318,8 +320,8 @@ final class NotebookLinkState {
     /// `!`. Right after `](`, the ones the label names come first and the
     /// recent ones follow, so the list opens before anything is typed.
     func suggestions(for completion: NotebookLinkCompletion, excluding excludedID: UUID? = nil,
-                     recentIDs: [UUID] = []) -> [NotebookLinkNote] {
-        suggestions(for: completion.searchText, excluding: excludedID, recentIDs: recentIDs,
+                     recents: [NotebookRecentNote] = []) -> [NotebookLinkNote] {
+        suggestions(for: completion.searchText, excluding: excludedID, recents: recents,
                     thenRecent: completion.isMarkdown && completion.query.isEmpty,
                     targets: completion.isEmbed ? .files : .all)
     }
@@ -329,18 +331,16 @@ final class NotebookLinkState {
     private struct SuggestionKey: Equatable {
         let query: String
         let excludedID: UUID?
-        let recentIDs: [UUID]
+        let recents: [NotebookRecentNote]
         let thenRecent: Bool
         let targets: SuggestionTargets
     }
 
     private func rankedSuggestions(for query: String, in candidates: [NotebookLinkNote],
                                    excluding excludedID: UUID?,
-                                   recentIDs: [UUID]) -> [NotebookLinkNote] {
+                                   recency: [UUID: Int]) -> [NotebookLinkNote] {
         let name = (query.components(separatedBy: "#").first ?? query)
             .trimmingCharacters(in: .whitespaces)
-        var recency: [UUID: Int] = [:]
-        for (index, id) in recentIDs.enumerated() where recency[id] == nil { recency[id] = index }
         let ranked: [(note: NotebookLinkNote, tier: Int, title: String)] = candidates.compactMap { note in
             guard note.id != excludedID else { return nil }
             let title = NotebookNoteName.title(from: note.name)

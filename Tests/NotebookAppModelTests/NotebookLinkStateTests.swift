@@ -163,19 +163,28 @@ final class NotebookLinkStateTests: XCTestCase {
         let state = NotebookLinkState()
         await state.refresh(replica: replica)
 
-        let recents = [parking, winter, source]
-        XCTAssertEqual(state.suggestions(for: "pa", excluding: source, recentIDs: recents).map(\.id),
+        try await replica.setHiddenFromRecents(true, for: groceries)
+        try await replica.setHiddenFromRecents(true, for: packing)
+        try await replica.recordRecentActivity(for: winter)
+        try await replica.recordRecentActivity(for: parking)
+        try await replica.recordRecentActivity(for: source)
+        let recents = replica.allRecentNotes
+        XCTAssertEqual(state.suggestions(for: "pa", excluding: source, recents: recents).map(\.id),
                        [winter, packing, parking])
-        XCTAssertEqual(state.suggestions(for: "", excluding: source, recentIDs: recents).map(\.id),
+        XCTAssertEqual(state.suggestions(for: "", excluding: source, recents: recents).map(\.id),
                        [parking, winter, groceries, packing])
+        try await replica.setPinnedInRecents(true, for: winter)
+        XCTAssertEqual(state.suggestions(for: "", excluding: source, recents: replica.allRecentNotes)
+            .map(\.id), [winter, parking, groceries, packing])
+
         // Right after `](`, the label's matches lead and recent notes follow.
         let markdown = NotebookLinkCompletion(range: NSRange(location: 6, length: 1), query: "",
                                               kind: .markdown(label: "pa"))
-        XCTAssertEqual(state.suggestions(for: markdown, excluding: source, recentIDs: recents)
+        XCTAssertEqual(state.suggestions(for: markdown, excluding: source, recents: recents)
             .map(\.id), [winter, packing, parking, groceries])
         let unmatched = NotebookLinkCompletion(range: NSRange(location: 6, length: 1), query: "",
                                                kind: .markdown(label: "zz"))
-        XCTAssertEqual(state.suggestions(for: unmatched, excluding: source, recentIDs: recents)
+        XCTAssertEqual(state.suggestions(for: unmatched, excluding: source, recents: recents)
             .map(\.id), [parking, winter, groceries, packing])
     }
 
