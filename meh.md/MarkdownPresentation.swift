@@ -1412,6 +1412,18 @@ enum MarkdownPresentation {
         syntaxCache: MarkdownSyntaxCache
     ) {
         layoutManager.renderingAttributesValidator = { manager, fragment in
+            #if os(macOS)
+            // AppKit can draw the edit before the queued refresh. Replace
+            // the old inline styles now, including any removed highlight.
+            if syntaxCache.currentPresentation == nil,
+               let textView = manager.textContainer?.textView,
+               !textView.hasMarkedText(), let storage = textView.textStorage {
+                var snapshot = MarkdownLivePreview.snapshot(for: textView)
+                snapshot.selection = textView.selectedRange()
+                _ = syntaxCache.presentation(in: storage, snapshot: snapshot)
+                manager.setRenderingAttributes([:], for: fragment.rangeInElement)
+            }
+            #endif
             guard let presentation = syntaxCache.currentPresentation else { return }
             syntaxCache.recordRendered(fragment)
             _ = applyRenderingAttributes(
