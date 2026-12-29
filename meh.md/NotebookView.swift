@@ -550,7 +550,7 @@ private struct NotebookScenePresentation: ViewModifier {
             }
         }
         .sheet(item: $scene.linkInsertion, onDismiss: scene.linkInsertionDismissed) { request in
-            NotebookLinkPicker(state: scene.links, replica: scene.replica,
+            NotebookLinkPicker(state: scene.links, replica: scene.replica, sourceID: request.sourceID,
                 select: { scene.insertPickedLink(to: $0, request: request) },
                 insertURL: { scene.insertPickedURL($0, request: request) })
         }
