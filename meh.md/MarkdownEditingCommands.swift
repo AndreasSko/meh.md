@@ -180,8 +180,13 @@ enum MarkdownEditingRules {
         guard !prefix.containers.isEmpty || !prefix.indentation.isEmpty else {
             return insertion("\n", replacing: selection)
         }
-        guard selection.location >= prefix.contentStart else {
-            return insertion("\n", replacing: selection)
+        if selection.location < prefix.contentStart {
+            // A split can leave spaces after the new list marker and caret.
+            let rest = selection.location..<NSMaxRange(line)
+            guard prefix.containers.last?.isList == true,
+                  rest.allSatisfy({ isHorizontalWhitespace(source.character(at: $0)) }) else {
+                return insertion("\n", replacing: selection)
+            }
         }
 
         let content = NSRange(
