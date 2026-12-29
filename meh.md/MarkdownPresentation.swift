@@ -2993,7 +2993,10 @@ final class MarkdownSyntaxCache: NSObject {
 
     private var cachedText: String?
     /// On in time calculator notes, which have no underline headings.
-    var timeSums = false {
+    var legacyTimeSums = false {
+        didSet { timeSums = legacyTimeSums || textRules.suppressesUnderlineHeadings }
+    }
+    private(set) var timeSums = false {
         didSet {
             guard timeSums != oldValue else { return }
             cachedText = nil
@@ -3042,7 +3045,9 @@ final class MarkdownSyntaxCache: NSObject {
 
     private func textRulesChanged() {
         let next = textRules.isActive ? textRules.decorations : .empty
-        guard next != textRuleDecorations else { return }
+        let suppress = legacyTimeSums || textRules.suppressesUnderlineHeadings
+        guard next != textRuleDecorations || timeSums != suppress else { return }
+        timeSums = suppress
         let changed = next.changedRanges(from: textRuleDecorations)
         textRuleDecorations = next
         if let dirty = dirtyLayoutRange, let source = cachedText as NSString?,

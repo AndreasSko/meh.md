@@ -125,7 +125,8 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
 /// an edit only runs the blocks it changed. Scripts run on their own
 /// queues; results arrive later and replace what the editor shows.
 @MainActor final class MarkdownTextRuleSession {
-    /// Called when `decorations` changed.
+    private(set) var suppressesUnderlineHeadings = false
+    /// Called when decorations or heading parsing change.
     var onChange: (() -> Void)?
     private(set) var decorations = MarkdownTextRuleDecorations.empty
     /// The latest problem of each rule, shown in its settings.
@@ -267,7 +268,11 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
     private var text = ""
     private var result: MarkdownSyntaxResult?
     private var revision: UInt64?
-    private var blocks: [MarkdownTextRuleManifest.Input: [MarkdownTextRuleBlock]] = [:]
+    private struct BlockInput: Hashable {
+        let input: MarkdownTextRuleManifest.Input
+        let tables: Bool
+    }
+    private var blocks: [BlockInput: [MarkdownTextRuleBlock]] = [:]
     /// How long a rule may take before it counts as stopped.
     var responseLimit: TimeInterval = 5
     /// Blocks scripts ran so far, for tests.
@@ -290,10 +295,11 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
         publish()
     }
 
-    private func blocks(for input: MarkdownTextRuleManifest.Input) -> [MarkdownTextRuleBlock] {
+    private func blocks(for input: BlockInput) -> [MarkdownTextRuleBlock] {
         if let cached = blocks[input] { return cached }
         guard let result else { return [] }
-        let made = MarkdownTextRuleBlocks.blocks(in: text, result: result, input: input)
+        let made = MarkdownTextRuleBlocks.blocks(in: text, result: result, input: input.input,
+                                                includeTables: input.tables)
         blocks[input] = made
         return made
     }
@@ -338,7 +344,8 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
                 rule.reset()
             }
         }
-        let blocks = blocks(for: rule.manifest.input).filter {
+        let input = BlockInput(input: rule.manifest.input, tables: rule.manifest.blocks.contains(.table))
+        let blocks = blocks(for: input).filter {
             rule.manifest.blocks.contains($0.kind)
         }
         var shown: [MarkdownTextRuleDecoration] = []
@@ -514,7 +521,9 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
 
     private func publish() {
         let next = MarkdownTextRuleDecorations(rules: rules.map(\.shown))
-        guard next != decorations else { return }
+        let suppress = rules.contains { !$0.failed && !$0.manifest.underlineHeadings }
+        guard next != decorations || suppress != suppressesUnderlineHeadings else { return }
+        suppressesUnderlineHeadings = suppress
         decorations = next
         onChange?()
     }

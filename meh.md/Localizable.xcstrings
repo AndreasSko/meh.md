@@ -821,26 +821,6 @@
         }
       }
     },
-    "A rule finds text in your notes and shows it as a link or with extra details. Click + to add a link rule, or paste a script." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Klicke auf +, um eine Linkregel anzulegen oder ein Skript einzufügen."
-          }
-        }
-      }
-    },
-    "A rule finds text in your notes and shows it as a link or with extra details. Tap + to add a link rule, or paste a script." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tippe auf +, um eine Linkregel anzulegen oder ein Skript einzufügen."
-          }
-        }
-      }
-    },
     "A rule with a start state can’t have a trigger: it has to see every block." : {
       "localizations" : {
         "de" : {
@@ -908,6 +888,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hinzufügen"
+          }
+        }
+      }
+    },
+    "Add as Separate Rule" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als eigene Regel hinzufügen"
           }
         }
       }
@@ -998,6 +988,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "„%@“ zu %@ hinzugefügt"
+          }
+        }
+      }
+    },
+    "Time Calculator uses your existing note choices." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Zeitrechner übernimmt deine bisherige Notizauswahl."
           }
         }
       }
@@ -1357,6 +1357,16 @@
         }
       }
     },
+    "blocks must list paragraph, heading, listItem, quote or table." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "blocks muss paragraph, heading, listItem, quote oder table enthalten."
+          }
+        }
+      }
+    },
     "Blue" : {
       "localizations" : {
         "de" : {
@@ -1403,6 +1413,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Alle zuletzt verwendeten Notizen anzeigen"
+          }
+        }
+      }
+    },
+    "Browse Examples" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beispiele ansehen"
+          }
+        }
+      }
+    },
+    "Browse Examples…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beispiele ansehen…"
           }
         }
       }
@@ -2830,16 +2860,6 @@
         }
       }
     },
-    "End a line with = to add up the times above it. Turn it on for a note in … › Editor Display." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Schreib = ans Zeilenende, um die Zeiten darüber zu addieren. Für einzelne Notizen unter … › Darstellung aktivieren."
-          }
-        }
-      }
-    },
     "Enter a name for this item." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2924,12 +2944,12 @@
         }
       }
     },
-    "Example Scripts" : {
+    "Examples" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Beispielskripte"
+            "value" : "Beispiele"
           }
         }
       }
@@ -3182,16 +3202,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verwende zuerst eine Notiz als Vorlage"
-          }
-        }
-      }
-    },
-    "Flight 2h 55m" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Flug 2h 55m"
           }
         }
       }
@@ -6478,6 +6488,26 @@
         }
       }
     },
+    "Replace My Script" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mein Skript ersetzen"
+          }
+        }
+      }
+    },
+    "Replace My Script?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mein Skript ersetzen?"
+          }
+        }
+      }
+    },
     "Replace this note’s current text?" : {
       "localizations" : {
         "de" : {
@@ -6859,6 +6889,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Prüfe den Synchronisierungsstatus vor dem nächsten Versuch."
+          }
+        }
+      }
+    },
+    "Review Original Example" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ursprüngliches Beispiel ansehen"
+          }
+        }
+      }
+    },
+    "Review Update" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update ansehen"
           }
         }
       }
@@ -7873,6 +7923,16 @@
         }
       }
     },
+    "Start with an example or use + to create your own rule. Rules change how your notes look in Live Preview. Your text stays as written." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle ein Beispiel oder erstelle mit + eine eigene Regel. Regeln ändern die Darstellung in der Live-Vorschau. Dein Text bleibt unverändert."
+          }
+        }
+      }
+    },
     "Start Writing" : {
       "localizations" : {
         "de" : {
@@ -8359,6 +8419,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tabellenzellen"
+          }
+        }
+      }
+    },
+    "Tables and underlineHeadings require api: 2." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tabellen und underlineHeadings erfordern api: 2."
           }
         }
       }
@@ -9351,6 +9421,16 @@
         }
       }
     },
+    "The rule changed. Reopen it before saving." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Regel hat sich geändert. Öffne sie vor dem Speichern erneut."
+          }
+        }
+      }
+    },
     "The selected files do not form a valid notebook import." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9520,6 +9600,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Diese Objekte wurden an anderer Stelle geändert. Prüfe sie vor dem nächsten Versuch."
+          }
+        }
+      }
+    },
+    "This checks the copy on this device. Sync edits from other devices before replacing your script." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur die Kopie auf diesem Gerät wird geprüft. Synchronisiere Änderungen von anderen Geräten, bevor du dein Skript ersetzt."
+          }
+        }
+      }
+    },
+    "These JavaScript examples from the meh.md GitHub repository are included in the app. You can edit your copy at any time." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese JavaScript-Beispiele aus dem GitHub-Repository von meh.md sind in der App enthalten. Du kannst deine Kopie jederzeit bearbeiten."
           }
         }
       }
@@ -9943,12 +10043,12 @@
         }
       }
     },
-    "Time Calculator" : {
+    "Time Calculator (Legacy)" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zeitrechner"
+            "value" : "Zeitrechner (bisherige Version)"
           }
         }
       }
@@ -10110,16 +10210,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Papierkorb ist leer"
-          }
-        }
-      }
-    },
-    "Travel day = " : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reisetag = "
           }
         }
       }
@@ -10345,6 +10435,16 @@
         }
       }
     },
+    "underlineHeadings must be true or false." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "underlineHeadings muss true oder false sein."
+          }
+        }
+      }
+    },
     "Undo" : {
       "localizations" : {
         "de" : {
@@ -10465,6 +10565,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Update erforderlich"
+          }
+        }
+      }
+    },
+    "Update Rule" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regel aktualisieren"
           }
         }
       }
@@ -10716,6 +10826,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ansicht"
+          }
+        }
+      }
+    },
+    "View on GitHub ↗" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf GitHub ansehen ↗"
           }
         }
       }
@@ -11019,16 +11139,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "api muss eine Zahl sein, etwa api: 1."
-          }
-        }
-      }
-    },
-    "blocks must list paragraph, heading, listItem or quote." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "blocks muss paragraph, heading, listItem oder quote enthalten."
           }
         }
       }
@@ -11405,6 +11515,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "{{date}} — {{template}}"
+          }
+        }
+      }
+    },
+    "You’ve edited this script. Add the example as a separate, disabled rule to keep your changes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast dieses Skript bearbeitet. Füge das Beispiel als eigene, deaktivierte Regel hinzu, um deine Änderungen zu behalten."
           }
         }
       }

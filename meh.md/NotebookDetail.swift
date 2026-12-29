@@ -35,6 +35,11 @@ struct NotebookDetail: View {
     /// reading down a note.
     static let hidesControlsOnScrollKey = "editor.hidesControlsOnScroll"
 
+    private func usesLegacyCalculator(in note: UUID) -> Bool {
+        guard timeCalculatorLabs else { return false }
+        return !textRulesLabs || !scene.replica.usesCalculatorRule(in: note)
+    }
+
     private var editorMode: MarkdownEditorMode {
         MarkdownEditorMode(rawValue: editorModeRaw) ?? .livePreview
     }
@@ -149,7 +154,7 @@ struct NotebookDetail: View {
                             fontSize: editorFontSize,
                             fontFamily: editorFontFamily,
                             mode: editorMode,
-                            timeCalculator: timeCalculatorLabs
+                            timeCalculator: usesLegacyCalculator(in: selectedID)
                                 && scene.replica.timeCalculatorNoteIDs.contains(selectedID),
                             textRules: textRulesLabs ? NotebookTextRuleLoader.configurations(
                                 rules: scene.replica.textRules,
@@ -505,7 +510,7 @@ struct NotebookDetail: View {
                             Label("Font & Text Size…",
                                   systemImage: "textformat.size")
                         }
-                        if timeCalculatorLabs {
+                        if usesLegacyCalculator(in: selectedID) {
                             Divider()
                             Toggle(isOn: Binding(
                                 get: { scene.replica.timeCalculatorNoteIDs.contains(selectedID) },
@@ -517,7 +522,7 @@ struct NotebookDetail: View {
                                     }
                                 }
                             )) {
-                                Label("Time Calculator", systemImage: "plus.forwardslash.minus")
+                                Label("Time Calculator (Legacy)", systemImage: "plus.forwardslash.minus")
                             }
                             .disabled(!session.isEditingEnabled || scene.busy)
                             .accessibilityIdentifier("notebook-time-calculator")

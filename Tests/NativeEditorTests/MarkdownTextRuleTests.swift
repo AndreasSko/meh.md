@@ -25,8 +25,9 @@ enum TextRuleHarness {
         _ rule: MarkdownCompiledTextRule, on text: String, context: [String: Any] = [:],
         timeSums: Bool = false
     ) -> (decorations: [MarkdownTextRuleDecoration], response: MarkdownTextRuleRuntime.Response) {
-        let result = MarkdownSyntax.parse(text, timeSums: timeSums)
-        let blocks = MarkdownTextRuleBlocks.blocks(in: text, result: result, input: rule.manifest.input)
+        let result = MarkdownSyntax.parse(text, timeSums: timeSums || !rule.manifest.underlineHeadings)
+        let blocks = MarkdownTextRuleBlocks.blocks(in: text, result: result, input: rule.manifest.input,
+                                                  includeTables: rule.manifest.blocks.contains(.table))
             .filter { rule.manifest.blocks.contains($0.kind) }
         var context = context
         if context["options"] == nil {
@@ -108,7 +109,15 @@ final class MarkdownTextRuleTests: XCTestCase {
             ("__meh_tick = null; rule({ name: 'x', block() {} })", "Names starting with __meh are reserved.", 1),
             ("rule({ name: 'x', block() { import('y') } })", "Rules can’t load other code.", 1),
             ("rule({ block() {} })", "The rule needs a name.", nil),
-            ("rule({ api: 2, name: 'x', block() {} })", "This rule needs a newer version of meh.md.", nil),
+            ("rule({ api: 1, name: 'x', blocks: ['table'], block() {} })",
+             "Tables and underlineHeadings require api: 2.", nil),
+            ("rule({ name: 'x', underlineHeadings: false, block() {} })",
+             "Tables and underlineHeadings require api: 2.", nil),
+            ("rule({ api: 2, name: 'x', underlineHeadings: 0, block() {} })",
+             "underlineHeadings must be true or false.", nil),
+            ("rule({ api: 2, name: 'x', underlineHeadings: 1, block() {} })",
+             "underlineHeadings must be true or false.", nil),
+            ("rule({ api: 3, name: 'x', block() {} })", "This rule needs a newer version of meh.md.", nil),
             ("rule({ name: 'x', linksTo: ['javascript:'], block() {} })", "“javascript:” can’t be used in linksTo.", nil),
             ("rule({ name: 'x', start: 0, trigger: 'a', block() {} })",
              "A rule with a start state can’t have a trigger: it has to see every block.", nil),
@@ -462,18 +471,28 @@ final class MarkdownTextRuleSessionTests: XCTestCase {
     /// A regular expression that backtracks long enough to stand in for one
     /// that never ends, but finishes soon so the test leaves no busy thread.
     func testAStuckRuleGetsAFreshRuntimeWhenTurnedOnAgain() async throws {
-        let rule = try TextRuleHarness.compile(TextRuleHarness.script(
-            "/(a+)+$/.test('a'.repeat(25) + '!'); return {};"))
+        let rule = try TextRuleHarness.compile("""
+            rule({ api: 2, name: "Slow", underlineHeadings: false,
+                   block() { /(a+)+$/.test('a'.repeat(25) + '!'); return {}; } });
+            """)
+        defer { MarkdownTextRuleHealth.clear(rule.identity) }
         let stuck = MarkdownTextRuleRuntime.shared(for: rule)
-        let session = MarkdownTextRuleSession()
+        let cache = MarkdownSyntaxCache()
+        let session = cache.textRules
         session.responseLimit = 0.05
         session.isActive = true
         session.configurations = [MarkdownTextRuleConfiguration(id: UUID(), rule: rule)]
+        XCTAssertTrue(cache.timeSums)
         try await show("Text", in: session)
         XCTAssertEqual(session.problems.values.first?.message, "The rule stopped responding.")
         XCTAssertTrue(MarkdownTextRuleHealth.isStuck(rule.identity))
         XCTAssertFalse(MarkdownTextRuleRuntime.shared(for: rule) === stuck)
-        MarkdownTextRuleHealth.clear(rule.identity)
+        XCTAssertFalse(cache.timeSums)
+        let reopened = MarkdownSyntaxCache()
+        reopened.textRules.configurations = session.configurations
+        XCTAssertFalse(reopened.timeSums)
+        reopened.legacyTimeSums = true
+        XCTAssertTrue(reopened.timeSums)
     }
 
     func testOtherEditorsMoveOffAStuckRuntime() async throws {

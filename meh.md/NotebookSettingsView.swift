@@ -359,8 +359,6 @@ private struct NotebookSettingsSignature: View {
 /// Experiments that are off until someone turns them on on this device.
 private struct NotebookLabsView: View {
     let replica: NotebookReplica
-    @AppStorage(MarkdownTimeCalculator.enabledKey, store: NotebookEditorPreferences.store)
-    private var timeCalculator = false
     @AppStorage(SpeakerTimer.enabledKey, store: NotebookEditorPreferences.store)
     private var speakerMode = false
 
@@ -374,15 +372,6 @@ private struct NotebookLabsView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
             }
             Section {
-                Toggle(isOn: $timeCalculator) {
-                    Label("Time Calculator", systemImage: "plus.forwardslash.minus")
-                }
-                .accessibilityIdentifier("notebook-labs-time-calculator")
-                NotebookTimeCalculatorSample()
-            } footer: {
-                Text("End a line with = to add up the times above it. Turn it on for a note in … › Editor Display.")
-            }
-            Section {
                 Toggle(isOn: $speakerMode) {
                     Label("Speaker Mode", systemImage: "stopwatch")
                 }
@@ -394,26 +383,6 @@ private struct NotebookLabsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Labs")
-    }
-}
-
-/// A short note that shows a sum, drawn like the editor draws it.
-private struct NotebookTimeCalculatorSample: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Flight 2h 55m")
-            Text(verbatim: "Taxi 25m")
-            HStack(spacing: 0) {
-                Text("Travel day = ")
-                Text(verbatim: "3h 20m").foregroundStyle(.secondary)
-            }
-        }
-        .font(.subheadline)
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MehStyle.paperColor, in: .rect(cornerRadius: 10))
-        .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
-        .accessibilityHidden(true)
     }
 }
 
