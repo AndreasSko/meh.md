@@ -83,6 +83,28 @@ final class NotebookAttachmentSyncTests: XCTestCase {
         await rightFiles.synchronize(deletes: rightSync.isCatalogAcknowledged())
         XCTAssertEqual(rightFiles.pendingUploadCount, 0, "A downloaded file isn't sent back")
 
+        // A damaged download still passes the cheap size check. Retry
+        // must find it, fetch verified bytes and restore the export.
+        let local = right.attachments.url(for: id)
+        let damaged = Data(repeating: 255, count: bytes.count)
+        try damaged.write(to: local, options: .atomic)
+        XCTAssertTrue(right.isAttachmentStored(id))
+        let descriptor = try XCTUnwrap(right.attachmentDescriptor(for: id))
+        let badSource = try file("Bad.pdf", damaged)
+        XCTAssertThrowsError(try right.attachments.store(
+            badSource, id: id, expected: descriptor.content))
+        XCTAssertEqual(try Data(contentsOf: local), damaged)
+        let retry = try await NotebookMarkdownExport.downloadsNeeded(
+            right.placements, in: right.attachments, verifyingContents: true)
+        XCTAssertEqual(retry, [id])
+        for fileID in retry {
+            try await rightFiles.download(fileID, repairing: true)
+        }
+        let export = try NotebookMarkdownExport.makeWrapper(
+            placements: right.placements, notes: [], selectedIDs: [id],
+            attachments: right.attachments)
+        XCTAssertEqual(export.fileWrappers?["Scan.pdf"]?.regularFileContents, bytes)
+
         try await right.setTrashed(id, true)
         try await right.permanentlyDelete(try right.deletionSelection())
         // Until the storage holds the deletion, others may still open it.
@@ -186,6 +208,26 @@ final class NotebookAttachmentSyncTests: XCTestCase {
         XCTAssertEqual(Array(files.failedUploads.keys), [plan.entries[0].id])
         let keys = await store.attachmentKeys
         XCTAssertEqual(keys.count, 1)
+
+        let descriptor = try XCTUnwrap(plan.entries.first?.attachment)
+        let notebookID = try XCTUnwrap(replica.catalogSnapshot?.notebookID)
+        let remote = try await transport.attachmentTransport()
+        try await remote.upload(descriptor, notebookID: notebookID,
+                                from: file("Original.txt", Data("aaa".utf8)))
+        let cancelled = Task { @MainActor in
+            try await files.download(descriptor.id, repairing: true)
+        }
+        cancelled.cancel()
+        await assertAttachmentThrows(try await cancelled.value) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        XCTAssertNotNil(files.failedUploads[descriptor.id])
+        XCTAssertEqual(try Data(contentsOf: replica.attachments.url(for: descriptor.id)),
+                       Data("bbb".utf8))
+
+        try await files.download(descriptor.id, repairing: true)
+        XCTAssertNil(files.failedUploads[descriptor.id])
+        XCTAssertEqual(files.pendingUploadCount, 0)
     }
 
     /// A download that finishes after its item was permanently deleted
@@ -211,6 +253,29 @@ final class NotebookAttachmentSyncTests: XCTestCase {
         await assertAttachmentThrows(try await accept.value)
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: replica.attachments.url(for: descriptor.id).path))
+    }
+
+    func testFailedRepairAfterPermanentDeletionRemovesLateCopy() async throws {
+        let replica = try await replica()
+        let source = try file("Late.pdf", Data("late".utf8))
+        let plan = try await importFiles([source], into: replica)
+        let descriptor = try XCTUnwrap(plan.entries.first?.attachment)
+        let target = replica.attachments.url(for: descriptor.id)
+        try Data("bad!".utf8).write(to: target)
+
+        await assertAttachmentThrows(try await replica.acceptAttachment(
+            at: source, descriptor: descriptor, afterCopy: {
+                try await replica.setTrashed(descriptor.id, true)
+                try await replica.permanentlyDelete(try replica.deletionSelection())
+                // Simulate the repair rename landing after deletion cleanup,
+                // followed by a failure to sync the directory.
+                try FileManager.default.copyItem(at: source, to: target)
+                throw POSIXError(.EIO)
+            }
+        )) { error in
+            XCTAssertEqual((error as? POSIXError)?.code, .EIO)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
     }
 
     func testMissingRemoteFileSaysSo() async throws {

@@ -52,9 +52,13 @@ kept per device.
 
 Files can be renamed, moved, sorted, trashed, restored and deleted
 permanently, like notes. They don't appear in Recents, search, templates,
-snippets or widgets. Markdown export and Markdown copies hold notes only;
-so do [backups](markdown-backups.md) for now. Settings › Storage lists the
-bytes of files under Attachments.
+snippets or widgets. Settings › Storage lists their size under Attachments.
+
+Export All Notes includes attachments in their notebook folders by default.
+It downloads missing files before saving. If a file is unavailable or
+damaged, the export stops. Turn off Include Attachments to export just
+the notes. Markdown copies and [backups](markdown-backups.md) hold notes
+only.
 
 ## Files in notes
 

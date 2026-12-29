@@ -580,7 +580,7 @@ private struct NotebookScenePresentation: ViewModifier {
         }
         .notebookMarkdownExporter(
             isPresented: $scene.showingExport, replica: scene.replica,
-            beforeExport: scene.flushEditor
+            workspace: scene.workspace, beforeExport: scene.flushEditor
         )
         .notebookMarkdownImporter(
             isPresented: $scene.showingImport, choosingFolder: scene.importingFolder,

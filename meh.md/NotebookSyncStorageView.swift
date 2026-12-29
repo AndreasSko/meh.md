@@ -518,7 +518,7 @@ private struct FittedSheet<Content: View>: View {
     }
 }
 
-private extension View {
+extension View {
     func fittedSheet() -> some View {
         FittedSheet { self }
     }

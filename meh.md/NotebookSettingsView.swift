@@ -72,7 +72,7 @@ struct NotebookSettingsView: View {
         }
         .interactiveDismissDisabled(exporting)
         .notebookMarkdownExporter(
-            isPresented: $exporting, replica: replica, beforeExport: beforeExport
+            isPresented: $exporting, replica: replica, workspace: workspace, beforeExport: beforeExport
         )
     }
 }
@@ -108,7 +108,7 @@ struct NotebookMacSettingsView: View {
             if let replica = workspace.replica, replica.catalogSnapshot != nil {
                 tabs(replica)
                     .notebookMarkdownExporter(
-                        isPresented: $exporting, replica: replica,
+                        isPresented: $exporting, replica: replica, workspace: workspace,
                         beforeExport: { try await replica.flushOpenNotes() }
                     )
             } else {

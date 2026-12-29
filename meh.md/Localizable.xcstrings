@@ -1082,6 +1082,16 @@
         }
       }
     },
+    "All notes and attachments were exported." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Notizen und Anhänge wurden exportiert."
+          }
+        }
+      }
+    },
     "All notes were exported as Markdown." : {
       "localizations" : {
         "de" : {
@@ -1203,6 +1213,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Erscheinungsbild"
+          }
+        }
+      }
+    },
+    "Attachments that aren’t on this device will download before export." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anhänge, die noch nicht auf diesem Gerät sind, werden vor dem Export geladen."
+          }
+        }
+      }
+    },
+    "An attachment is damaged. Retry will try to download a new copy." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Anhang ist beschädigt. Bei einem erneuten Versuch wird eine neue Kopie angefordert."
           }
         }
       }
@@ -2994,6 +3024,16 @@
         }
       }
     },
+    "Export All Notes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Notizen exportieren"
+          }
+        }
+      }
+    },
     "Export All Notes…" : {
       "localizations" : {
         "de" : {
@@ -3010,6 +3050,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Export abgeschlossen"
+          }
+        }
+      }
+    },
+    "Export Notes Only" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur Notizen exportieren"
           }
         }
       }
@@ -3835,6 +3885,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Einbinden"
+          }
+        }
+      }
+    },
+    "Include Attachments" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anhänge einschließen"
           }
         }
       }
@@ -8835,6 +8895,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Die App darf ihre lokalen Synchronisierungsdaten nicht aktualisieren."
+          }
+        }
+      }
+    },
+    "The attachment download stopped." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Download der Anhänge wurde unterbrochen."
           }
         }
       }

@@ -2643,14 +2643,14 @@ final class NotebookWorkspace {
     }
 
     /// Makes a file available on this device, downloading it if needed.
-    func downloadAttachment(_ id: UUID) async throws {
+    func downloadAttachment(_ id: UUID, repairing: Bool = false) async throws {
         guard let replica else { throw NotebookReplicaError.notJoined }
-        if replica.isAttachmentStored(id) { return }
+        if !repairing && replica.isAttachmentStored(id) { return }
         guard let files = try await currentAttachmentSync() else {
             throw SyncError.unavailable(String(localized:
                 "This file isn’t on this device yet. It downloads once sync is connected."))
         }
-        try await files.download(id)
+        try await files.download(id, repairing: repairing)
     }
 
     private func publishCopies() async {
