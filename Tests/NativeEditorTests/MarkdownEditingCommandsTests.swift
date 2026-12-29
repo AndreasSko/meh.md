@@ -574,6 +574,17 @@ final class MarkdownEditingCommandsTests: XCTestCase {
         )
     }
 
+    func testReturnBeforeTrailingSpaceStillLetsTheNextReturnExit() throws {
+        let item = "* Travel"
+        let split = try XCTUnwrap(MarkdownEditingRules.change(
+            for: .continueLine, text: item + " ", selection: caret(atEndOf: item)
+        ))
+        try assertChange(
+            .continueLine, text: applying(split, to: item + " "), selection: split.selection,
+            equals: item + "\n", selected: caret(atEndOf: item + "\n")
+        )
+    }
+
     func testRepeatedReturnOutdentsThenExitsNestedLists() throws {
         try assertChange(
             .continueLine,
