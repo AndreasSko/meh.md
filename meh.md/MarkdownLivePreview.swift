@@ -17,7 +17,7 @@ enum MarkdownEditorMode: String, CaseIterable {
 
 struct MarkdownLivePreviewSnapshot: Equatable {
     let mode: MarkdownEditorMode
-    let selection: NSRange
+    var selection: NSRange
     let isEditing: Bool
     let tableWidth: CGFloat
     let fontSize: CGFloat
