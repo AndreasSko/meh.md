@@ -2123,12 +2123,21 @@ public struct NotebookLinkIndex: Sendable {
     private let incoming: [UUID: [NotebookBacklink]]
 
     public init(texts: [UUID: String], notes: [NotebookLinkNote]) {
+        self.init(texts: texts, notes: notes, checkCancellation: {})
+    }
+
+    /// A cancelled scan must never publish a partial index.
+    public init(texts: [UUID: String], notes: [NotebookLinkNote],
+                checkCancellation: () throws -> Void) rethrows {
+        try checkCancellation()
         var incoming: [UUID: [NotebookBacklink]] = [:]
         let lookup = NotebookLinkResolver.Lookup(notes: notes)
         for sourceID in texts.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+            try checkCancellation()
             guard let text = texts[sourceID] else { continue }
             // A definition links through its references, if any.
             for occurrence in NotebookLinkParser.parse(text) where occurrence.form != .definition {
+                try checkCancellation()
                 guard case .resolved(let destinationID, _) = lookup.resolve(occurrence, sourceID: sourceID), destinationID != sourceID else { continue }
                 let source = text as NSString
                 let lineRange = source.lineRange(for: occurrence.range)

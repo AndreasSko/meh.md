@@ -137,6 +137,7 @@ struct NotebookMacSettingsView: View {
                             .accessibilityIdentifier("notebook-sync-backups-settings")
                         }
                         NotebookWritingSection(replica: replica, onOpenNote: openNote)
+                        NotebookMCPSettings()
                         NotebookFeedbackSection(
                             log: workspace.syncEventLog, storage: workspace.syncStorage
                         )
@@ -614,6 +615,62 @@ private struct NotebookTextSizeSettings: View {
         }
         .navigationTitle("Font & Text Size")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+#endif
+
+#if os(macOS)
+private struct NotebookMCPSettings: View {
+    private let server = NotebookMCP.shared
+    @State private var copied: String?
+
+    var body: some View {
+        Section {
+            Toggle("Local MCP Server", isOn: Binding(
+                get: { server.access != .off },
+                set: { server.setAccess($0 ? .read : .off); copied = nil }
+            ))
+            if server.access != .off {
+                Toggle("Allow Creating and Appending", isOn: Binding(
+                    get: { server.access == .write },
+                    set: { server.setAccess($0 ? .write : .read) }
+                ))
+                if let url = server.endpoint {
+                    Text(url).font(.body.monospaced()).textSelection(.enabled)
+                    HStack {
+                        copyButton("Copy URL", url)
+                        copyButton("Copy Token", server.token)
+                        copyButton("Copy Configuration", """
+                        {
+                          "mcpServers": {
+                            "meh": {
+                              "type": "http",
+                              "url": "\(url)",
+                              "headers": { "Authorization": "Bearer \(server.token)" }
+                            }
+                          }
+                        }
+                        """)
+                    }
+                    if let copied { Text(copied).foregroundStyle(.secondary) }
+                } else {
+                    Text("Starting…")
+                }
+            }
+            if let error = server.problem { Text(error).foregroundStyle(.red) }
+        } header: {
+            Text("AI Assistants")
+        } footer: {
+            Text("Any app on this Mac with the token can read all notes and may send them to its AI provider. Paste the configuration only into a trusted MCP client. Turning the server off revokes the token.")
+        }
+    }
+
+    private func copyButton(_ title: LocalizedStringKey, _ string: String) -> some View {
+        Button(title) {
+            let board = NSPasteboard.general
+            board.prepareForNewContents(with: .currentHostOnly)
+            if board.setString(string, forType: .string) { copied = String(localized: "Copied") }
+        }
     }
 }
 #endif

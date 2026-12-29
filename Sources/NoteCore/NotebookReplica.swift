@@ -1043,10 +1043,13 @@ public final class NotebookReplica {
 
     public func createNote(
         name: String, text: String = "", parentID: UUID? = nil,
-        position: NotebookCreationPosition = .append
+        position: NotebookCreationPosition = .append,
+        authorize: @MainActor (UUID) throws -> Void = { _ in }
     ) async throws -> UUID {
         try await withCatalogWrite {
             guard let catalog = self.catalog else { throw NotebookReplicaError.notJoined }
+            // The catalog may have been replaced while waiting for the write lock.
+            try authorize(catalog.notebookID)
             let next = try catalog.fork()
             let note = try NoteDocument(text: text)
             // Validate metadata before writing the body. Persist the body before

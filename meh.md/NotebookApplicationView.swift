@@ -100,6 +100,11 @@ struct NotebookApplicationView: View {
             NotebookBackupBackgroundScheduler.scheduleNext()
             #endif
         }
+        #if os(macOS)
+        .onChange(of: workspace.replica?.catalogSnapshot?.notebookID, initial: true) { _, id in
+            NotebookMCP.shared.restore(for: id)
+        }
+        #endif
         .onChange(of: scenePhase, initial: true) { _, newPhase in
             let phase: NotebookWorkspace.SceneActivityPhase
             switch newPhase {

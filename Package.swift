@@ -6,6 +6,7 @@ let package = Package(
     name: "MehCore",
     platforms: [.macOS("27.0"), .iOS("27.0")],
     products: [
+        .library(name: "MehMCP", targets: ["MehMCP"]),
         .library(name: "NotebookAppModel", targets: ["NotebookAppModel"]),
         .library(name: "NativeEditor", targets: ["NativeEditor"]),
         .library(name: "NoteCore", targets: ["NoteCore"]),
@@ -13,6 +14,8 @@ let package = Package(
         .library(name: "MehWidgetData", targets: ["MehWidgetData"]),
     ],
     dependencies: [
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "1.0.0"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.104.0"),
         .package(
             url: "https://github.com/automerge/automerge-swift.git",
             exact: "0.7.2"
@@ -23,6 +26,12 @@ let package = Package(
         ),
     ],
     targets: [
+        .target(name: "MehMCP", dependencies: [
+            .product(name: "MCP", package: "swift-sdk", condition: .when(platforms: [.macOS])),
+            .product(name: "NIOCore", package: "swift-nio", condition: .when(platforms: [.macOS])),
+            .product(name: "NIOPosix", package: "swift-nio", condition: .when(platforms: [.macOS])),
+            .product(name: "NIOHTTP1", package: "swift-nio", condition: .when(platforms: [.macOS])),
+        ]),
         .target(
             name: "NoteCore",
             dependencies: [
@@ -53,7 +62,10 @@ let package = Package(
         ),
         .target(
             name: "NotebookAppModel",
-            dependencies: ["NoteCore", "NoteCoreAWS"],
+            dependencies: [
+                "NoteCore", "NoteCoreAWS", "MehWidgetData",
+                .target(name: "MehMCP", condition: .when(platforms: [.macOS])),
+            ],
             path: "meh.md",
             exclude: [
                 "AppShortcuts.xcstrings", "InfoPlist.xcstrings", "Localizable.xcstrings",
@@ -122,7 +134,7 @@ let package = Package(
                 "macOS-iCloud.entitlements", "macOS.entitlements",
             ],
             sources: [
-                "NotebookWorkspace.swift",
+                "NotebookWorkspace.swift", "NotebookMCP.swift",
                 "NotebookFileDownloads.swift",
                 "DateOrder.swift",
                 "NotebookSyncStorage.swift",
@@ -215,7 +227,7 @@ let package = Package(
                 "NotebookSyncBackgroundScheduler.swift",
                 "NotebookQuickActionRequests.swift",
                 "NotebookWidgetSnapshotWriter.swift",
-                "CreateNoteIntent.swift",
+                "CreateNoteIntent.swift", "NotebookMCP.swift",
                 "iOS-iCloud.entitlements", "macOS-iCloud.entitlements",
                 "SpeakerTimer.swift", "SpeakerMode.swift", "SpeakerIslandLayout.swift",
                 "NotebookTextRulesView.swift",

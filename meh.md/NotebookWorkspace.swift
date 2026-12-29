@@ -1220,19 +1220,70 @@ final class NotebookWorkspace {
     /// Adds a note to the default New Note folder without a window, for
     /// the Create Note shortcut. The system may have launched the app just
     /// for this, so it opens the notebook first.
-    func createNote(text: String, name: String?) async throws -> UUID {
+    func createNote(
+        text: String, name: String?,
+        authorize: @escaping @MainActor (UUID) throws -> Void = { _ in }
+    ) async throws -> UUID {
         // One at a time, so two quick runs can't pick the same name.
         let previous = noteCreation
         let creation = Task {
             _ = try? await previous?.value
-            return try await addNote(text: text, name: name)
+            return try await addNote(text: text, name: name, authorize: authorize)
         }
         noteCreation = creation
         let id = try await creation.value
-        let trigger = "note created from Shortcuts"
+        automationDidSave("note created by automation")
+        return id
+    }
+
+    func findNotes(_ query: String) async throws -> [NotebookSearchResult] {
+        let corpus = try await openedReplica().searchCorpus()
+        let results = await Self.search(corpus, for: query)
+        try Task.checkCancellation()
+        return activeResults(results, notebook: corpus.notebookID)
+    }
+
+    // Keep cancellation from the caller visible to the per-note search loop.
+    @concurrent nonisolated private static func search(
+        _ corpus: NotebookSearchCorpus, for query: String
+    ) async -> [NotebookSearchResult] {
+        corpus.search(query)
+    }
+
+    func activeResults(_ results: [NotebookSearchResult], notebook: UUID) -> [NotebookSearchResult] {
+        guard let replica, replica.catalogSnapshot?.notebookID == notebook, !isResetPending
+        else { return [] }
+        let active = Set(replica.placements.lazy.filter {
+            $0.item.kind == .note && !$0.isInTrash && !$0.item.isPermanentlyDeleted
+        }.map { $0.item.id })
+        return results.filter { active.contains($0.id) }
+    }
+
+    func readNote(_ id: UUID) async throws -> String {
+        guard let text = try await openedReplica().noteTextPrefix(for: id, characterLimit: .max)
+        else { throw NotebookReplicaError.noteUnavailable(id) }
+        return text
+    }
+
+    func appendNote(
+        _ id: UUID, text: String, authorize: @MainActor (UUID) throws -> Void = { _ in }
+    ) async throws {
+        let replica = try await openedReplica()
+        let session = try await replica.openNote(id)
+        guard let notebook = replica.catalogSnapshot?.notebookID,
+              replica.linkNotes.contains(where: { $0.id == id }), session.isEditingEnabled
+        else { throw NotebookReplicaError.noteUnavailable(id) }
+        try authorize(notebook)
+        // Insert into the live document without replacing concurrent edits.
+        try session.replaceText(in: NSRange(location: session.text.utf16.count, length: 0),
+                                with: text)
+        try await session.flush()
+        automationDidSave("note appended by automation")
+    }
+
+    private func automationDidSave(_ trigger: String) {
         contentDidSave(trigger: trigger)
         if !isForeground, usesSync, automaticSync { syncCreatedNote(trigger: trigger) }
-        return id
     }
 
     /// Without an active window nothing schedules sync, and the system may
@@ -1264,7 +1315,9 @@ final class NotebookWorkspace {
         }
     }
 
-    private func addNote(text: String, name: String?) async throws -> UUID {
+    private func addNote(
+        text: String, name: String?, authorize: @MainActor (UUID) throws -> Void
+    ) async throws -> UUID {
         let replica = try await openedReplica()
         let parentID = replica.defaultNewNoteParentID
         let siblingNames = replica.placements.compactMap { placement in
@@ -1274,7 +1327,7 @@ final class NotebookWorkspace {
         return try await replica.createNote(
             name: NotebookNoteName.newFilename(
                 named: name, existingNames: siblingNames),
-            text: text, parentID: parentID
+            text: text, parentID: parentID, authorize: authorize
         )
     }
 

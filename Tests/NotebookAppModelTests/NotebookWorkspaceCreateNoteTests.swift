@@ -1,5 +1,5 @@
 import Foundation
-import NoteCore
+@testable import NoteCore
 import TestSupport
 import XCTest
 
@@ -7,6 +7,159 @@ import XCTest
 
 @MainActor
 final class NotebookWorkspaceCreateNoteTests: XCTestCase {
+    #if os(macOS)
+    func testRevokedGrantCannotWriteAfterCatalogWait() async throws {
+        let workspace = makeWorkspace()
+        let id = try await workspace.createNote(text: "Original", name: "Trip")
+        let replica = try XCTUnwrap(workspace.replica)
+        let mcp = NotebookMCP(workspace: workspace, port: 0)
+        defer { mcp.setAccess(.off) }
+        mcp.setAccess(.write)
+
+        var release: CheckedContinuation<Void, Never>?
+        replica.catalogWriteSuspension = {
+            await withCheckedContinuation { release = $0 }
+        }
+        let lock = Task { try await replica.createFolder(name: "Inbox") }
+        await waitUntil { release != nil }
+        replica.catalogWriteSuspension = nil
+        // Both pass the initial grant check and suspend behind the catalog write.
+        let append = Task.immediate {
+            try await mcp.execute(["tool": "append_to_note", "id": id.uuidString, "text": "oops"])
+        }
+        let create = Task.immediate {
+            try await mcp.execute(["tool": "create_note", "name": "Unwanted", "text": "oops"])
+        }
+        mcp.setAccess(.off)
+        mcp.setAccess(.write) // A fresh grant must not revive the old requests.
+        release?.resume()
+        _ = try await lock.value
+        for request in [append, create] {
+            do {
+                _ = try await request.value
+                XCTFail("Revoked request succeeded")
+            } catch is CancellationError {}
+        }
+        let text = try await workspace.readNote(id)
+        XCTAssertEqual(text, "Original")
+        XCTAssertFalse(replica.linkNotes.contains { $0.name == "Unwanted.md" })
+    }
+
+    func testEmbeddedMCP() async throws {
+        let workspace = makeWorkspace()
+        await workspace.start()
+        let mcp = NotebookMCP(workspace: workspace, port: 0)
+        defer { mcp.setAccess(.off) }
+        mcp.setAccess(.read)
+        await waitUntil { mcp.endpoint != nil }
+        let key = mcp.token
+        func post(_ body: String, token: String, origin: String? = nil,
+                  status: Int = 200) async throws -> String {
+            let url = try XCTUnwrap(mcp.endpoint.flatMap(URL.init(string:)))
+            var request = URLRequest(url: url, timeoutInterval: 5)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue(origin, forHTTPHeaderField: "Origin")
+            request.httpBody = Data(body.utf8)
+            let (data, reply) = try await URLSession.shared.data(for: request)
+            let text = String(decoding: data, as: UTF8.self)
+            XCTAssertEqual((reply as? HTTPURLResponse)?.statusCode, status, text)
+            return text
+        }
+        let list = #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#
+        _ = try await post(list, token: "wrong", status: 401)
+        _ = try await post(list, token: key, origin: "https://example.com", status: 403)
+        let hello = try await post("""
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",
+            "capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
+            """, token: key)
+        XCTAssertTrue(hello.contains("serverInfo"), hello)
+        let tools = try await post(list, token: key)
+        XCTAssertTrue(tools.contains("search_notes"), tools)
+        XCTAssertFalse(tools.contains("create_note"))
+        mcp.setAccess(.write)
+        await waitUntil { mcp.endpoint != nil }
+        let write = try await post("""
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+            "name":"create_note","arguments":{"name":"Trip","text":"Trekking"}}}
+            """, token: key)
+        XCTAssertTrue(write.contains("url"), write)
+        let hits = try await workspace.findNotes("Trekking")
+        XCTAssertEqual(hits.count, 1)
+        mcp.setAccess(.off)
+        mcp.setAccess(.read)
+        await waitUntil { mcp.endpoint != nil }
+        _ = try await post(list, token: key, status: 401)
+    }
+
+    func testMCPAccessAndTools() async throws {
+        let workspace = makeWorkspace()
+        await workspace.start()
+        let mcp = NotebookMCP(workspace: workspace, port: 0)
+        defer { mcp.setAccess(.off) }
+        let list = ["tool": "list_notes"]
+        let create = ["tool": "create_note", "name": "Hiking", "text": "Weekend"]
+        do {
+            _ = try await mcp.execute(list)
+            XCTFail("Read without access")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("Enable MCP")) }
+        mcp.setAccess(.read)
+        do {
+            _ = try await mcp.execute(create)
+            XCTFail("Created in read-only mode")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("disabled")) }
+
+        mcp.setAccess(.write)
+        let result = try await mcp.execute(create)
+        let row = try JSONDecoder().decode([String: String].self, from: Data(result.utf8))
+        let id = try XCTUnwrap(row["id"])
+        let append = ["tool": "append_to_note", "id": id, "text": "\nCompass"]
+        _ = try await mcp.execute(append)
+        _ = try await mcp.execute(["tool": "create_note", "name": "Packing", "text": "[[Hiking]]"])
+        mcp.setAccess(.read)
+        do {
+            _ = try await mcp.execute(append)
+            XCTFail("Appended in read-only mode")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("disabled")) }
+        let text = try await mcp.execute(["tool": "read_note", "id": id])
+        XCTAssertEqual(text, "Weekend\nCompass")
+        let notes = try await mcp.execute(list)
+        XCTAssertTrue(notes.contains(id))
+        let hits = try await mcp.execute(["tool": "search_notes", "query": "Compass"])
+        XCTAssertTrue(hits.contains(id))
+        let links = try await mcp.execute(["tool": "backlinks", "id": id])
+        XCTAssertTrue(links.contains("Packing"))
+    }
+    #endif
+
+    func testAutomationUsesLiveTextAndExcludesTrash() async throws {
+        let workspace = makeWorkspace()
+        let id = try await workspace.createNote(text: "Draft", name: "Trip")
+        let replica = try XCTUnwrap(workspace.replica)
+        let session = try await replica.openNote(id)
+        try session.replaceAll(with: "Café 🏕️")
+        try await workspace.appendNote(id, text: "\nBring a tent")
+        XCTAssertEqual(session.text, "Café 🏕️\nBring a tent")
+        let read = try await workspace.readNote(id)
+        XCTAssertEqual(read, session.text)
+        let matches = try await workspace.findNotes("tent")
+        XCTAssertEqual(matches.map(\.id), [id])
+        let notebook = try XCTUnwrap(replica.catalogSnapshot?.notebookID)
+        XCTAssertTrue(workspace.activeResults(matches, notebook: UUID()).isEmpty)
+        _ = try await replica.trashItems([id])
+        XCTAssertTrue(workspace.activeResults(matches, notebook: notebook).isEmpty)
+        do {
+            try await workspace.appendNote(id, text: "oops")
+            XCTFail("Appended to trash")
+        } catch NotebookReplicaError.noteUnavailable {}
+        do {
+            _ = try await workspace.readNote(id)
+            XCTFail("Read trash")
+        } catch NotebookReplicaError.noteUnavailable {}
+    }
+
     func testOpensTheNotebookWhenTheAppStartedForTheShortcut() async throws {
         let workspace = makeWorkspace()
         XCTAssertNil(workspace.replica)
