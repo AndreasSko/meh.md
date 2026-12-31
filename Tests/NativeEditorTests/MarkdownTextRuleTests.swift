@@ -468,6 +468,84 @@ final class MarkdownTextRuleSessionTests: XCTestCase {
         XCTAssertEqual(session.decorations.inserts.map(\.text), ["New"])
     }
 
+    func testRetryUsesLatestTextWithoutAnotherEdit() async throws {
+        let rule = try TextRuleHarness.compile(TextRuleHarness.script("""
+            return { decorations: [{ kind: "insert", at: 0, text: block.text }] };
+            """))
+        let id = rule.identity
+        defer { MarkdownTextRuleHealth.clear(id) }
+        MarkdownTextRuleHealth.markStuck(id, now: Date().addingTimeInterval(-9.8))
+        let session = MarkdownTextRuleSession()
+        session.isActive = true
+        session.configurations = [.init(id: UUID(), rule: rule)]
+        try await show("Old", in: session)
+        XCTAssertTrue(session.decorations.isEmpty)
+        try await show("New", in: session)
+        let deadline = Date().addingTimeInterval(5)
+        while session.decorations.isEmpty && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(session.decorations.inserts.map(\.text), ["New"])
+        XCTAssertTrue(session.problems.isEmpty)
+        XCTAssertFalse(MarkdownTextRuleHealth.isStuck(id))
+    }
+
+    func testWatchdogAndLateReturnHaveOnlyOneWinner() throws {
+        let rule = try TextRuleHarness.compile(TextRuleHarness.script("return {};"))
+        let runtime = MarkdownTextRuleRuntime.shared(for: rule)
+        let finished = MarkdownTextRuleRuntime.Call()
+        finished.finish()
+        XCTAssertFalse(runtime.retireIfRunning(finished))
+        XCTAssertFalse(runtime.isRetired)
+
+        let late = MarkdownTextRuleRuntime.Call()
+        XCTAssertTrue(runtime.retireIfRunning(late))
+        late.finish()
+        XCTAssertTrue(runtime.isRetired)
+        XCTAssertFalse(MarkdownTextRuleRuntime.shared(for: rule) === runtime)
+    }
+
+    func testResumeWithoutMatchingTextHidesWarningButKeepsBackoff() async throws {
+        let rule = try TextRuleHarness.compile(TextRuleHarness.script(
+            "return {};", settings: "trigger: 'match',"))
+        let id = rule.identity
+        defer { MarkdownTextRuleHealth.clear(id) }
+        MarkdownTextRuleHealth.markStuck(id)
+        MarkdownTextRuleHealth.markStuck(id, now: Date().addingTimeInterval(-61))
+        let session = MarkdownTextRuleSession()
+        session.isActive = true
+        session.configurations = [.init(id: UUID(), rule: rule)]
+        try await show("Other", in: session)
+        XCTAssertEqual(session.blocksRun, 0)
+        XCTAssertTrue(session.problems.isEmpty)
+        XCTAssertFalse(MarkdownTextRuleHealth.warnings.ids.contains(id))
+        XCTAssertTrue(MarkdownTextRuleHealth.isRepeated(id))
+        try await show("match", in: session)
+        XCTAssertFalse(MarkdownTextRuleHealth.isStuck(id))
+    }
+
+    func testBackoffAndUnfinishedCallsAreSharedAcrossEditors() throws {
+        let id = UUID().uuidString
+        defer { MarkdownTextRuleHealth.clear(id) }
+        let now = Date()
+        for seconds in [10, 60, 300, 1800, 3600, 3600] {
+            MarkdownTextRuleHealth.markStuck(id, now: now)
+            XCTAssertEqual(MarkdownTextRuleHealth.attempt(id), now.addingTimeInterval(Double(seconds)))
+            XCTAssertEqual(MarkdownTextRuleHealth.warnings.ids.contains(id), seconds > 10)
+        }
+        MarkdownTextRuleHealth.succeeded(id, attempt: now.addingTimeInterval(10))
+        XCTAssertTrue(MarkdownTextRuleHealth.isStuck(id))
+        let first = MarkdownTextRuleRuntime.Call()
+        let second = MarkdownTextRuleRuntime.Call()
+        MarkdownTextRuleHealth.track(first, for: id)
+        MarkdownTextRuleHealth.track(second, for: id)
+        MarkdownTextRuleHealth.clear(id)
+        XCTAssertFalse(MarkdownTextRuleHealth.ready(id))
+        MarkdownTextRuleHealth.returned(first, for: id)
+        XCTAssertTrue(MarkdownTextRuleHealth.ready(id))
+        MarkdownTextRuleHealth.returned(second, for: id)
+    }
+
     /// A regular expression that backtracks long enough to stand in for one
     /// that never ends, but finishes soon so the test leaves no busy thread.
     func testAStuckRuleGetsAFreshRuntimeWhenTurnedOnAgain() async throws {
@@ -484,7 +562,7 @@ final class MarkdownTextRuleSessionTests: XCTestCase {
         session.configurations = [MarkdownTextRuleConfiguration(id: UUID(), rule: rule)]
         XCTAssertTrue(cache.timeSums)
         try await show("Text", in: session)
-        XCTAssertEqual(session.problems.values.first?.message, "The rule stopped responding.")
+        XCTAssertEqual(session.problems.values.first?.message, "The rule timed out. It will retry automatically.")
         XCTAssertTrue(MarkdownTextRuleHealth.isStuck(rule.identity))
         XCTAssertFalse(MarkdownTextRuleRuntime.shared(for: rule) === stuck)
         XCTAssertFalse(cache.timeSums)
@@ -513,13 +591,13 @@ final class MarkdownTextRuleSessionTests: XCTestCase {
         try await show("Fine", in: other)
         XCTAssertEqual(other.decorations.inserts.map(\.text), ["ok"])
         XCTAssertTrue(other.problems.isEmpty)
-        XCTAssertEqual(stuck.problems.values.first?.message, "The rule stopped responding.")
+        XCTAssertEqual(stuck.problems.values.first?.message, "The rule timed out. It will retry automatically.")
         MarkdownTextRuleHealth.clear(rule.identity)
     }
 
     func testAStuckRuntimeIsRetiredEvenAfterItsEditorCloses() async throws {
         let rule = try TextRuleHarness.compile(TextRuleHarness.script("""
-            if (block.text === "Stuck") /(a+)+$/.test('a'.repeat(25) + '!');
+            if (block.text === "Closed") /(a+)+$/.test('a'.repeat(25) + '!');
             return { decorations: [{ kind: "insert", at: 0, text: "ok" }] };
             """))
         let original = MarkdownTextRuleRuntime.shared(for: rule)
@@ -528,7 +606,7 @@ final class MarkdownTextRuleSessionTests: XCTestCase {
         closed?.isActive = true
         closed?.configurations = [MarkdownTextRuleConfiguration(id: UUID(), rule: rule)]
         revision += 1
-        closed?.update(text: "Stuck", result: MarkdownSyntax.parse("Stuck"), revision: revision)
+        closed?.update(text: "Closed", result: MarkdownSyntax.parse("Closed"), revision: revision)
         closed = nil
         let other = MarkdownTextRuleSession()
         other.isActive = true

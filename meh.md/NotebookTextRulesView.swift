@@ -312,6 +312,10 @@ struct NotebookTextRuleDetailView: View {
                             .font(.footnote.monospaced())
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("notebook-text-rule-problem")
+                        if MarkdownTextRuleHealth.isStuck(compiled.identity) {
+                            Button("Try Again") { MarkdownTextRuleHealth.clear(compiled.identity) }
+                                .disabled(MarkdownTextRuleHealth.warnings.blocked.contains(compiled.identity))
+                        }
                         NotebookCopyErrorButton {
                             report(runtimeProblem.problem, rule: rule, sample: runtimeProblem.sample)
                         }

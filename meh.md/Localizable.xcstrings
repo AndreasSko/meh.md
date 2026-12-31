@@ -5956,6 +5956,16 @@
         }
       }
     },
+    "Paused: %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausiert: %@"
+          }
+        }
+      }
+    },
     "Paste a script, or start from [a template](meh-template:)." : {
       "localizations" : {
         "de" : {
@@ -9352,22 +9362,12 @@
         }
       }
     },
-    "The rule stopped responding." : {
+    "The rule timed out. It will retry automatically." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Regel reagiert nicht mehr."
-          }
-        }
-      }
-    },
-    "The rule stopped responding. Turn it on again to retry." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Regel reagiert nicht mehr. Aktiviere sie erneut, um es noch einmal zu versuchen."
+            "value" : "Die Regel hat zu lange gebraucht. Sie wird automatisch erneut ausgeführt."
           }
         }
       }

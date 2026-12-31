@@ -1,5 +1,9 @@
 import Foundation
+import Observation
 import NoteCore
+#if os(iOS)
+import UIKit
+#endif
 
 /// One rule as an editor runs it: compiled, with its option values.
 nonisolated struct MarkdownTextRuleConfiguration: Sendable, Equatable {
@@ -157,14 +161,15 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
                 }
                 let rule = RuleState(configuration: configuration)
                 if MarkdownTextRuleHealth.isStuck(configuration.rule.identity) {
-                    rule.failed = true
+                    rule.paused = true
                     problems[configuration.id] = MarkdownTextRuleError(message: String(
-                        localized: "The rule stopped responding. Turn it on again to retry."))
+                        localized: "The rule timed out. It will retry automatically."))
                 }
                 return rule
             }
             self.problems = problems
             evaluateAll()
+            resumeIfReady()
         }
     }
 
@@ -224,6 +229,7 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
         var running: UUID?
         var needsRun = false
         var failed = false
+        var paused = false
         var today = ""
 
         init(configuration: MarkdownTextRuleConfiguration) {
@@ -242,7 +248,19 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
     private var rules: [RuleState] = []
     private var evictionObserver: NSObjectProtocol?
 
+    private var recoveryObservers: [NSObjectProtocol] = []
+
     init() {
+        var events = [MarkdownTextRuleHealth.changed]
+        #if os(iOS)
+        events.append(UIApplication.didBecomeActiveNotification)
+        #endif
+        recoveryObservers = events.map { event in
+            NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.resumeIfReady() }
+            }
+        }
         evictionObserver = NotificationCenter.default.addObserver(
             forName: MarkdownTextRuleRuntime.evicted, object: nil, queue: .main
         ) { [weak self] notification in
@@ -252,13 +270,35 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
     }
 
     isolated deinit {
+        for observer in recoveryObservers { NotificationCenter.default.removeObserver(observer) }
         if let evictionObserver { NotificationCenter.default.removeObserver(evictionObserver) }
     }
 
+    private func resumeIfReady() {
+        #if os(iOS)
+        guard UIApplication.shared.applicationState == .active else { return }
+        #endif
+        guard rules.contains(where: { $0.paused }) else { return }
+        for rule in rules where rule.paused {
+            guard MarkdownTextRuleHealth.ready(rule.configuration.rule.identity) else { continue }
+            MarkdownTextRuleHealth.warnings.ids.remove(rule.configuration.rule.identity)
+            rule.paused = false
+            rule.runtime = MarkdownTextRuleRuntime.shared(for: rule.configuration.rule)
+            problems[rule.configuration.id] = nil
+            evaluate(rule)
+        }
+        publish()
+    }
+
     /// Rules still waiting on a runtime that was given up on start again on
-    /// a fresh one. Only the rule whose own call got stuck counts as stuck.
+    /// a fresh one after an isolated timeout. Repeated timeouts pause all
+    /// editors so queued work cannot bypass the cooldown.
     private func moveOff(_ runtime: MarkdownTextRuleRuntime) {
-        for rule in rules where rule.runtime === runtime && !rule.failed {
+        for rule in rules where rule.runtime === runtime && !rule.failed && !rule.paused {
+            if MarkdownTextRuleHealth.isRepeated(rule.configuration.rule.identity) {
+                pause(rule)
+                continue
+            }
             rule.runtime = MarkdownTextRuleRuntime.shared(for: rule.configuration.rule)
             rule.running = nil
             evaluate(rule)
@@ -333,7 +373,7 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
     }
 
     private func evaluate(_ rule: RuleState) {
-        guard isActive, !rule.failed, result != nil else {
+        guard isActive, !rule.failed, !rule.paused, result != nil else {
             rule.shown = []
             return
         }
@@ -439,41 +479,46 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
         let runtime = rule.runtime
         let limit = responseLimit
         let call = MarkdownTextRuleRuntime.Call()
+        let identity = rule.configuration.rule.identity
+        let attempt = MarkdownTextRuleHealth.ready(identity)
+            ? MarkdownTextRuleHealth.attempt(identity) : nil
         runtime.queue.async { [weak self] in
+            guard !runtime.isRetired else { return }
             // The time limit starts when the rule starts, not while it waits
             // behind another editor's work on the same queue. A stuck call
             // retires its runtime even if this editor closed meanwhile, so
             // other editors waiting on it can move on.
             DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
-                guard !call.isFinished else { return }
+                guard runtime.retireIfRunning(call) else { return }
                 // Mark the rule first, so the eviction doesn't restart it.
-                self?.timeOut(rule, token: token)
-                MarkdownTextRuleRuntime.evict(runtime)
+                MarkdownTextRuleHealth.track(call, for: identity)
+                if let self, rule.running == token, self.rules.contains(where: { $0 === rule }) {
+                    MarkdownTextRuleHealth.markStuck(identity)
+                    self.pause(rule)
+                    self.publish()
+                }
+                NotificationCenter.default.post(name: MarkdownTextRuleRuntime.evicted, object: runtime)
             }
             let response = runtime.run(request)
             call.finish()
             DispatchQueue.main.async {
+                MarkdownTextRuleHealth.returned(call, for: identity)
+                if response.error == nil, response.scriptRuns > 0, rule.running == token,
+                   let attempt, self?.rules.contains(where: { $0 === rule }) == true {
+                    MarkdownTextRuleHealth.succeeded(identity, attempt: attempt)
+                }
                 self?.finish(response, of: request, for: rule, token: token,
                              generation: generation, revision: revision)
             }
         }
     }
 
-    /// The script is stuck in code that can't be interrupted, like a
-    /// regular expression that never ends. Its runtime is retired next;
-    /// turning the rule on again starts a new one.
-    private func timeOut(_ rule: RuleState, token: UUID) {
-        guard rule.running == token else { return }
+    private func pause(_ rule: RuleState) {
         rule.running = nil
-        rule.failed = true
-        // A rule replaced meanwhile, such as with other options, is no
-        // longer shown; only the current one can be marked as stuck.
-        guard rules.contains(where: { $0 === rule }) else { return }
-        MarkdownTextRuleHealth.markStuck(rule.configuration.rule.identity)
+        rule.paused = true
         problems[rule.configuration.id] = MarkdownTextRuleError(
-            message: String(localized: "The rule stopped responding."))
+            message: String(localized: "The rule timed out. It will retry automatically."))
         rule.shown = []
-        publish()
     }
 
     private func finish(
@@ -521,7 +566,7 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
 
     private func publish() {
         let next = MarkdownTextRuleDecorations(rules: rules.map(\.shown))
-        let suppress = rules.contains { !$0.failed && !$0.manifest.underlineHeadings }
+        let suppress = rules.contains { !$0.failed && !$0.paused && !$0.manifest.underlineHeadings }
         guard next != decorations || suppress != suppressesUnderlineHeadings else { return }
         suppressesUnderlineHeadings = suppress
         decorations = next
@@ -529,24 +574,111 @@ nonisolated struct MarkdownTextRuleDecorations: Sendable, Equatable {
     }
 }
 
-/// Remembers rules that stopped responding, so they stay off after the app
-/// restarts until someone edits or turns them on again.
-nonisolated enum MarkdownTextRuleHealth {
-    private static let key = "labs.textRules.stuck"
+/// Cooldowns belong to the script, across windows and app launches. Only
+/// unfinished calls belong to the process. Eviction cannot stop native JS.
+@MainActor enum MarkdownTextRuleHealth {
+    @Observable final class Warnings {
+        var ids: Set<String> = []
+        var blocked: Set<String> = []
+    }
+    static let warnings: Warnings = {
+        let warnings = Warnings()
+        warnings.ids = Set(failures.compactMap { id, failure in
+            failure.count >= 2 && failure.retry > Date() ? id : nil
+        })
+        return warnings
+    }()
 
-    nonisolated static func isStuck(_ identity: String) -> Bool {
-        (NotebookEditorPreferences.store.stringArray(forKey: key) ?? []).contains(identity)
+    static let changed = Notification.Name("MarkdownTextRuleRecovery")
+    private static let key = "labs.textRules.cooldowns"
+    private static let delays: [TimeInterval] = [10, 60, 300, 1800, 3600]
+    private struct Failure: Codable {
+        let count: Int
+        let retry: Date
     }
 
-    nonisolated static func markStuck(_ identity: String) {
-        var stuck = NotebookEditorPreferences.store.stringArray(forKey: key) ?? []
-        guard !stuck.contains(identity) else { return }
-        stuck.append(identity)
-        NotebookEditorPreferences.store.set(Array(stuck.suffix(20)), forKey: key)
+    private static var failures: [String: Failure] = {
+        let store = NotebookEditorPreferences.store
+        // Old permanent bans become eligible immediately.
+        store.removeObject(forKey: "labs.textRules.stuck")
+        return store.data(forKey: key).flatMap {
+            try? JSONDecoder().decode([String: Failure].self, from: $0)
+        } ?? [:]
+    }() {
+        didSet {
+            NotebookEditorPreferences.store.set(try? JSONEncoder().encode(failures), forKey: key)
+        }
+    }
+    private static var unfinished: [String: [MarkdownTextRuleRuntime.Call]] = [:]
+    private static var timers: [String: Task<Void, Never>] = [:]
+
+    static func track(_ call: MarkdownTextRuleRuntime.Call, for id: String) {
+        unfinished[id, default: []].append(call)
+        if atCapacity(id) {
+            warnings.blocked.insert(id)
+            warnings.ids.insert(id)
+        }
     }
 
-    nonisolated static func clear(_ identity: String) {
-        let stuck = NotebookEditorPreferences.store.stringArray(forKey: key) ?? []
-        NotebookEditorPreferences.store.set(stuck.filter { $0 != identity }, forKey: key)
+    static func returned(_ call: MarkdownTextRuleRuntime.Call, for id: String) {
+        guard var calls = unfinished[id], let index = calls.firstIndex(where: { $0 === call })
+        else { return }
+        calls.remove(at: index)
+        unfinished[id] = calls.isEmpty ? nil : calls
+        if !atCapacity(id) { warnings.blocked.remove(id) }
+        if !isRepeated(id) { warnings.ids.remove(id) }
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+
+    static func isStuck(_ id: String) -> Bool {
+        failures[id] != nil || atCapacity(id)
+    }
+
+    static func atCapacity(_ id: String) -> Bool {
+        (unfinished[id]?.count ?? 0) >= 2
+    }
+
+    static func isRepeated(_ id: String) -> Bool {
+        (failures[id]?.count ?? 0) >= 2 || atCapacity(id)
+    }
+
+    static func attempt(_ id: String) -> Date? { failures[id]?.retry }
+
+    static func ready(_ id: String) -> Bool {
+        guard !atCapacity(id) else { return false }
+        guard let failure = failures[id] else { return true }
+        let delay = failure.retry.timeIntervalSinceNow
+        // A clock change must not postpone recovery indefinitely.
+        guard delay <= delays.last! else { return true }
+        guard delay > 0 else { return true }
+        if timers[id] == nil {
+            timers[id] = Task {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                timers[id] = nil
+                NotificationCenter.default.post(name: changed, object: nil)
+            }
+        }
+        return false
+    }
+
+    static func markStuck(_ id: String, now: Date = Date()) {
+        timers.removeValue(forKey: id)?.cancel()
+        let count = min((failures[id]?.count ?? 0) + 1, delays.count)
+        failures[id] = Failure(count: count, retry: now.addingTimeInterval(delays[count - 1]))
+        if isRepeated(id) { warnings.ids.insert(id) }
+        _ = ready(id)
+    }
+
+    static func succeeded(_ id: String, attempt: Date) {
+        // Work already queued in another editor cannot clear a newer timeout.
+        guard attempt == failures[id]?.retry else { return }
+        clear(id)
+    }
+
+    static func clear(_ id: String) {
+        timers.removeValue(forKey: id)?.cancel()
+        failures[id] = nil
+        if !atCapacity(id) { warnings.ids.remove(id) }
+        NotificationCenter.default.post(name: changed, object: nil)
     }
 }
