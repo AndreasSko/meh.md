@@ -10,6 +10,7 @@
 		FFF000000000000000000001 /* text-rules in Resources */ = {isa = PBXBuildFile; fileRef = FFF000000000000000000002 /* text-rules */; };
 		000000000000000000000201 /* NoteCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000202 /* NoteCore */; };
 		000000000000000000000205 /* NoteCoreAWS in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000206 /* NoteCoreAWS */; };
+		0000000000000000000002AB /* MehMCP in Frameworks */ = {isa = PBXBuildFile; platformFilter = macos; productRef = 0000000000000000000002AC /* MehMCP */; };
 		000000000000000000000207 /* MehWidgetData in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000000000208 /* MehWidgetData */; };
 		000000000000000000000209 /* MehWidgetData in Frameworks */ = {isa = PBXBuildFile; productRef = 00000000000000000000020A /* MehWidgetData */; };
 		000000000000000000000210 /* meh.mdWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000122 /* meh.mdWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -105,6 +106,7 @@
 			files = (
 				000000000000000000000201 /* NoteCore in Frameworks */,
 				000000000000000000000205 /* NoteCoreAWS in Frameworks */,
+				0000000000000000000002AB /* MehMCP in Frameworks */,
 				000000000000000000000207 /* MehWidgetData in Frameworks */,
 			);
 		};
@@ -169,6 +171,7 @@
 			packageProductDependencies = (
 				000000000000000000000202 /* NoteCore */,
 				000000000000000000000206 /* NoteCoreAWS */,
+				0000000000000000000002AC /* MehMCP */,
 				000000000000000000000208 /* MehWidgetData */,
 			);
 			productName = MyApp;
@@ -570,6 +573,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.31.0;
+				"OTHER_LDFLAGS[sdk=macosx*]" = ("$(inherited)", "-Wl,-alias_list,$(SRCROOT)/scripts/mcp-date.aliases", "-Wl,-unexported_symbols_list,$(SRCROOT)/scripts/mcp-date.hidden", );
 				PRODUCT_BUNDLE_IDENTIFIER = "de.andreas-sk.meh-md";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -638,6 +642,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.31.0;
+				"OTHER_LDFLAGS[sdk=macosx*]" = ("$(inherited)", "-Wl,-alias_list,$(SRCROOT)/scripts/mcp-date.aliases", "-Wl,-unexported_symbols_list,$(SRCROOT)/scripts/mcp-date.hidden", );
 				PRODUCT_BUNDLE_IDENTIFIER = "de.andreas-sk.meh-md";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "$(MEH_APP_PROFILE)";
@@ -707,6 +712,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.31.0;
+				"OTHER_LDFLAGS[sdk=macosx*]" = ("$(inherited)", "-Wl,-alias_list,$(SRCROOT)/scripts/mcp-date.aliases", "-Wl,-unexported_symbols_list,$(SRCROOT)/scripts/mcp-date.hidden", );
 				PRODUCT_BUNDLE_IDENTIFIER = "de.andreas-sk.meh-md.icloud-dev";
 				PRODUCT_NAME = "meh.md iCloud Dev";
 				REGISTER_APP_GROUPS = YES;
@@ -886,6 +892,10 @@
 		000000000000000000000206 /* NoteCoreAWS */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = NoteCoreAWS;
+		};
+		0000000000000000000002AC /* MehMCP */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MehMCP;
 		};
 		000000000000000000000208 /* MehWidgetData */ = {
 			isa = XCSwiftPackageProductDependency;

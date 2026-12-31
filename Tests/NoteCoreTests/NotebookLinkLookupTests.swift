@@ -117,6 +117,19 @@ final class NotebookLinkLookupTests: XCTestCase {
         }
     }
 
+    func testBacklinkScanCanStopBetweenNotesAndWithinOneNote() {
+        let notes = (0..<4).map { NotebookLinkNote(id: id($0), name: "Note \($0).md", path: "") }
+        let plain = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, "Plain text") })
+        let linked = [id(0): "[[Note 1]] [[Note 2]] [[Note 3]]"]
+        for texts in [plain, linked] {
+            var checks = 0
+            XCTAssertThrowsError(try NotebookLinkIndex(texts: texts, notes: notes) {
+                checks += 1
+                if checks == 4 { throw CancellationError() }
+            }) { XCTAssertTrue($0 is CancellationError) }
+        }
+    }
+
     func testTwoThousandNotesWithTwentyThousandLinks() {
         let noteCount = 2_000, linksPerNote = 10
         let notes = (0..<noteCount).map { index in
