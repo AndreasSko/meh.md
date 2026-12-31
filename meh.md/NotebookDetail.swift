@@ -11,6 +11,7 @@ private struct EditorAttachmentID: Hashable {
 /// The open note: its editor or History, completion lists, and note actions.
 struct NotebookDetail: View {
     @Bindable var scene: NotebookSceneState
+    @State private var pausedRule: NotebookTextRule?
     let isCompact: Bool
     @AppStorage("editor.fontSize", store: NotebookEditorPreferences.store)
     private var editorFontSize = 17.0
@@ -242,6 +243,16 @@ struct NotebookDetail: View {
                         scene.restoreEditorPosition(noteID: selectedID, session: session)
                     }
                     .toolbar { toolbar(session: session, selectedID: selectedID) }
+                    .sheet(item: $pausedRule) { rule in
+                        NavigationStack {
+                            NotebookTextRuleDetailView(replica: scene.replica, ruleID: rule.id)
+                                .toolbar {
+                                    ToolbarItem(placement: .confirmationAction) {
+                                        Button("Done") { pausedRule = nil }
+                                    }
+                                }
+                        }
+                    }
                 } else if scene.isLibraryEmpty {
                     NotebookEmptyLibraryView(scene: scene)
                         .disabled(scene.busy)
@@ -497,6 +508,22 @@ struct NotebookDetail: View {
                     findButton(session: session, title: "Find in Note…")
                     historyButton(session: session, title: "Version History")
                     #endif
+                    if textRulesLabs, editorMode == .livePreview,
+                       !MarkdownTextRuleHealth.warnings.ids.isEmpty {
+                        ForEach(scene.replica.textRules) { rule in
+                            if rule.isEnabled,
+                               rule.runs(in: selectedID, notes: scene.replica.textRuleNotes[rule.id]),
+                               case .success(let compiled) = NotebookTextRuleLoader.compiled(rule),
+                               MarkdownTextRuleHealth.warnings.ids.contains(compiled.identity) {
+                                Button {
+                                    pausedRule = rule
+                                } label: {
+                                    Label("Paused: \(NotebookTextRuleLoader.name(of: rule))",
+                                          systemImage: "exclamationmark.triangle")
+                                }
+                            }
+                        }
+                    }
                     Divider()
                     Menu {
                         EditorModeControl(

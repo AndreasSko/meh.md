@@ -290,8 +290,8 @@ outside `block`. The app can't check this for you.
 A rule may use 250 ms of processor time per block. If it takes longer,
 throws an error or never finishes, it stops and shows nothing. Its page
 then says what went wrong, below **Try It**. A rule that stops responding
-stays off, even after the app restarts, until you edit it or turn it on
-again.
+pauses and retries automatically. After repeated timeouts, open the note’s
+menu and choose the paused rule to see details or retry sooner.
 
 ## How the editor runs rules
 
@@ -308,7 +308,9 @@ again.
   runs. Rules never run on the main thread, so typing never waits for
   them. A time check can't stop a single long built-in call, like a
   regular expression that backtracks for a very long time. After 5 seconds
-  the editor gives up on such a rule and marks it as stuck.
+  the editor retires the runtime and retries after 10 seconds, then
+  1, 5, 30 and 60 minutes. If two calls still haven't returned, retries
+  wait for one to finish or for the next app launch.
 - **Blocks.** `MarkdownTextRuleBlocks` splits the note into blocks, using
   the parse the editor already has. For `"plain"` input, it also masks
   the Markdown markers.

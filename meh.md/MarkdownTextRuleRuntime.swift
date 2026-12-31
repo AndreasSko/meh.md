@@ -94,35 +94,38 @@ nonisolated final class MarkdownTextRuleRuntime: @unchecked Sendable {
         return runtime
     }
 
-    /// Forgets a runtime stuck in a call that never returns, so the rule
-    /// gets a fresh context and queue when it is turned on again.
-    static func evict(_ runtime: MarkdownTextRuleRuntime) {
-        lock.lock()
-        if runtimes[runtime.rule.identity] === runtime {
-            runtimes[runtime.rule.identity] = nil
+    /// The serial queue calls finish before starting its next request.
+    /// Under the same lock, either finish wins and the watchdog does
+    /// nothing, or retirement wins and the next request cannot start.
+    func retireIfRunning(_ call: Call) -> Bool {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        guard !call.finished, !retired else { return false }
+        retired = true
+        if Self.runtimes[rule.identity] === self {
+            Self.runtimes[rule.identity] = nil
         }
-        lock.unlock()
-        // Work other editors queued behind the stuck call would never start.
-        NotificationCenter.default.post(name: evicted, object: runtime)
+        return true
+    }
+
+    // A late return must not start calls already resubmitted on a fresh queue.
+    private var retired = false
+    var isRetired: Bool {
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        return retired
     }
 
     static let evicted = Notification.Name("MarkdownTextRuleRuntimeEvicted")
 
     /// Whether one call returned, read by the watchdog on the main queue.
     final class Call: @unchecked Sendable {
-        private let lock = NSLock()
-        private var finished = false
-
-        var isFinished: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return finished
-        }
+        fileprivate private(set) var finished = false
 
         func finish() {
-            lock.lock()
+            MarkdownTextRuleRuntime.lock.lock()
             finished = true
-            lock.unlock()
+            MarkdownTextRuleRuntime.lock.unlock()
         }
     }
 
