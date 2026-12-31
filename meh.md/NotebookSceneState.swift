@@ -28,7 +28,17 @@ final class NotebookSceneState {
 
     // MARK: Scene
 
-    var busy = false
+    var busy = false {
+        didSet {
+            #if DEBUG
+            if busy, !oldValue { busyOrigin = NotebookUITestActivity.origin() }
+            #endif
+        }
+    }
+    #if DEBUG
+    /// What last made the scene busy, which UI tests name when it stays so.
+    @ObservationIgnored var busyOrigin = ""
+    #endif
     /// A large file in Low Data Mode waiting for a yes, asked in an alert.
     var pendingDownload: NotebookPendingDownload?
     var errorMessage: String? {
