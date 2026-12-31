@@ -161,7 +161,7 @@ private struct NotebookNavigationContainer: View {
             if let timer = scene.speakerTimer {
                 SpeakerFloatingIsland(timer: timer, placement: scene.speakerIsland,
                                       canDock: showsSpeakerToolbar) {
-                    scene.speakerTimer = nil
+                    scene.endSpeakerMode()
                 }
             }
         }
@@ -257,7 +257,8 @@ private struct NotebookLinkScreen: View {
                 if showsLiveEditor, speakerModeLabs, let timer = scene.speakerTimer,
                    scene.speakerIsland.spot == nil, isCompact || scene.pageFolderID == nil,
                    scene.selectedPlacement != nil, scene.historyBrowser == nil {
-                    SpeakerIsland(timer: timer, placement: scene.speakerIsland)
+                    SpeakerIsland(timer: timer, placement: scene.speakerIsland,
+                                  onClose: scene.endSpeakerMode)
                         .frame(width: scene.speakerIsland.toolbarWidth)
                 } else if speakerModeLabs, scene.speakerTimer != nil {
                     // As wide as the island's item, so its middle is where

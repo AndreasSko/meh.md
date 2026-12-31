@@ -14,6 +14,7 @@ import AppKit
 struct SpeakerIsland: View {
     let timer: SpeakerTimer
     let placement: SpeakerIslandPlacement
+    let onClose: () -> Void
     /// Floating rather than in the toolbar.
     var isFloating = false
     @State private var showsControls = false
@@ -27,7 +28,7 @@ struct SpeakerIsland: View {
         TimelineView(.periodic(from: timer.startedAt ?? .now, by: 1)) { context in
             SpeakerIslandContent(
                 timer: timer, reading: timer.reading(at: context.date),
-                showsControls: $showsControls,
+                showsControls: $showsControls, onClose: onClose,
                 isDragged: placement.dragCenter != nil,
                 opensAbove: opensAbove,
                 move: !isFloating
@@ -98,13 +99,15 @@ struct SpeakerIsland: View {
 struct SpeakerToolbarIsland: NSViewRepresentable {
     let timer: SpeakerTimer
     let placement: SpeakerIslandPlacement
+    let onClose: () -> Void
 
     struct Root: View {
         let timer: SpeakerTimer
         let placement: SpeakerIslandPlacement
+        let onClose: () -> Void
 
         var body: some View {
-            SpeakerIsland(timer: timer, placement: placement).mehAppearance()
+            SpeakerIsland(timer: timer, placement: placement, onClose: onClose).mehAppearance()
         }
     }
 
@@ -113,11 +116,11 @@ struct SpeakerToolbarIsland: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> HostingView {
-        HostingView(rootView: Root(timer: timer, placement: placement))
+        HostingView(rootView: Root(timer: timer, placement: placement, onClose: onClose))
     }
 
     func updateNSView(_ view: HostingView, context: Context) {
-        view.rootView = Root(timer: timer, placement: placement)
+        view.rootView = Root(timer: timer, placement: placement, onClose: onClose)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: HostingView,
@@ -178,11 +181,10 @@ final class SpeakerIslandPlacement {
 
     #if os(macOS)
     static let snapDistance: CGFloat = 28
-    /// Below the toolbar, with room for the ×.
-    static let topInset: CGFloat = 12 + SpeakerMetrics.closeReach
+    static let topInset: CGFloat = 12
     #else
     static let snapDistance: CGFloat = 40
-    static let topInset: CGFloat = 16 + SpeakerMetrics.closeReach
+    static let topInset: CGFloat = 16
     #endif
     static let edgeInset: CGFloat = 8
 
@@ -362,9 +364,8 @@ struct SpeakerFloatingIsland: View {
             .onChange(of: canDock, initial: true) { placement.canDock = canDock }
             .overlay {
                 if let point = placement.shownPoint {
-                    // The × sits just off the island's corner: where it overlaps
-                    // the glass, taps fall through to the note.
-                    SpeakerIsland(timer: timer, placement: placement, isFloating: true)
+                    SpeakerIsland(timer: timer, placement: placement, onClose: onClose,
+                                  isFloating: true)
                         .onGeometryChange(for: CGSize.self, of: \.size) {
                             placement.islandSize = $0
                         }
@@ -372,14 +373,6 @@ struct SpeakerFloatingIsland: View {
                         .shadow(color: .black.opacity(isLifted ? 0.15 : 0),
                                 radius: isLifted ? 12 : 0, y: isLifted ? 6 : 0)
                         .animation(.smooth(duration: 0.25), value: isLifted)
-                        .padding(SpeakerMetrics.closeReach)
-                        // On the inner corner, so it stays in the window.
-                        .overlay(alignment: point.x < placement.areaSize.width / 2
-                                 ? .topTrailing : .topLeading) {
-                            // Only once it's settled: shown earlier, it would
-                            // wait at the landing spot ahead of the island.
-                            if !placement.isMoving && !placement.isLanding { closeButton }
-                        }
                         .position(point)
                 }
             }
@@ -411,19 +404,6 @@ struct SpeakerFloatingIsland: View {
                 placement.dragCenter != nil
             }
             .sensoryFeedback(SpeakerMetrics.clickFeedback, trigger: placement.clicks)
-    }
-
-    private var closeButton: some View {
-        Button(action: onClose) {
-            Image(systemName: "xmark")
-                .font(.system(size: SpeakerMetrics.closeSize * 0.45, weight: .bold))
-                .frame(width: SpeakerMetrics.closeSize, height: SpeakerMetrics.closeSize)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(Text("Turn Off Speaker Mode"))
-        .accessibilityIdentifier("speaker-close")
     }
 }
 
@@ -517,7 +497,7 @@ private enum SpeakerMetrics {
     static let dialLeading: CGFloat = 8
     static let dialTrailing: CGFloat = 7
     /// How far the time's centre sits right of the island's.
-    static var timeOffset: CGFloat { (dialLeading + dialSize.width + dialTrailing) / 2 }
+    static var timeOffset: CGFloat { (dialLeading + dialSize.width + dialTrailing - islandHeight) / 2 }
     #if os(macOS)
     static let islandHeight: CGFloat = 30
     static let controlSize: CGFloat = 32
@@ -526,9 +506,6 @@ private enum SpeakerMetrics {
     static let cardWidth: CGFloat = 240
     static let sliderFont = Font.system(size: 12, weight: .semibold).monospacedDigit()
     static let sliderIconFont = Font.system(size: 13, weight: .semibold)
-    static let closeSize: CGFloat = 18
-    /// How far the × reaches out past the island's corner.
-    static let closeReach = closeSize * 0.75
     /// The Mac names the island's edge the controls open from.
     static func popoverEdge(opensAbove: Bool) -> Edge { opensAbove ? .top : .bottom }
     static let edgeFeedback = SensoryFeedback.alignment
@@ -541,8 +518,6 @@ private enum SpeakerMetrics {
     static let cardWidth: CGFloat = 300
     static let sliderFont = Font.subheadline.weight(.semibold).monospacedDigit()
     static let sliderIconFont = Font.body.weight(.semibold)
-    static let closeSize: CGFloat = 24
-    static let closeReach = closeSize * 0.75
     /// iOS names the controls' edge where the arrow points at the island.
     static func popoverEdge(opensAbove: Bool) -> Edge { opensAbove ? .bottom : .top }
     static let edgeFeedback = SensoryFeedback.selection
@@ -566,6 +541,7 @@ private struct SpeakerIslandContent: View {
     let timer: SpeakerTimer
     let reading: SpeakerTimerReading
     @Binding var showsControls: Bool
+    let onClose: () -> Void
     /// While dragged, the glass doesn't stretch after the finger.
     let isDragged: Bool
     let opensAbove: Bool
@@ -622,7 +598,9 @@ private struct SpeakerIslandContent: View {
                         .modifier(SpeakerPausedBlink(isPaused: reading.isPaused))
                 }
                 .font(SpeakerMetrics.font)
-                .padding(.trailing, 12)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 4)
                 .frame(minHeight: SpeakerMetrics.islandHeight)
                 .contentShape(.rect)
             }
@@ -636,6 +614,20 @@ private struct SpeakerIslandContent: View {
             .accessibilityLabel(timer.isRunning ? Text("Pause Timer") : Text("Start Timer"))
             .accessibilityValue(Self.accessibilityLabel(reading))
             .accessibilityIdentifier("speaker-island-start-pause")
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: SpeakerMetrics.islandHeight * 0.32, weight: .semibold))
+                    .frame(width: SpeakerMetrics.islandHeight, height: SpeakerMetrics.islandHeight)
+                    .contentShape(.rect)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(style.foreground.opacity(0.2))
+                            .frame(width: 1, height: SpeakerMetrics.islandHeight * 0.45)
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Turn Off Speaker Mode"))
+            .accessibilityIdentifier("speaker-close")
         }
         // Set on the island, or the Mac toolbar tints the time blue.
         .foregroundStyle(style.foreground)
@@ -1112,7 +1104,7 @@ struct SpeakerKeepsScreenAwake: ViewModifier {
                 SpeakerScreenAwake.set(ObjectIdentifier(scene), awake: awake)
             }
             .onChange(of: isAvailable) { _, available in
-                if !available { scene.speakerTimer = nil }
+                if !available { scene.endSpeakerMode() }
             }
             .onDisappear {
                 SpeakerScreenAwake.set(ObjectIdentifier(scene), awake: false)

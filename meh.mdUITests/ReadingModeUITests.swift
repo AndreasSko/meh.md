@@ -86,10 +86,21 @@ final class ReadingModeUITests: XCTestCase {
         XCTAssertTrue(writingBar.waitForNonExistence(timeout: 5),
                       "The writing bar goes away with the keyboard")
 
-        // Turning Speaker Mode off leaves Reading Mode as it is.
+        // The menu restores editing when the timer enabled Reading Mode.
         toggleFromMenu("notebook-speaker-mode", label: "Speaker Mode")
         XCTAssertTrue(app.buttons["speaker-island"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["notebook-reading-edit"].exists)
+        let edit = app.buttons["notebook-reading-edit"]
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+
+        // A reading session that predates the timer survives its close button.
+        toggleFromMenu("notebook-reading-mode", label: "Reading")
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        toggleFromMenu("notebook-speaker-mode", label: "Speaker Mode")
+        let close = app.buttons["speaker-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(edit.exists)
     }
 
     // Spots in the fixture's note, in points from the editor's left edge
