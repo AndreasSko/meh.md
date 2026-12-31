@@ -48,7 +48,8 @@ final class MacSpeakerModeUITests: XCTestCase {
         toggle("notebook-speaker-mode", label: "Speaker Mode", in: app, actions: actions)
         XCTAssertTrue(island.waitForExistence(timeout: 5))
         XCTAssertLessThan(island.frame.midY, window.frame.minY + 60, "Starts in the toolbar")
-        XCTAssertFalse(close.exists)
+        XCTAssertTrue(close.isHittable)
+        let dockedFrame = island.frame
         attachScreenshot(of: window, named: "speaker-docked")
 
         drag(island, to: window.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)))
@@ -67,7 +68,7 @@ final class MacSpeakerModeUITests: XCTestCase {
 
         drag(island, to: window.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0))
             .withOffset(CGVector(dx: 0, dy: 20)))
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5),
+        XCTAssertTrue(island.wait(for: \.frame, toEqual: dockedFrame, timeout: 5),
                       "Dragged back up, the island docks in the toolbar")
         XCTAssertLessThan(island.frame.midY, window.frame.minY + 60)
 

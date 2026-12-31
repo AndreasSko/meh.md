@@ -85,14 +85,41 @@ final class SpeakerModeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["speaker-reset"].isEnabled)
     }
 
+    @MainActor
+    func testGermanTimerClosesInToolbar() {
+        let app = launch(language: "de")
+        let dial = turnOnSpeakerMode(in: app)
+        let time = app.buttons["speaker-island-start-pause"]
+        let close = app.buttons["speaker-close"]
+        let edit = app.buttons["notebook-reading-edit"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertEqual(close.label, "Speaker Mode beenden")
+        for button in [dial, time, close, edit] {
+            XCTAssertTrue(button.isHittable)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(button.frame))
+        }
+        XCTAssertLessThanOrEqual(time.frame.maxX, close.frame.minX + 1)
+        XCTAssertLessThanOrEqual(close.frame.maxX, edit.frame.minX + 1)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "German Speaker Mode"
+        shot.lifetime = .keepAlways
+        add(shot)
+        time.tap()
+        close.tap()
+        XCTAssertTrue(dial.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testIslandFloatsOverTheNoteDocksAgainAndCloses() {
         let app = launch()
         let island = turnOnSpeakerMode(in: app)
         let window = app.windows.firstMatch
         let close = app.buttons["speaker-close"]
-        XCTAssertFalse(close.exists, "In the toolbar the island has no ×")
+        XCTAssertTrue(close.isHittable)
 
-        let toolbarBottom = island.frame.maxY
+        let dockedFrame = island.frame
+        let toolbarBottom = dockedFrame.maxY
         drag(island, to: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.6)))
         XCTAssertTrue(close.waitForExistence(timeout: 5), "Over the note the island shows a ×")
         let dropped = island.frame
@@ -105,30 +132,29 @@ final class SpeakerModeUITests: XCTestCase {
 
         // Drop slightly off centre below the dock. A successful snap must
         // move the island horizontally, on both short and tall screens.
-        let startPause = app.buttons["speaker-island-start-pause"]
-        let grab = island.frame.union(startPause.frame).midX - island.frame.midX
+        let grab = island.frame.union(close.frame).midX - island.frame.midX
         let topCenter = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
         drag(island, to: topCenter.withOffset(CGVector(
-            dx: 16 - grab, dy: toolbarBottom - window.frame.minY + island.frame.height
+            dx: 16 - grab, dy: toolbarBottom - window.frame.minY + island.frame.height / 3
         )))
-        XCTAssertEqual(island.frame.union(startPause.frame).midX, window.frame.midX, accuracy: 2)
+        XCTAssertEqual(island.frame.union(close.frame).midX, window.frame.midX, accuracy: 2)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Floating island"
         shot.lifetime = .keepAlways
         add(shot)
 
         drag(island, to: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)))
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5),
+        XCTAssertTrue(island.wait(for: \.frame, toEqual: dockedFrame, timeout: 5),
                       "Dragged back up, the island docks in the toolbar")
         XCTAssertLessThan(island.frame.maxY, window.frame.height * 0.15)
         // Too wide for the screen's centre, the island sits in the middle
         // between Back and Edit, where it flew to before docking.
         let back = app.buttons.matching(identifier: "BackButton").firstMatch
         if back.exists {
-            let docked = island.frame.union(startPause.frame)
+            let docked = island.frame.union(close.frame)
             let edit = app.buttons["notebook-reading-edit"]
-            XCTAssertEqual(docked.minX - back.frame.maxX, edit.frame.minX - docked.maxX,
-                           accuracy: 4)
+            // The pencil's accessibility frame is narrower than its glass button.
+            XCTAssertEqual(docked.midX, (back.frame.midX + edit.frame.midX) / 2, accuracy: 2)
         }
 
         drag(island, to: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
@@ -175,7 +201,7 @@ final class SpeakerModeUITests: XCTestCase {
                    thenHoldForDuration: 0.1)
     }
 
-    private func launch() -> XCUIApplication {
+    private func launch(language: String = "en") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW"] = "1"
         app.launchEnvironment["MEH_NOTEBOOK_PREVIEW_RUN"] = UUID().uuidString
@@ -183,6 +209,7 @@ final class SpeakerModeUITests: XCTestCase {
         app.launchEnvironment["MEH_SYNC_AUTOMATIC"] = "0"
         app.launchEnvironment["MEH_SYNC_CLOUDKIT"] = "0"
         app.launchArguments += [
+            "-AppleLanguages", "(\(language))",
             "-editor.mode", "livePreview",
             "-labs.speakerMode", "YES",
             "-speaker.lengthMinutes", "15",

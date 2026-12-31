@@ -7898,7 +7898,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vortragsmodus"
+            "value" : "Speaker Mode"
           }
         }
       }
@@ -7908,7 +7908,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Vortragsuhr läuft"
+            "value" : "Der Timer im Speaker Mode läuft"
           }
         }
       }
@@ -10360,7 +10360,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vortragsmodus beenden"
+            "value" : "Speaker Mode beenden"
           }
         }
       }
@@ -10430,7 +10430,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stoppuhr oder Countdown (5 bis 60 Minuten) für deinen Vortrag. Unter … › Vortragsmodus schaltest du die Uhr ein. Du kannst sie frei verschieben. Der Bildschirm bleibt an, bis du sie zurücksetzt."
+            "value" : "Stoppuhr oder Countdown (5 bis 60 Minuten) für deinen Vortrag. Unter … › Speaker Mode schaltest du die Uhr ein. Du kannst sie frei verschieben. Der Bildschirm bleibt an, bis du sie zurücksetzt."
           }
         }
       }

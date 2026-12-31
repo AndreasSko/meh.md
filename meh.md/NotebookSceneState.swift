@@ -166,7 +166,24 @@ final class NotebookSceneState {
     // MARK: Speaker Mode
 
     /// The talk timer in this window's toolbar while Speaker Mode is on.
-    var speakerTimer: SpeakerTimer?
+    private(set) var speakerTimer: SpeakerTimer?
+    private var readingEnabledBySpeaker = false
+
+    func startSpeakerMode(lengthMinutes: Int?) {
+        guard speakerTimer == nil else { return }
+        speakerIsland = SpeakerIslandPlacement()
+        speakerTimer = SpeakerTimer(lengthMinutes: lengthMinutes)
+        if !isReading {
+            setReading(true)
+            readingEnabledBySpeaker = true
+        }
+    }
+
+    func endSpeakerMode() {
+        speakerTimer = nil
+        if readingEnabledBySpeaker { setReading(false) }
+    }
+
     var speakerIsland = SpeakerIslandPlacement()
 
     // MARK: History
@@ -883,6 +900,8 @@ final class NotebookSceneState {
     func setReading(_ isOn: Bool) {
         // The title is part of the note, so a rename in progress ends too.
         if isOn, detailEditingID != nil { submitDetailTitle(focusBody: false) }
+        // An explicit choice during the talk takes precedence on exit.
+        readingEnabledBySpeaker = false
         isReading = isOn
     }
 

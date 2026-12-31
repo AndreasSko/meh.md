@@ -397,12 +397,16 @@ struct NotebookDetail: View {
     }
 
     /// Shows that Reading Mode is on, and turns it off.
-    private var readingButton: some View {
+    private func readingButton(compact: Bool = false) -> some View {
         Button { scene.setReading(false) } label: {
-            // Toolbars show a Label's icon only; Edit needs its word.
-            HStack(spacing: 6) {
-                Image(systemName: "eyeglasses")
-                Text("Edit")
+            // Leave room for the full timer even with long labels like Bearbeiten.
+            if compact {
+                Image(systemName: "square.and.pencil")
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "eyeglasses")
+                    Text("Edit")
+                }
             }
         }
         .accessibilityLabel("Edit Note")
@@ -436,7 +440,11 @@ struct NotebookDetail: View {
         if let placement = scene.selectedPlacement, scene.historyBrowser == nil {
             #if os(iOS)
             if scene.isReading {
-                ToolbarItem { readingButton }
+                if isCompact && speakerTimer != nil {
+                    ToolbarItem { readingButton(compact: true) }
+                } else {
+                    ToolbarItem { readingButton() }
+                }
                 ToolbarSpacer(.fixed)
             } else if isCompact || scene.columnVisibility == .detailOnly {
                 // iPhone, and iPad with Files hidden, would otherwise have no
@@ -450,12 +458,13 @@ struct NotebookDetail: View {
             #if os(macOS)
             if let speakerTimer, scene.speakerIsland.spot == nil {
                 ToolbarItem {
-                    SpeakerToolbarIsland(timer: speakerTimer, placement: scene.speakerIsland)
+                    SpeakerToolbarIsland(timer: speakerTimer, placement: scene.speakerIsland,
+                                         onClose: scene.endSpeakerMode)
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
             if scene.isReading {
-                ToolbarItem { readingButton }
+                ToolbarItem { readingButton() }
             } else {
                 ToolbarItem {
                     EditorWritingControls(
@@ -540,12 +549,11 @@ struct NotebookDetail: View {
                         Toggle(isOn: Binding(
                             get: { scene.speakerTimer != nil },
                             set: { isOn in
-                                scene.speakerTimer = isOn
-                                    ? SpeakerTimer(lengthMinutes: speakerLength > 0 ? speakerLength : nil)
-                                    : nil
-                                scene.speakerIsland = SpeakerIslandPlacement()
-                                // A talk is read, not written.
-                                if isOn { scene.setReading(true) }
+                                if isOn {
+                                    scene.startSpeakerMode(lengthMinutes: speakerLength > 0 ? speakerLength : nil)
+                                } else {
+                                    scene.endSpeakerMode()
+                                }
                             }
                         )) {
                             Label("Speaker Mode", systemImage: "stopwatch")
